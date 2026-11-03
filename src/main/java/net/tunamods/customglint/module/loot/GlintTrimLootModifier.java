@@ -12,6 +12,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
@@ -37,6 +38,9 @@ public class GlintTrimLootModifier extends LootModifier {
 
     /** Themed designs roll three times as often in their own biome. */
     private static final float THEME_BONUS = 3.0f;
+
+    // Per chest. The tier inside BuiltinTrims.rollLoot makes a T5 about 1 in 31 of these.
+    private static final float BUILTIN_TRIM_CHANCE = 0.025f;
 
     /**
      * One biome theme: the biome-path fragments it covers, and the designs it owns with their base roll
@@ -142,6 +146,12 @@ public class GlintTrimLootModifier extends LootModifier {
             // trims dropped blank.
             GlintTrimItem.setPattern(trim, CustomGlint.designFromName(pattern));
             generatedLoot.add(trim);
+        }
+
+        // A finished built-in trim: at most one per chest, and rare next to the blank trims above.
+        if (context.getRandom().nextFloat() < BUILTIN_TRIM_CHANCE) {
+            ItemStack builtin = BuiltinTrims.rollLoot(context.getRandom());
+            if (!builtin.isEmpty()) generatedLoot.add(builtin);
         }
 
         // Tears and rainbow dye stack to 64 and get consumed in bulk, so they keep the cascading rolls: 20% for

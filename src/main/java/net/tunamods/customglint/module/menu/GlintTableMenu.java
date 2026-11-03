@@ -373,23 +373,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
                         l.patternScale(), false, l.scrollDir(), l.scrollOffset(), l.seed());
         }
 
-        ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-        CustomGlint.Layer l0 = withSeeds[0];
-        GlintTrimItem.setPattern(trim, l0.design());
-        for (int c : l0.colors()) GlintTrimItem.addColor(trim, c);
-        GlintTrimItem.setSpeed(trim, l0.speed());
-        GlintTrimItem.setScale(trim, l0.patternScale());
-        GlintTrimItem.setScrollDir(trim, l0.scrollDir());
-        GlintTrimItem.setScrollOffset(trim, l0.scrollOffset());
-        GlintTrimItem.setGlowing(trim, glowing);
-        CustomGlint.setGlowing(trim, glowing);
-        if (glowColors.length > 0) CustomGlint.setGlowColors(trim, glowColors);
-        if (!name.isEmpty()) {
-            int rgb = (nameColor >>> 8) & 0xFFFFFF; // client packs the name colour as (rgb << 8) | alpha
-            trim.set(DataComponents.CUSTOM_NAME, Component.literal(name).withStyle(st -> st.withColor(TextColor.fromRgb(rgb))));
-        }
-        // Full multi-layer glint Data is authoritative; write() preserves the glow flag / glow colors set above.
-        CustomGlint.write(trim, withSeeds);
+        // The client packs the name colour as (rgb << 8) | alpha.
+        ItemStack trim = GlintTrimItem.finishedTrim(withSeeds, glowing, glowColors, name, (nameColor >>> 8) & 0xFFFFFF);
 
         // Importing does NOT unlock the trim's designs in the left palette: the import is only a locked build
         // target, and handing over its designs would give them away for free. The player must own the designs

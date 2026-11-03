@@ -154,6 +154,37 @@ public class GlintTrimItem extends Item {
         rewritePreview(stack);
     }
 
+    // A finished trim carrying every layer as given, named in nameRgb (0xRRGGBB) when name is set. With no
+    // layers it is a blank trim, still named. Unseeded chromatic layers roll their own seed here.
+    public static ItemStack finishedTrim(CustomGlint.Layer[] layers, boolean glowing, int[] glowColors,
+                                         String name, int nameRgb) {
+        ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
+        if (layers.length > 0) {
+            CustomGlint.Layer[] seeded = CustomGlint.ensureChromaticSeeds(layers);
+            CustomGlint.Layer l0 = seeded[0];
+            // These setters fill the TrimConfig and model index from layer 0, and each rewrites the preview as
+            // one sequential layer. The full write below replaces that preview with every layer.
+            for (int c : l0.colors()) addColor(trim, c);
+            setSpeed(trim, l0.speed());
+            setScale(trim, l0.patternScale());
+            setScrollDir(trim, l0.scrollDir());
+            setScrollOffset(trim, l0.scrollOffset());
+            setPattern(trim, l0.design());
+            setGlowing(trim, glowing);
+            CustomGlint.setGlowing(trim, glowing);
+            if (glowColors.length > 0) CustomGlint.setGlowColors(trim, glowColors);
+            // write() keeps the glow flag and glow colours set above.
+            CustomGlint.write(trim, seeded);
+            // setPattern rolled its own seed for a chromatic layer 0; match it to the one just written.
+            setSeed(trim, l0.seed());
+        }
+        if (!name.isEmpty()) {
+            trim.set(DataComponents.CUSTOM_NAME,
+                    Component.literal(name).withStyle(s -> s.withColor(TextColor.fromRgb(nameRgb))));
+        }
+        return trim;
+    }
+
     public static boolean addColor(ItemStack stack, int color) {
         int[] current = getColors(stack);
         if (current.length >= CustomGlint.MAX_COLORS_PER_LAYER) return false;

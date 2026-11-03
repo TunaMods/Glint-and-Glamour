@@ -1,0 +1,40 @@
+{
+  "name": "Umbral",
+  "glowing": true,
+  "displayName": "Umbral",
+  "nameColor": "0x4A1466",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF4A1466",
+        "0xFF2E0E42"
+      ],
+      "speed": 0.12,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0xFFB44CD2",
+        "0xFF6A1E8E"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0x78A03CC8"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true
+    }
+  ]
+}

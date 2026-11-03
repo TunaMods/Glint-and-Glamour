@@ -1,0 +1,110 @@
+{
+  "name": "Eldritch",
+  "glowing": true,
+  "displayName": "Eldritch",
+  "nameColor": "0xFFFFFF",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x14FFFFFF",
+        "0x2DFFFFFF",
+        "0x46FFFFFF",
+        "0x5FFFFFFF",
+        "0x78FFFFFF",
+        "0x96FFFFFF",
+        "0xBEFFFFFF",
+        "0xE6FFFFFF"
+      ],
+      "speed": 2.0,
+      "interpolate": true,
+      "patternScale": 2.0,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF04100A",
+        "0xFF0A2418",
+        "0xFF120A2E",
+        "0xFF04100A"
+      ],
+      "speed": 0.1,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0x8C35F0C8",
+        "0xFFFF0202",
+        "0x8C64F064"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 0.9,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/matrix.png",
+      "colors": [
+        "0xFF35F0C8",
+        "0xFFFFFFFF",
+        "0xFF1FA88A",
+        "0xFF7CFFE6"
+      ],
+      "speed": 0.2,
+      "interpolate": false,
+      "patternScale": 4.0,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0x788B2FD0",
+        "0x6435F0C8"
+      ],
+      "speed": 0.35,
+      "interpolate": false,
+      "patternScale": 4.0,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/stars.png",
+      "colors": [
+        "0xFFBFFFF0"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFE0FFF8",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    }
+  ]
+}

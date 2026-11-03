@@ -1,0 +1,41 @@
+{
+  "name": "Starless",
+  "glowing": true,
+  "displayName": "Starless",
+  "nameColor": "0x961466",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0xFF961466",
+        "0xFF010608",
+        "0xFF961432"
+      ],
+      "speed": 1.05,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF2A2432",
+        "0xFF3E3448",
+        "0xFF584A66",
+        "0xFF6E5A86",
+        "0xFF7A4CA0",
+        "0xFF5E3878",
+        "0xFF412A56",
+        "0xFF2E2438"
+      ],
+      "speed": 1.05,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "name": "Void",
+  "glowing": true,
+  "displayName": "Void",
+  "nameColor": "0x181028",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF181028"
+      ],
+      "speed": 0.5,
+      "interpolate": false,
+      "patternScale": 1,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xFF6020A0",
+        "0xFF884464",
+        "0xFF324464"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": true
+    }
+  ]
+}

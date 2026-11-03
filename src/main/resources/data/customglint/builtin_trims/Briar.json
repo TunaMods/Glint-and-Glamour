@@ -1,0 +1,41 @@
+{
+  "name": "Briar",
+  "glowing": false,
+  "displayName": "Briar",
+  "nameColor": "0xB8FF60",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/arcs.png",
+      "colors": [
+        "0xFF1A4A08",
+        "0x6470E020",
+        "0x64B8FF60",
+        "0xFFC89664"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0x96C89664"
+      ],
+      "speed": 0.22,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x64B8FF60"
+      ],
+      "speed": 0.22,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    }
+  ]
+}
