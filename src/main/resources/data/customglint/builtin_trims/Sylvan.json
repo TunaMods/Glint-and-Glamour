@@ -1,0 +1,50 @@
+{
+  "name": "Sylvan",
+  "glowing": true,
+  "displayName": "Sylvan",
+  "nameColor": "0x6AB04A",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/marble.png",
+      "colors": [
+        "0xFF5A6A50",
+        "0xFF6AB04A"
+      ],
+      "speed": 0.18,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0xFF4A7A2A",
+        "0xFF9CD080"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/crosshatch.png",
+      "colors": [
+        "0xFF3A4A2A"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x649CD080"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": true
+    }
+  ]
+}

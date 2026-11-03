@@ -13,6 +13,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
@@ -35,6 +36,9 @@ public class GlintTrimLootModifier extends LootModifier {
 
     /** Any pattern with no themed entry rolls at this weight, so the plain geometric designs stay common. */
     private static final float DEFAULT_WEIGHT = 1.0f;
+
+    // Per chest. The tier inside BuiltinTrims.rollLoot makes a T5 about 1 in 31 of these.
+    private static final float BUILTIN_TRIM_CHANCE = 0.025f;
 
     /**
      * A themed group: which biomes it fits (matched on the biome id path, so modded biomes with the usual
@@ -138,6 +142,12 @@ public class GlintTrimLootModifier extends LootModifier {
             Identifier patternLoc = CustomGlint.designFromName(pattern); // handles vanilla + chromatic sentinels
             GlintTrimItem.setPattern(trim, patternLoc);
             generatedLoot.add(trim);
+        }
+
+        // A finished built-in trim: at most one per chest, and rare next to the blank trims above.
+        if (context.getRandom().nextFloat() < BUILTIN_TRIM_CHANCE) {
+            ItemStack builtin = BuiltinTrims.rollLoot(context.getRandom());
+            if (!builtin.isEmpty()) generatedLoot.add(builtin);
         }
 
         // Tears and rainbow dye stack to 64 and get consumed in bulk, so they keep the cascading rolls: 20% for

@@ -351,21 +351,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
                         l.patternScale(), false, l.scrollDir(), l.scrollOffset(), l.seed());
         }
 
-        ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-        CustomGlint.Layer l0 = withSeeds[0];
-        GlintTrimItem.setPattern(trim, l0.design());
-        for (int c : l0.colors()) GlintTrimItem.addColor(trim, c);
-        GlintTrimItem.setSpeed(trim, l0.speed());
-        GlintTrimItem.setScale(trim, l0.patternScale());
-        GlintTrimItem.setScrollDir(trim, l0.scrollDir());
-        GlintTrimItem.setScrollOffset(trim, l0.scrollOffset());
-        GlintTrimItem.setGlowing(trim, glowing);
-        CustomGlint.setGlowing(trim, glowing);
-        if (glowColors.length > 0) CustomGlint.setGlowColors(trim, glowColors);
         // The client packs the name colour as (rgb << 8) | alpha.
-        if (!name.isEmpty()) setCustomName(trim, name, (nameColor >>> 8) & 0xFFFFFF);
-        // Full multi-layer glint Data is authoritative; write() preserves the glow flag / glow colors set above.
-        CustomGlint.write(trim, withSeeds);
+        ItemStack trim = GlintTrimItem.finishedTrim(withSeeds, glowing, glowColors, name, (nameColor >>> 8) & 0xFFFFFF);
 
         // Owning the designs makes the trim buildable; without this the print's ownsDesign gate would keep the
         // import permanently locked. Blank designs are already freely craftable, so this leaks only the pattern.

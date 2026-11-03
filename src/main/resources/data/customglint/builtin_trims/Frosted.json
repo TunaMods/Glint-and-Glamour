@@ -1,0 +1,50 @@
+{
+  "name": "Frosted",
+  "glowing": false,
+  "displayName": "Frosted",
+  "nameColor": "0x80C0E8",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF0A1A2A",
+        "0xFF1A3A5A"
+      ],
+      "speed": 0.1,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x9680C0E8"
+      ],
+      "speed": 0.15,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/crystal.png",
+      "colors": [
+        "0xFFC8E8FF",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.2,
+      "interpolate": false,
+      "patternScale": 3.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sheen.png",
+      "colors": [
+        "0xFFF0F8FF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": true
+    }
+  ]
+}

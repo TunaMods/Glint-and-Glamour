@@ -1,0 +1,18 @@
+{
+  "name": "Azure",
+  "glowing": false,
+  "displayName": "Azure",
+  "nameColor": "0x2D8BFF",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF2D8BFF"
+      ],
+      "speed": 0.5,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    }
+  ]
+}

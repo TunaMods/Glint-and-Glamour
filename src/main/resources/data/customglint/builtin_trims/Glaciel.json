@@ -1,0 +1,61 @@
+{
+  "name": "Glaciel",
+  "glowing": true,
+  "displayName": "Glaciel",
+  "nameColor": "0x60A8E0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF1A3A6A",
+        "0xFF2A5A90"
+      ],
+      "speed": 0.15,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x9660A8E0"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/frost.png",
+      "colors": [
+        "0xFFA8D0FF",
+        "0xFFC8E8FF"
+      ],
+      "speed": 0.18,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0xFF60A8E0",
+        "0xFFA8D8FF"
+      ],
+      "speed": 0.28,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/shimmer.png",
+      "colors": [
+        "0xFFE8F8FF"
+      ],
+      "speed": 0.5,
+      "interpolate": true,
+      "patternScale": 0.5,
+      "simultaneous": true
+    }
+  ]
+}

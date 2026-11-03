@@ -1,0 +1,29 @@
+{
+  "name": "Phantom",
+  "glowing": false,
+  "displayName": "Phantom",
+  "nameColor": "0xE0E0FF",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xFFE0E0FF",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x96FFFFFF"
+      ],
+      "speed": 0.4,
+      "interpolate": false,
+      "patternScale": 2,
+      "simultaneous": false
+    }
+  ]
+}

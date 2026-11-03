@@ -34,6 +34,8 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
+import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.client.ClientInput;
 import net.tunamods.customglint.common.CustomGlint;
@@ -67,6 +69,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -241,14 +244,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private int impBtnX() { return sndBtnX() - IMP_BTN_W - 2; }
 
     // ── Import picker overlay ─────────────────────────────────────────────────
-    // Lists two blueprint sources: the player's PERSONAL client trims (config/glint-and-glamour/trims/*.json on this
-    // client, cross-world, freely deletable) and, on a dedicated server, the SHARED server blueprints synced
-    // from the server (op-managed, only ops can delete). Picking one sends it to the server, which drops it
-    // into the printed library as a LOCKED (dimmed) build target.
+    // Lists three blueprint sources: the player's PERSONAL client trims (config/glint-and-glamour/trims/*.json on
+    // this client, cross-world, freely deletable), on a dedicated server the SHARED server blueprints synced
+    // from the server (op-managed, only ops can delete), and the BUILTIN trims shipped in the jar (never
+    // deletable). Picking one sends it to the server, which drops it into the printed library as a LOCKED
+    // (dimmed) build target.
     private boolean showImportPicker = false;
-    /** One row in the import picker. {@code server} = a shared server blueprint (op-deletable); otherwise a
-     *  personal client file (this-client-deletable). */
-    private record ImpEntry(String name, boolean server) {}
+    private enum ImpSource { PERSONAL, SERVER, BUILTIN }
+    private record ImpEntry(String name, ImpSource source) {}
     private final List<ImpEntry> importAll = new ArrayList<>();  // every scanned blueprint (client + server)
     private List<ImpEntry> importFiltered = new ArrayList<>();   // the search-filtered view shown in the list
     private int importScroll = 0;
@@ -1507,9 +1510,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     /** Rebuild the import list: this client's personal blueprints ({@code config/glint-and-glamour/trims/*.json},
-     *  cross-world) plus, on a dedicated server, the shared server blueprints synced from the server. In
-     *  single-player the server source is skipped; the integrated server reads the very same directory this
-     *  local scan does, so listing both would double every entry. */
+     *  cross-world), on a dedicated server the shared server blueprints synced from the server, then the
+     *  built-in trims. In single-player the server source is skipped; the integrated server reads the very same
+     *  directory this local scan does, so listing both would double every entry. */
     private void scanImportConfigs() {
         importAll.clear();
         try {
@@ -1520,7 +1523,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                     stream.filter(p -> p.toString().endsWith(".json"))
                           .map(p -> p.getFileName().toString().replace(".json", ""))
                           .sorted()
-                          .forEach(n -> importAll.add(new ImpEntry(n, false)));
+                          .forEach(n -> importAll.add(new ImpEntry(n, ImpSource.PERSONAL)));
                 }
             }
         } catch (Exception ignored) {
@@ -1528,7 +1531,12 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         }
         if (!Minecraft.getInstance().hasSingleplayerServer()) {
             for (String n : GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.keySet())
-                importAll.add(new ImpEntry(n, true));
+                importAll.add(new ImpEntry(n, ImpSource.SERVER));
+        }
+        // A saved copy of a built-in under the same name stands in for it, so it isn't listed twice.
+        Set<String> listed = importAll.stream().map(e -> e.name().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+        for (BuiltinTrims.Entry b : BuiltinTrims.all()) {
+            if (!listed.contains(b.name().toLowerCase(Locale.ROOT))) importAll.add(new ImpEntry(b.name(), ImpSource.BUILTIN));
         }
         filterImport(importSearchBox != null ? importSearchBox.getValue() : "");
     }
@@ -1548,20 +1556,24 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                 || (mc.player != null && mc.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
     }
 
-    /** Import a chosen blueprint: a personal client one reads its local file; a shared server one uses the
-     *  JSON synced from the server. Either way the parsed trim is sent to the server as a locked build target. */
+    /** Import a chosen blueprint: a personal client one reads its local file, a shared server one uses the
+     *  JSON synced from the server, a built-in one the copy in the jar. Either way the parsed trim is sent to
+     *  the server as a locked build target. */
     private void importSelected(ImpEntry entry) {
         String json;
         try {
-            if (entry.server()) {
-                json = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(entry.name());
-                if (json == null) return;
-            } else {
-                json = new String(Files.readAllBytes(ModConfigPaths.trimFile(entry.name())));
-            }
+            json = switch (entry.source()) {
+                case SERVER -> GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(entry.name());
+                case PERSONAL -> new String(Files.readAllBytes(ModConfigPaths.trimFile(entry.name())));
+                case BUILTIN -> {
+                    BuiltinTrims.Entry b = BuiltinTrims.get(entry.name());
+                    yield b == null ? null : b.json();
+                }
+            };
         } catch (Exception ignored) {
             return; // unreadable file
         }
+        if (json == null) return;
         sendImportFromJson(json);
         showImportPicker = false;
         if (importSearchBox != null) importSearchBox.setFocused(false);
@@ -1570,51 +1582,21 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     /** Parse a blueprint's JSON into layers + glow + name and send it to the server, which adds it to the
      *  printed library as a locked (dimmed) build target. Silently ignores malformed JSON. */
     private void sendImportFromJson(String json) {
-        try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+        TrimJson t = TrimJson.parse(json, MAX_LAYERS);
+        if (t == null || t.layers().length == 0) return;
+        // packed as (rgb << 8) | alpha, mirroring the wand editor
+        int nameColor = t.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFFFF : (t.nameRgb() << 8) | 0xFF;
+        ClientPacketDistributor.sendToServer(new GlintImportPacket(
+                t.layers(), t.glowing(), t.glowColors(), t.displayName(), nameColor));
+    }
 
-            List<CustomGlint.Layer> layers = new ArrayList<>();
-            if (obj.has("layers")) {
-                JsonArray arr = obj.getAsJsonArray("layers");
-                for (int i = 0; i < Math.min(arr.size(), MAX_LAYERS); i++) {
-                    JsonObject lo = arr.get(i).getAsJsonObject();
-                    Identifier design = Identifier.parse(lo.get("design").getAsString());
-                    List<Integer> colors = new ArrayList<>();
-                    for (JsonElement e : lo.getAsJsonArray("colors"))
-                        colors.add((int) Long.parseLong(e.getAsString().replace("0x", ""), 16));
-                    int[] carr = colors.stream().mapToInt(Integer::intValue).toArray();
-                    float speed = lo.has("speed") ? lo.get("speed").getAsFloat() : 1.0f;
-                    boolean interp = !lo.has("interpolate") || lo.get("interpolate").getAsBoolean();
-                    float pscale = lo.has("patternScale") ? lo.get("patternScale").getAsFloat() : 1.0f;
-                    boolean sim = !lo.has("simultaneous") || lo.get("simultaneous").getAsBoolean();
-                    int scroll = lo.has("scroll") ? lo.get("scroll").getAsInt() : CustomGlint.SCROLL_E;
-                    float offset = lo.has("offset") ? lo.get("offset").getAsFloat() : 0.0f;
-                    layers.add(new CustomGlint.Layer(design, carr, speed, interp, pscale, sim, scroll, offset));
-                }
-            }
-            if (layers.isEmpty()) return;
-
-            boolean glowing = obj.has("glowing") && obj.get("glowing").getAsBoolean();
-            // Manual glow colors, present only in table-saved trims (the wand export omits them); optional so
-            // older / wand-exported files still load.
-            int[] glowColors = new int[0];
-            if (obj.has("glowColors")) {
-                List<Integer> gc = new ArrayList<>();
-                for (JsonElement e : obj.getAsJsonArray("glowColors"))
-                    gc.add((int) Long.parseLong(e.getAsString().replace("0x", ""), 16));
-                glowColors = gc.stream().mapToInt(Integer::intValue).toArray();
-            }
-            String displayName = obj.has("displayName") ? obj.get("displayName").getAsString() : "";
-            int nameColor = 0xFFFFFFFF;
-            if (obj.has("nameColor")) {
-                int rgb = (int) Long.parseLong(obj.get("nameColor").getAsString().replace("0x", ""), 16) & 0xFFFFFF;
-                nameColor = (rgb << 8) | 0xFF; // packed as (rgb << 8) | alpha, mirroring the wand editor
-            }
-            ClientPacketDistributor.sendToServer(new GlintImportPacket(
-                    layers.toArray(new CustomGlint.Layer[0]), glowing, glowColors, displayName, nameColor));
-        } catch (Exception ignored) {
-            // Malformed JSON: ignore.
-        }
+    // Personal rows always; server rows for ops and single-player; built-in rows never.
+    private static boolean canDeleteImport(ImpEntry e) {
+        return switch (e.source()) {
+            case PERSONAL -> true;
+            case SERVER -> canManageServerTrims();
+            case BUILTIN -> false;
+        };
     }
 
     /** Right-click Import: save the current preview build (every layer, its colors, and all modifiers) to
@@ -1733,21 +1715,20 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         if (importFiltered.isEmpty()) {
             g.text(font, Component.translatable("screen.customglint.glint_table.import_empty"), ox + 4, listY + 2, 0xFF888888, false);
         }
-        boolean canManageServer = canManageServerTrims();
         for (int i = 0; i < IMPORT_ROWS && importScroll + i < importFiltered.size(); i++) {
             ImpEntry e = importFiltered.get(importScroll + i);
             int ry = listY + i * IMPORT_ROW_H;
             boolean hovered = inBox(mx, my, ox, ry, sbX - ox, IMPORT_ROW_H);
             if (hovered) g.fill(ox, ry, sbX, ry + IMPORT_ROW_H, 0x40FFFFFF);
-            // Server (shared) blueprints get a small padlock and a gold tint; personal client ones stay plain.
+            // Server (shared) blueprints get a small padlock and a gold tint, built-in ones their own name
+            // colour, and personal client ones stay plain.
             int textX = ox + 4;
-            if (e.server()) {
+            if (e.source() == ImpSource.SERVER) {
                 drawLockIcon(g, ox + 4, ry + 3, 0xFFE0C060);
                 textX = ox + 12;
             }
-            g.text(font, Component.literal(e.name()), textX, ry + 2, e.server() ? 0xFFE0C060 : 0xFFDDDDDD, false);
-            // Trash on the far right of the hovered row: personal rows always; server rows only for ops/single-player.
-            if (hovered && (!e.server() || canManageServer)) {
+            g.text(font, Component.literal(e.name()), textX, ry + 2, importRowColor(e), false);
+            if (hovered && canDeleteImport(e)) {
                 boolean onTrash = inBox(mx, my, sbX - IMP_TRASH_W, ry, IMP_TRASH_W, IMPORT_ROW_H);
                 GuiHelpers.drawTrashIcon(g, sbX - IMP_TRASH_W + 2, ry + 3, onTrash ? 0xFFFF5555 : 0xFFB05050);
             }
@@ -1760,6 +1741,18 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             int thumbY = listY + (int) ((trackH - thumbH) * (float) importScroll / (importFiltered.size() - IMPORT_ROWS));
             g.fill(sbX, thumbY, sbX + SCROLLBAR_W, thumbY + thumbH, 0xFF888888);
         }
+    }
+
+    private static int importRowColor(ImpEntry e) {
+        return switch (e.source()) {
+            case PERSONAL -> 0xFFDDDDDD;
+            case SERVER -> 0xFFE0C060;
+            case BUILTIN -> {
+                BuiltinTrims.Entry b = BuiltinTrims.get(e.name());
+                int rgb = b == null ? TrimJson.NO_NAME_COLOR : b.trim().nameRgb();
+                yield rgb == TrimJson.NO_NAME_COLOR ? 0xFFDDDDDD : 0xFF000000 | rgb;
+            }
+        };
     }
 
     /** Tiny 5×7 padlock glyph marking a shared server blueprint. Origin = top-left. */
@@ -2913,10 +2906,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                 int idx = importScroll + row;
                 if (row >= 0 && row < IMPORT_ROWS && idx < importFiltered.size()) {
                     ImpEntry e = importFiltered.get(idx);
-                    boolean trashShown = !e.server() || canManageServerTrims(); // server rows: op/single-player only
-                    if (mx >= sbX - IMP_TRASH_W && trashShown) { // trash hotzone: delete, don't select
-                        if (e.server()) deleteServerBlueprint(e.name()); // shared: ask the server to remove it
-                        else deleteImport(e.name());                     // personal: delete the local file
+                    if (mx >= sbX - IMP_TRASH_W && canDeleteImport(e)) { // trash hotzone: delete, don't select
+                        if (e.source() == ImpSource.SERVER) deleteServerBlueprint(e.name()); // ask the server
+                        else deleteImport(e.name());                                         // the local file
                     } else {
                         importSelected(e);
                     }
