@@ -1,0 +1,60 @@
+{
+  "name": "Overgrowth",
+  "glowing": true,
+  "displayName": "Overgrowth",
+  "nameColor": "0x4A8A20",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/marble.png",
+      "colors": [
+        "0xFF0A1E04",
+        "0xFF2A5A10",
+        "0xFF4A8A20"
+      ],
+      "speed": 0.15,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0xFF80FF40",
+        "0xFF3AC150"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0xC8C0FF80",
+        "0x96C89664"
+      ],
+      "speed": 0.4,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0x646AB04A"
+      ],
+      "speed": 0.22,
+      "interpolate": true,
+      "patternScale": 5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraftforge.common.loot.IGlobalLootModifier;
 import net.minecraftforge.common.loot.LootModifier;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
@@ -27,6 +28,9 @@ public class GlintTrimLootModifier extends LootModifier {
 
     /** Patterns matching the loot origin's biome category get this weight multiplier. */
     private static final float BIOME_MATCH_BONUS = 3.0f;
+
+    // Per chest. The tier inside BuiltinTrims.rollLoot makes a T5 about 1 in 31 of these.
+    private static final float BUILTIN_TRIM_CHANCE = 0.025f;
 
     public static final Supplier<Codec<GlintTrimLootModifier>> CODEC =
         Suppliers.memoize(() -> RecordCodecBuilder.create(inst ->
@@ -227,6 +231,12 @@ public class GlintTrimLootModifier extends LootModifier {
             // then rolls a chromatic seed. Building the RL inline would mint a dead chromatic.png path.
             GlintTrimItem.setPattern(trim, CustomGlint.designFromName(pattern));
             generatedLoot.add(trim);
+        }
+
+        // A finished built-in trim: at most one per chest, and rare next to the blank trims above.
+        if (context.getRandom().nextFloat() < BUILTIN_TRIM_CHANCE) {
+            ItemStack builtin = BuiltinTrims.rollLoot(context.getRandom());
+            if (!builtin.isEmpty()) generatedLoot.add(builtin);
         }
 
         // Tears and rainbow dye stack to 64 and get consumed in bulk, so they keep the cascading rolls (20% /
