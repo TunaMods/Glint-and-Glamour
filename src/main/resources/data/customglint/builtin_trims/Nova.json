@@ -1,0 +1,64 @@
+{
+  "name": "Nova",
+  "glowing": true,
+  "displayName": "Nova",
+  "nameColor": "0xFF8030",
+  "layers": [
+    {
+      "design": "minecraft:textures/misc/enchanted_glint_item.png",
+      "colors": [
+        "0xFFFFAA1A"
+      ],
+      "speed": 0.5,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/fire.png",
+      "colors": [
+        "0xFFFFE066",
+        "0xFFFF8030",
+        "0xFFFFE066",
+        "0xFFFF8030",
+        "0xFFFFE066",
+        "0xFFFF8030"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 0.25,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF010602",
+        "0xFFFF8030"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 0.25,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x96FFE066"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 0.25,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFF8030"
+      ],
+      "speed": 3,
+      "interpolate": true,
+      "patternScale": 2.25,
+      "simultaneous": true
+    }
+  ]
+}

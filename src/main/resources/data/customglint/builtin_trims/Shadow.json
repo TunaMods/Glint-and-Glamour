@@ -1,0 +1,30 @@
+{
+  "name": "Shadow",
+  "glowing": false,
+  "displayName": "Shadow",
+  "nameColor": "0x6E2288",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF6E2288",
+        "0xFF4A1A5E"
+      ],
+      "speed": 0.12,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xC8C83CC8",
+        "0x8C2A0E3A"
+      ],
+      "speed": 0.35,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Ignited",
+  "glowing": false,
+  "displayName": "Ignited",
+  "nameColor": "0xFF4500",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/plasma.png",
+      "colors": [
+        "0xFFFF1500",
+        "0xFFFF6A00",
+        "0xFFFFC040"
+      ],
+      "speed": 0.9,
+      "interpolate": true,
+      "patternScale": 0.5,
+      "simultaneous": true
+    }
+  ]
+}

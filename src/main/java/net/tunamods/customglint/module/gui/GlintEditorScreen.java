@@ -29,6 +29,8 @@ import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.GlintClientConfig;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
+import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.network.GiveGlintTrimPacket;
 import net.tunamods.customglint.module.network.GlintApplyPacket;
@@ -37,12 +39,15 @@ import net.tunamods.customglint.module.network.GlintWandDeleteBlueprintPacket;
 import net.tunamods.customglint.module.network.GlintWandRequestBlueprintsPacket;
 import net.tunamods.customglint.module.network.GlintWandSaveBlueprintPacket;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
@@ -169,11 +174,13 @@ public class GlintEditorScreen extends Screen {
     private EditBox      designSearchBox;
     private static final int DESIGN_ROWS = 10, DESIGN_ROW_H = 13;
 
-    // ── Glint import overlay (server blueprint pool) ──────────────────────────
+    // ── Glint import overlay (server blueprint pool, then the built-in trims) ──
     private boolean      showImportPicker = false;
-    /** Full list of server blueprint names; {@link #availableGlints} is the search-filtered view. */
-    private List<String> allGlints        = new ArrayList<>();
-    private List<String> availableGlints  = new ArrayList<>();
+    // builtin is null for a server blueprint.
+    private record ImportRow(String name, @Nullable BuiltinTrims.Entry builtin) {}
+    /** Every import row; {@link #availableGlints} is the search-filtered view. */
+    private List<ImportRow> allGlints       = new ArrayList<>();
+    private List<ImportRow> availableGlints = new ArrayList<>();
     private int          importScroll     = 0;
     private EditBox      importSearchBox;
     /** Blueprint-pool size the list was last built from, so the picker rebuilds when the async sync lands. */
@@ -760,24 +767,36 @@ public class GlintEditorScreen extends Screen {
         rebuildImportList();
     }
 
-    /** Rebuild the Import list from the synced server blueprint pool (name → JSON), then re-apply the search. */
+    /** Rebuild the Import list from the synced server blueprint pool (name → JSON) and the built-in trims, then
+     *  re-apply the search. */
     private void rebuildImportList() {
-        allGlints = new ArrayList<>(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.keySet());
-        allGlints.sort(String.CASE_INSENSITIVE_ORDER);
+        List<String> names = new ArrayList<>(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.keySet());
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        allGlints = new ArrayList<>();
+        Set<String> listed = new HashSet<>();
+        for (String n : names) {
+            allGlints.add(new ImportRow(n, null));
+            listed.add(n.toLowerCase(Locale.ROOT));
+        }
+        // A saved copy of a built-in under the same name stands in for it, so it isn't listed twice.
+        for (BuiltinTrims.Entry b : BuiltinTrims.all()) {
+            if (!listed.contains(b.name().toLowerCase(Locale.ROOT))) allGlints.add(new ImportRow(b.name(), b));
+        }
         lastListedCount = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.size();
         filterGlints(importSearchBox != null ? importSearchBox.getValue() : "");
     }
 
-    /** Load one blueprint from the synced pool into the editor, replacing every layer and modifier. */
-    private void loadBlueprint(String name) {
-        String json = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(name);
+    /** Load one import row (a synced server blueprint or a built-in trim) into the editor, replacing every layer
+     *  and modifier. */
+    private void loadBlueprint(ImportRow row) {
+        String json = row.builtin() != null ? row.builtin().json()
+                : GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(row.name());
         if (json == null) return;
+        TrimJson t = TrimJson.parse(json, MAX_LAYERS);
+        if (t == null) return; // malformed: there is nothing useful to tell the player mid-edit
         try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-
-            // Parse the untrusted trim file into temp lists, then commit to the live fields only on a fully
-            // successful parse. A malformed file throws mid-loop; working on temps keeps the eight live
-            // parallel lists equal-length (the render path indexes layerXxx.get(selectedLayer) every frame).
+            // Fill temp lists, then commit to the live fields in one pass: the render path indexes
+            // layerXxx.get(selectedLayer) every frame, so the eight parallel lists must stay equal-length.
             List<String>        tDesigns    = new ArrayList<>();
             List<List<Integer>> tColors     = new ArrayList<>();
             List<Float>         tSpeeds     = new ArrayList<>();
@@ -787,26 +806,17 @@ public class GlintEditorScreen extends Screen {
             List<Integer>       tScrollDirs = new ArrayList<>();
             List<Float>         tScrollOffs = new ArrayList<>();
 
-            if (obj.has("layers")) {
-                JsonArray layers = obj.getAsJsonArray("layers");
-                for (int i = 0; i < Math.min(layers.size(), MAX_LAYERS); i++) {
-                    JsonObject layer = layers.get(i).getAsJsonObject();
-                    String design = layer.get("design").getAsString();
-                    tDesigns.add(designShortName(Identifier.parse(design)));
-
-                    List<Integer> colors = new ArrayList<>();
-                    for (JsonElement e : layer.getAsJsonArray("colors")) {
-                        String colorStr = e.getAsString();
-                        colors.add((int) Long.parseLong(colorStr.replace("0x", ""), 16));
-                    }
-                    tColors.add(colors);
-                    tSpeeds.add(layer.has("speed") ? layer.get("speed").getAsFloat() : 1.0f);
-                    tInterp.add(layer.has("interpolate") ? layer.get("interpolate").getAsBoolean() : true);
-                    tScales.add(layer.has("patternScale") ? layer.get("patternScale").getAsFloat() : 1.0f);
-                    tSim.add(layer.has("simultaneous") ? layer.get("simultaneous").getAsBoolean() : true);
-                    tScrollDirs.add(layer.has("scroll") ? layer.get("scroll").getAsInt() : CustomGlint.SCROLL_E);
-                    tScrollOffs.add(layer.has("offset") ? layer.get("offset").getAsFloat() : 0.0f);
-                }
+            for (CustomGlint.Layer layer : t.layers()) {
+                tDesigns.add(designShortName(layer.design()));
+                List<Integer> colors = new ArrayList<>();
+                for (int c : layer.colors()) colors.add(c);
+                tColors.add(colors);
+                tSpeeds.add(layer.speed());
+                tInterp.add(layer.interpolate());
+                tScales.add(layer.patternScale());
+                tSim.add(layer.simultaneous());
+                tScrollDirs.add(layer.scrollDir());
+                tScrollOffs.add(layer.scrollOffset());
             }
 
             if (tDesigns.isEmpty()) {
@@ -837,28 +847,16 @@ public class GlintEditorScreen extends Screen {
             // path's colors.get(editingColorIdx) can't index past the new (shorter) list.
             editingColorIdx = 0;
 
-            if (obj.has("glowing")) glowEnabled = obj.get("glowing").getAsBoolean();
+            glowEnabled = t.glowing();
 
             // Manual glow colors, saved by the Save Design / Glint Table export; absent → auto mode (glow
             // follows layer 0), so clear any leftover overrides from the trim we were editing.
             glowOverrideColors.clear();
             editingGlowColor = false;
-            if (obj.has("glowColors")) {
-                for (JsonElement e : obj.getAsJsonArray("glowColors"))
-                    glowOverrideColors.add((int) Long.parseLong(e.getAsString().replace("0x", ""), 16));
-            }
+            for (int c : t.glowColors()) glowOverrideColors.add(c);
 
-            if (obj.has("displayName")) {
-                trimName = obj.get("displayName").getAsString();
-            } else {
-                trimName = "";
-            }
-            if (obj.has("nameColor")) {
-                int rgb = (int) Long.parseLong(obj.get("nameColor").getAsString().replace("0x", ""), 16) & 0xFFFFFF;
-                trimNameColor = (rgb << 8) | 0xFF;
-            } else {
-                trimNameColor = 0xFFFFFFFF;
-            }
+            trimName = t.displayName();
+            trimNameColor = t.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFFFF : (t.nameRgb() << 8) | 0xFF;
 
             if (trimNameBox != null) {
                 trimNameBox.setValue(trimName);
@@ -875,7 +873,7 @@ public class GlintEditorScreen extends Screen {
             showImportPicker = false;
             syncWandState();
         } catch (Exception e) {
-            // Malformed blueprint JSON. There is nothing useful to tell the player mid-edit, so drop it.
+            // A layer the editor can't show. There is nothing useful to tell the player mid-edit, so drop it.
         }
     }
 
@@ -1176,13 +1174,16 @@ public class GlintEditorScreen extends Screen {
             label(g, Component.translatable("screen.customglint.glint_editor.import_empty"), ox + 4, listY + 2, 0xFF888888);
         }
         for (int i = 0; i < IMPORT_ROWS && importScroll + i < availableGlints.size(); i++) {
-            String glint = availableGlints.get(importScroll + i);
+            ImportRow row = availableGlints.get(importScroll + i);
             int ry = listY + i * IMPORT_ROW_H;
             boolean hovered = mx >= ox && mx < sbX && my >= ry && my < ry + IMPORT_ROW_H;
             if (hovered) g.fill(ox, ry, sbX, ry + IMPORT_ROW_H, 0x40FFFFFF);
-            label(g, glint, ox + 4, ry + 2, 0xDDDDDD);
-            // Trash icon on the far right of a hovered row (mirrors the Glint Table's import list).
-            if (hovered) {
+            // A built-in row is drawn in its own name colour.
+            int nameRgb = row.builtin() == null ? TrimJson.NO_NAME_COLOR : row.builtin().trim().nameRgb();
+            label(g, row.name(), ox + 4, ry + 2, nameRgb == TrimJson.NO_NAME_COLOR ? 0xDDDDDD : nameRgb);
+            // Trash icon on the far right of a hovered row (mirrors the Glint Table's import list). Built-in
+            // rows can't be deleted.
+            if (hovered && row.builtin() == null) {
                 boolean onTrash = mx >= sbX - IMP_TRASH_W && mx < sbX;
                 GuiHelpers.drawTrashIcon(g, sbX - IMP_TRASH_W + 2, ry + 3, onTrash ? 0xFFFF5555 : 0xFFB05050);
             }
@@ -1194,7 +1195,7 @@ public class GlintEditorScreen extends Screen {
     private void filterGlints(String query) {
         String lq = query == null ? "" : query.toLowerCase();
         availableGlints = lq.isEmpty() ? new ArrayList<>(allGlints) : allGlints.stream()
-                .filter(d -> d.toLowerCase().contains(lq))
+                .filter(d -> d.name().toLowerCase().contains(lq))
                 .collect(Collectors.toList());
         importScroll = Math.max(0, Math.min(importScroll, Math.max(0, availableGlints.size() - IMPORT_ROWS)));
     }
@@ -1305,11 +1306,12 @@ public class GlintEditorScreen extends Screen {
                 int row = (int)(my - listY) / IMPORT_ROW_H;
                 int idx = importScroll + row;
                 if (row < IMPORT_ROWS && idx < availableGlints.size()) {
-                    // Trash hotzone on the right edge deletes the blueprint; anywhere else loads it.
-                    if (mx >= sbX - IMP_TRASH_W) {
-                        deleteImport(availableGlints.get(idx));
+                    // Trash hotzone on the right edge deletes a server blueprint; anywhere else loads it.
+                    ImportRow picked = availableGlints.get(idx);
+                    if (mx >= sbX - IMP_TRASH_W && picked.builtin() == null) {
+                        deleteImport(picked.name());
                     } else {
-                        loadBlueprint(availableGlints.get(idx));
+                        loadBlueprint(picked);
                         rebuildWidgets();
                     }
                 }

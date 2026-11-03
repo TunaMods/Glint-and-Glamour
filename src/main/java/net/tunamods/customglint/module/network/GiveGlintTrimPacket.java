@@ -70,39 +70,9 @@ public class GiveGlintTrimPacket implements CustomPacketPayload {
                     || player.getOffhandItem().getItem() instanceof GlintWandItem;
             if (!holdingWand) return;
 
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-
-            if (pkt.layers.length > 0) {
-                // Roll a unique seed into any unseeded chromatic layer (the editor builds layers without one).
-                CustomGlint.Layer[] seeded = CustomGlint.ensureChromaticSeeds(pkt.layers);
-                CustomGlint.Layer layer0 = seeded[0];
-                for (int color : layer0.colors()) GlintTrimItem.addColor(trim, color);
-                GlintTrimItem.setSpeed(trim, layer0.speed());
-                GlintTrimItem.setScale(trim, layer0.patternScale());
-                GlintTrimItem.setScrollDir(trim, layer0.scrollDir());
-                GlintTrimItem.setScrollOffset(trim, layer0.scrollOffset());
-                GlintTrimItem.setPattern(trim, layer0.design());
-                GlintTrimItem.setGlowing(trim, pkt.glowing);
-
-                // The GlintTrimItem setters above only seed the trim's display config + CustomModelData;
-                // each of them rewrites the glint Data as a single SEQUENTIAL layer. Write the real Data
-                // from the packet layers last so every layer's simultaneous flag (and any extra layers)
-                // is preserved, otherwise a single-layer simultaneous trim always came out sequential.
-                CustomGlint.write(trim, seeded);
-                CustomGlint.setGlowing(trim, pkt.glowing);
-                // Keep the TrimConfig seed in sync with the Data we just wrote (setPattern rolled its own,
-                // independent seed; align both so the preview, smithing transfer, and later edits agree).
-                GlintTrimItem.setSeed(trim, layer0.seed());
-            }
-
-            if (!pkt.trimName.isEmpty()) {
-                // trimNameColor is packed RGBA; drop the low alpha byte to the 0xRRGGBB TextColor expects.
-                Component displayName = Component.literal(pkt.trimName)
-                    .withStyle(s -> s.withColor(TextColor.fromRgb((pkt.trimNameColor >>> 8) & 0xFFFFFF)));
-                trim.set(DataComponents.CUSTOM_NAME, displayName);
-            }
-
-            player.addItem(trim);
+            // trimNameColor is packed RGBA; drop the low alpha byte to the 0xRRGGBB TextColor expects.
+            player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
+                    (pkt.trimNameColor >>> 8) & 0xFFFFFF));
         });
     }
 }

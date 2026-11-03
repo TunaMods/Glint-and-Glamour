@@ -1,6 +1,8 @@
 [2.0.0]
 
 - Glow outlines are much cheaper on the GPU, which mostly helps laptops and integrated graphics. Outline render scale 2 and 3 also stop drawing over the empty parts of the screen
+- 30 elemental trims are now built in, six lines of five tiers. They show in the Glint Table and wand Import lists, and chest loot rarely drops one as a finished trim
+- A trim given from the wand editor now keeps its manual glow colors
 
 [1.9.0]
 
