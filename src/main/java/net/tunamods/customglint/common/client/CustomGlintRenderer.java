@@ -651,8 +651,9 @@ public final class CustomGlintRenderer extends RenderStateShard {
     /** Hard cap on each glint RenderType cache. A creative player cycling colours/designs on the wand
      *  generates a distinct key per config; without a bound these maps (and the native
      *  {@link ByteBufferBuilder} each cached RT pins in {@code fixedBuffers}) grow for the whole session.
-     *  256 covers any realistic on-screen variety; the eldest entry is evicted (buffer closed) past it. */
-    private static final int RT_CACHE_CAP = 256;
+     *  2048 covers a recipe viewer full of multi-colour tears (each colour of each layer is its own key);
+     *  at 256 such a screen evicted and rebuilt RTs every frame. The eldest entry is evicted (buffer closed) past it. */
+    private static final int RT_CACHE_CAP = 2048;
 
     /** Access-order LRU of glint RenderTypes. On eviction it closes the RT's native fixed buffer
      *  ({@link #evictRt}) and drops the paired colour holder so the two caches stay in lockstep. */

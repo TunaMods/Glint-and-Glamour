@@ -22,6 +22,7 @@ import net.minecraft.world.item.Items;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.GlintBufferGuard;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -109,7 +110,7 @@ public class ItemRendererMixin {
      *  (creative menu, or a screen that armed the batch), else the normal inline buffer. See applyGlint for
      *  which screens defer and where each drains. */
     private static VertexConsumer cg_glintBuf(MultiBufferSource buffer, RenderType rt, boolean guiHud) {
-        return guiHud ? CustomGlintRenderer.guiGlintBuffer(rt) : buffer.getBuffer(rt);
+        return guiHud ? CustomGlintRenderer.guiGlintBuffer(rt) : GlintBufferGuard.glintBuffer(buffer, rt);
     }
 
     /** Returns a VertexMultiConsumer combining all glint layers + base renderType, or null if no glint. */
