@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.Set;
 
 /**
@@ -1296,7 +1297,10 @@ public final class EntityGlintRender {
 
     /** Identity cache for {@link #isEntitySurface}: RenderTypes are interned singletons drawn every frame,
      *  so the {@code toString()} + prefix scan is computed once per distinct RenderType, not per submit. */
-    private static final Map<RenderType, Boolean> SURFACE_CACHE = new IdentityHashMap<>();
+    // RenderType keeps identity equality, so a WeakHashMap is an identity map here, and weak so a dropped type (an
+    // evicted glint type, a mod's per-texture type) doesn't stay alive in it until the next reload.
+    private static final Map<RenderType, Byte> SURFACE_CACHE = new WeakHashMap<>();
+    private static final byte NOT_SURFACE = 0, OPAQUE_SURFACE = 1, TRANSLUCENT_SURFACE = 2;
 
     /** Drops the entity-surface identity cache on resource reload (called from {@code clearTextures}). */
     public static void clearSurfaceCache() { SURFACE_CACHE.clear(); }
@@ -1308,10 +1312,22 @@ public final class EntityGlintRender {
      * and per-layer outline tee ({@code ModelFeatureRendererMixin}) only augment real entity geometry.
      */
     public static boolean isEntitySurface(RenderType rt) {
-        Boolean cached = SURFACE_CACHE.get(rt);
+        return surfaceOf(rt) != NOT_SURFACE;
+    }
+
+    // A translucent entity surface (slime outer shell, entity_translucent*): its depth is re-sorted every frame.
+    public static boolean isTranslucentSurface(RenderType rt) {
+        return surfaceOf(rt) == TRANSLUCENT_SURFACE;
+    }
+
+    // Worked out once per RenderType: toString() spells out the whole render setup, built fresh on every call,
+    // and the layer hooks ask for every model a glinted entity submits, every frame.
+    private static byte surfaceOf(RenderType rt) {
+        Byte cached = SURFACE_CACHE.get(rt);
         if (cached != null) return cached;
         String name = rt.toString();
-        boolean surface = name.startsWith("entity_") || name.startsWith("RenderType[entity_");
+        byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_SURFACE
+                : name.contains("translucent") ? TRANSLUCENT_SURFACE : OPAQUE_SURFACE;
         SURFACE_CACHE.put(rt, surface);
         return surface;
     }
