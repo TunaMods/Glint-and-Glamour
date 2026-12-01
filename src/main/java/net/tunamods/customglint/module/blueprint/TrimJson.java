@@ -8,6 +8,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.tunamods.customglint.common.CustomGlint;
 
 import javax.annotation.Nullable;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,6 +57,25 @@ public record TrimJson(CustomGlint.Layer[] layers, boolean glowing, int[] glowCo
             return new TrimJson(layers.toArray(new CustomGlint.Layer[0]), glowing, glowColors, displayName, nameRgb);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // For the Import list rows. NO_NAME_COLOR when unset or unreadable.
+    public static int nameRgbOf(@Nullable String json) {
+        if (json == null) return NO_NAME_COLOR;
+        try {
+            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
+            return obj.has("nameColor") ? hex(obj.get("nameColor")) & 0xFFFFFF : NO_NAME_COLOR;
+        } catch (Exception e) {
+            return NO_NAME_COLOR;
+        }
+    }
+
+    public static int nameRgbOf(Path file) {
+        try {
+            return nameRgbOf(Files.readString(file));
+        } catch (Exception e) {
+            return NO_NAME_COLOR;
         }
     }
 

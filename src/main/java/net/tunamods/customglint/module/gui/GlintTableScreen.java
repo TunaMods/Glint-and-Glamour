@@ -156,7 +156,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     // the printed library as a LOCKED (dimmed) build target.
     private boolean showImportPicker = false;
     private enum ImpSource { PERSONAL, SERVER, BUILTIN }
-    private record ImpEntry(String name, ImpSource source) {}
+    // nameRgb is read once, when the list is built.
+    private record ImpEntry(String name, ImpSource source, int nameRgb) {}
     private final List<ImpEntry> importAll = new ArrayList<>();
     private List<ImpEntry> importFiltered = new ArrayList<>();
     private int importScroll = 0;
@@ -1947,22 +1948,23 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             if (Files.exists(dir)) {
                 try (var stream = Files.list(dir)) {
                     stream.filter(p -> p.toString().endsWith(".json"))
-                          .map(p -> p.getFileName().toString().replace(".json", ""))
                           .sorted()
-                          .forEach(n -> importAll.add(new ImpEntry(n, ImpSource.PERSONAL)));
+                          .forEach(p -> importAll.add(new ImpEntry(p.getFileName().toString().replace(".json", ""),
+                                  ImpSource.PERSONAL, TrimJson.nameRgbOf(p))));
                 }
             }
         } catch (Exception ignored) {
             // No config dir / unreadable: leave the personal list empty.
         }
         if (!Minecraft.getInstance().hasSingleplayerServer()) {
-            for (String n : GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.keySet())
-                importAll.add(new ImpEntry(n, ImpSource.SERVER));
+            for (var s : GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.entrySet())
+                importAll.add(new ImpEntry(s.getKey(), ImpSource.SERVER, TrimJson.nameRgbOf(s.getValue())));
         }
         // A saved copy of a built-in under the same name stands in for it, so it isn't listed twice.
         Set<String> listed = importAll.stream().map(e -> e.name().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
         for (BuiltinTrims.Entry b : BuiltinTrims.all()) {
-            if (!listed.contains(b.name().toLowerCase(Locale.ROOT))) importAll.add(new ImpEntry(b.name(), ImpSource.BUILTIN));
+            if (!listed.contains(b.name().toLowerCase(Locale.ROOT)))
+                importAll.add(new ImpEntry(b.name(), ImpSource.BUILTIN, b.trim().nameRgb()));
         }
         filterImport(importSearchBox != null ? importSearchBox.getValue() : "");
     }
@@ -2023,16 +2025,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         };
     }
 
+    // A trim with no name color takes its source's color.
     private static int importRowColor(ImpEntry e) {
-        return switch (e.source()) {
-            case PERSONAL -> 0xFFDDDDDD;
-            case SERVER -> 0xFFE0C060;
-            case BUILTIN -> {
-                BuiltinTrims.Entry b = BuiltinTrims.get(e.name());
-                int rgb = b == null ? TrimJson.NO_NAME_COLOR : b.trim().nameRgb();
-                yield rgb == TrimJson.NO_NAME_COLOR ? 0xFFDDDDDD : 0xFF000000 | rgb;
-            }
-        };
+        if (e.nameRgb() != TrimJson.NO_NAME_COLOR) return 0xFF000000 | e.nameRgb();
+        return e.source() == ImpSource.SERVER ? 0xFFE0C060 : 0xFFDDDDDD;
     }
 
     /** Right-click Import: save the current preview build to {@code config/glint-and-glamour/trims/<name>.json}, the
