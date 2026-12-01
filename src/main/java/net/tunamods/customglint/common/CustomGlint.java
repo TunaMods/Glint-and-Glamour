@@ -469,6 +469,25 @@ public final class CustomGlint {
         stack.remove(CustomGlintComponents.GLINT.get());
     }
 
+    // Trim glint
+    // Drawn only on the texels of the piece's vanilla armor trim, and the piece's own glint stays off them. Its
+    // own component, so writing, removing or counting the piece's glint never touches it. Does nothing on a
+    // piece with no trim.
+    @Nullable
+    public static Data readTrim(ItemStack stack) {
+        return stack.isEmpty() ? null : stack.get(CustomGlintComponents.TRIM_GLINT.get());
+    }
+    public static boolean hasTrim(ItemStack stack) {
+        return readTrim(stack) != null;
+    }
+    public static void writeTrim(ItemStack stack, Layer[] layers) {
+        if (layers == null || layers.length == 0) { removeTrim(stack); return; }
+        stack.set(CustomGlintComponents.TRIM_GLINT.get(), new Data(layers));
+    }
+    public static void removeTrim(ItemStack stack) {
+        stack.remove(CustomGlintComponents.TRIM_GLINT.get());
+    }
+
     public static boolean isGlowing(ItemStack stack) {
         return itemState(stack).glowing();
     }

@@ -8,15 +8,24 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.layers.EquipmentLayerRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.EquipmentAssetManager;
 import net.minecraft.client.resources.model.EquipmentClientInfo;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.equipment.EquipmentAsset;
+import net.minecraft.world.item.equipment.trim.ArmorTrim;
 import net.neoforged.neoforge.client.ClientHooks;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
+import net.tunamods.customglint.common.client.GlintPipelines;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -47,6 +56,15 @@ import java.util.List;
  */
 @Mixin(EquipmentLayerRenderer.class)
 public class EquipmentLayerRendererMixin {
+
+    // The armor trim atlas vanilla's renderLayers draws trims from, kept from the constructor.
+    @Unique
+    private TextureAtlas cg_trimAtlas;
+
+    @Inject(method = "<init>", at = @At("RETURN"), require = 0)
+    private void cg_keepTrimAtlas(EquipmentAssetManager equipmentAssets, TextureAtlas armorTrimAtlas, CallbackInfo ci) {
+        cg_trimAtlas = armorTrimAtlas;
+    }
 
     private static final String RENDER_LAYERS =
         "renderLayers(Lnet/minecraft/client/resources/model/EquipmentClientInfo$LayerType;"
@@ -79,6 +97,12 @@ public class EquipmentLayerRendererMixin {
         // the GlintState component), this fires per equipment layer per wearer per frame.
         var glintState = CustomGlint.readStateForRender(itemStack);
         CustomGlint.Data glint = glintState.data();
+        CustomGlint.Data trimGlint = CustomGlint.readTrim(itemStack);
+        // The piece's own glint never shows on its trim, and a trim glint shows on the trim alone. Vanilla's
+        // trim draws at the armor's own depth, so both glints mask against the trim's sprite instead.
+        TextureAtlasSprite trimSprite = glint != null || trimGlint != null
+                ? cg_trimSprite(itemStack, layerType, assetId) : null;
+        GlintPipelines.TrimMask outside = trimSprite != null ? CustomGlintRenderer.trimMask(trimSprite, false) : null;
         // Elytra/capes (WINGS) are thin double-sided meshes AND the two folded wings overlap along the spine.
         // In phase the EQUAL depth test already keeps only the nearest surface, but the post-shader overlay
         // has no such test, so it gets a depth pre-pass (forWingDepthPrepass) + a LEQUAL wing pass, which
@@ -88,48 +112,10 @@ public class EquipmentLayerRendererMixin {
         // OWN isolated ring so it doesn't fuse into the wearer's body outline.
         boolean isWings = layerType == EquipmentClientInfo.LayerType.WINGS;
 
-        if (glint != null) {
-            CustomGlint.Layer[] gl = glint.layers();
-            for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                int[] colors = gl[layerIdx].colors();
-                if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
-                // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
-                // chromatic goes flat white (the reported elytra bug) and normal glint goes SOLID (opaque
-                // gbuffer program). Queue BOTH for the post-Iris overlay drain, cut out against the equipment
-                // texture. See EntityGlintRender.queueGlintOverlayModel / drainChromaticOverlays.
-                boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                if (CustomGlintRenderer.isShaderPackActive()) {
-                    Identifier tex = cg_equipTexture(layers, layerType, itemStack, playerTextureOverride);
-                    // Depth pre-pass RT for the two overlapping folded wings (null for flat armor); the drain
-                    // primes the isolated depth with it so the LEQUAL wing pass drops the farther wing.
-                    RenderType wingDepth = isWings && tex != null ? CustomGlintRenderer.forWingDepthPrepass(tex) : null;
-                    if (chroma) {
-                        RenderType rt = tex == null ? null : CustomGlintRenderer.forArmorGlintOverlay(glint, layerIdx, tex, isWings);
-                        if (rt != null) EntityGlintRender.queueChromaticModel(model, state, poseStack.last(), rt, lightCoords, false, wingDepth);
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++) {
-                            RenderType rt = tex == null ? null : CustomGlintRenderer.forArmorGlintOverlayNormal(glint, layerIdx, i, tex, isWings);
-                            if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, poseStack.last(), rt, lightCoords,
-                                    CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), false, wingDepth);
-                        }
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                        RenderType rt = tex == null ? null : CustomGlintRenderer.forArmorGlintOverlayNormal(glint, layerIdx, 0, tex, isWings);
-                        if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, poseStack.last(), rt, lightCoords, color, false, wingDepth);
-                    }
-                } else if (gl[layerIdx].simultaneous() && !chroma) {
-                    for (int i = 0; i < colors.length; i++) {
-                        RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, i);
-                        if (rt != null) cg_submit(collector, model, state, poseStack, rt, lightCoords,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, 0);
-                    if (rt != null) cg_submit(collector, model, state, poseStack, rt, lightCoords, color);
-                }
-            }
-        }
+        if (glint != null) cg_drawGlint(glint, outside, layerType, model, state, itemStack, poseStack, collector,
+                lightCoords, playerTextureOverride, layers, isWings);
+        if (trimGlint != null && trimSprite != null) cg_drawGlint(trimGlint, CustomGlintRenderer.trimMask(trimSprite, true),
+                layerType, model, state, itemStack, poseStack, collector, lightCoords, playerTextureOverride, layers, false);
 
         // Glow outline, independent of the glint (a Glow-Trimmed armor piece with no glint still
         // outlines). Queued for the AfterWeather drain (the same mask + composite as entities).
@@ -146,6 +132,76 @@ public class EquipmentLayerRendererMixin {
                         glint, glowing, glowColors, glintState.glowSpeed(), glintState.glowInterp(), isWings);
             }
         }
+    }
+
+    // One glint over the piece. trim, when the piece has one, keeps this glint off the trim (the piece's own
+    // glint) or on it alone (the trim glint).
+    @Unique
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void cg_drawGlint(CustomGlint.Data glint, GlintPipelines.@Nullable TrimMask trim,
+            EquipmentClientInfo.LayerType layerType, Model model, Object state, ItemStack itemStack, PoseStack poseStack,
+            SubmitNodeCollector collector, int lightCoords, Identifier playerTextureOverride, List<?> layers,
+            boolean isWings) {
+        CustomGlint.Layer[] gl = glint.layers();
+        for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
+            int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
+            // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
+            // chromatic goes flat white and normal glint goes SOLID (opaque
+            // gbuffer program). Queue BOTH for the post-Iris overlay drain, cut out against the equipment
+            // texture. See EntityGlintRender.queueGlintOverlayModel / drainChromaticOverlays.
+            boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
+            if (CustomGlintRenderer.isShaderPackActive()) {
+                Identifier tex = cg_equipTexture(layers, layerType, itemStack, playerTextureOverride);
+                // Depth pre-pass RT for the two overlapping folded wings (null for flat armor); the drain
+                // primes the isolated depth with it so the LEQUAL wing pass drops the farther wing.
+                RenderType wingDepth = isWings && tex != null ? CustomGlintRenderer.forWingDepthPrepass(tex) : null;
+                if (chroma) {
+                    RenderType rt = tex == null ? null : trim != null
+                            ? CustomGlintRenderer.forArmorGlintOverlay(glint, layerIdx, tex, trim)
+                            : CustomGlintRenderer.forArmorGlintOverlay(glint, layerIdx, tex, isWings);
+                    if (rt != null) EntityGlintRender.queueChromaticModel(model, state, poseStack.last(), rt, lightCoords, false, wingDepth);
+                } else if (gl[layerIdx].simultaneous()) {
+                    for (int i = 0; i < colors.length; i++) {
+                        RenderType rt = tex == null ? null : cg_overlayNormal(glint, layerIdx, i, tex, isWings, trim);
+                        if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, poseStack.last(), rt, lightCoords,
+                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), false, wingDepth);
+                    }
+                } else {
+                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
+                    RenderType rt = tex == null ? null : cg_overlayNormal(glint, layerIdx, 0, tex, isWings, trim);
+                    if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, poseStack.last(), rt, lightCoords, color, false, wingDepth);
+                }
+            } else if (gl[layerIdx].simultaneous() && !chroma) {
+                for (int i = 0; i < colors.length; i++) {
+                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, i, trim);
+                    if (rt != null) cg_submit(collector, model, state, poseStack, rt, lightCoords,
+                            CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
+                }
+            } else {
+                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
+                RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, 0, trim);
+                if (rt != null) cg_submit(collector, model, state, poseStack, rt, lightCoords, color);
+            }
+        }
+    }
+
+    @Unique
+    private static RenderType cg_overlayNormal(CustomGlint.Data glint, int layerIdx, int colorIdx, Identifier tex,
+            boolean isWings, GlintPipelines.@Nullable TrimMask trim) {
+        return trim != null ? CustomGlintRenderer.forArmorGlintOverlayNormal(glint, layerIdx, colorIdx, tex, trim)
+                : CustomGlintRenderer.forArmorGlintOverlayNormal(glint, layerIdx, colorIdx, tex, isWings);
+    }
+
+    // The sprite vanilla draws this piece's trim with, or null when it has none: the same lookup renderLayers
+    // makes. A missing sprite is fully opaque and would mask the whole piece, so it counts as no trim.
+    @Unique
+    @Nullable
+    private TextureAtlasSprite cg_trimSprite(ItemStack itemStack, EquipmentClientInfo.LayerType layerType,
+            ResourceKey<EquipmentAsset> assetId) {
+        if (cg_trimAtlas == null || layerType == EquipmentClientInfo.LayerType.HUMANOID_BABY) return null;
+        ArmorTrim trim = itemStack.get(DataComponents.TRIM);
+        if (trim == null) return null;
+        return CustomGlintRenderer.trimSprite(cg_trimAtlas, trim, layerType, assetId);
     }
 
     /** The equipment layer's resolved texture (player-skin override, then the layer's own texture, then the
