@@ -1,13 +1,25 @@
 [2.0.0]
 
 Added:
-- 30 elemental trims are now built in, six lines of five tiers. They show in the Glint Table and wand Import lists, and chest loot rarely drops one as a finished trim
+- 30 elemental trims are now built in, six lines of five tiers. They all show in the Glint Table and wand Import lists
+- Treasure trims: the top two tiers can turn up finished in structure chests, about 1 chest in 400, each element in its own structures. Fire in bastions, nether fortresses and ruined portals, Water in shipwrecks, buried treasure and ocean ruins, Grass in jungle temples and woodland mansions, Ghost in ancient cities and strongholds, Dark in end cities, dungeons and mineshafts, Light in desert pyramids, pillager outposts and igloos
+- Import list names are drawn in each trim's own name color
+- The Glint Guide: a book every player gets the first time they join a world, covering everything from finding a first trim to the Glint Table. It has chapters you can jump between, recipe grids, items wearing their real glints, a turning Glint Table and glinted mobs. It scales up to fill the window, sizes each page's text to fit, and has Back and Contents bookmarks, page arrows and page dots. Lost it? Craft any Glint or Glow Trim with a Book for another. Its content is a JSON file, so a resource pack can rewrite it
+- Trim glints: a glinted armor trim smithing template puts its glint on the trim it applies, and only there. The armor piece's own glint stays off its trim, so the two can differ
 
 Altered:
 - Glow outlines are cheaper on the GPU, which mostly helps laptops and integrated graphics. Each outline only scans as far as its own ring reaches, so far-away and dropped items cost less. They look exactly the same
+- Glints cost less every frame, most of all on glinted mobs and armor. A layer that shows several colors at once now draws in one pass instead of one per color (without a shader pack), glinted mobs no longer churn memory while they render, and a large glowing item's outline skips the empty space around it. Same look as before
 
 Fixed:
 - A trim given from the wand editor now keeps its manual glow colors
+- The game no longer crashes on launch with Excessive Utilities installed, and Mo' Bends no longer leaves wool, saddles and mob clothing out of glow outlines. Glint & Glamour now shares the entity draws it hooks with other mods instead of claiming them, so mods that tint or reshape mobs work alongside it
+- ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
+- With more than 256 different glints on screen at once, some of them no longer drop out
+- Two identical glint layers on one armor piece no longer crash the game
+- With a shader pack on, glinted items and armor no longer leak a little memory every frame
+- A chromatic glint no longer turns into the missing-texture pattern after more than 256 different chromatic color sets in one session
+- Epic Knights: two glinted decorations that differ only in scroll direction, scroll offset or color timing no longer draw with the same scroll and timing
 
 [1.9.0]
 
