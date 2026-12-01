@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -64,14 +65,58 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      *  {@link CustomGlintRenderer#clearTextures()}, mirroring how the core BY_* caches are cleared. */
     public static void clearCaches() {
         evictAll(SLOT_WRITE_CACHE.values());     SLOT_WRITE_CACHE.clear();
-        evictAll(SLOT_GLINT_CACHE.values());     SLOT_GLINT_CACHE.clear();   SLOT_GLINT_COLORS.clear();
-        evictAll(SLOT_CHROMATIC_CACHE.values()); SLOT_CHROMATIC_CACHE.clear();
+        evictDeco(SLOT_GLINT_CACHE.values());    SLOT_GLINT_CACHE.clear();
+        evictDeco(SLOT_CHROMATIC_CACHE.values()); SLOT_CHROMATIC_CACHE.clear();
         evictAll(DEPTH_PREWRITE_CACHE.values()); DEPTH_PREWRITE_CACHE.clear();
-        evictAll(SHADER_GLINT_CACHE.values());   SHADER_GLINT_CACHE.clear(); SHADER_GLINT_COLORS.clear();
+        evictDeco(SHADER_GLINT_CACHE.values());  SHADER_GLINT_CACHE.clear();
     }
 
     private static void evictAll(Collection<RenderType> rts) {
         for (RenderType rt : rts) CustomGlintRenderer.unregisterFixedBuffer(rt);
+    }
+
+    private static void evictDeco(Collection<DecoRT> entries) {
+        for (DecoRT e : entries) CustomGlintRenderer.unregisterFixedBuffer(e.rt);
+    }
+
+    // A decoration glint RenderType, the color its texture shard reads (null for chromatic), and the frame it was
+    // last handed out in.
+    private static final class DecoRT {
+        final RenderType rt;
+        final float[] holder;
+        int frame;
+        DecoRT(RenderType rt, float[] holder) { this.rt = rt; this.holder = holder; this.frame = CustomGlintRenderer.glintFrame(); }
+        RenderType use(float[] frameColor) {
+            frame = CustomGlintRenderer.glintFrame();
+            if (holder != null && frameColor != null) System.arraycopy(frameColor, 0, holder, 0, 4);
+            return rt;
+        }
+    }
+
+    // A value key, since these are looked up per layer per color every frame. The whole layer is in it, so two
+    // layers that differ only in interpolation or simultaneity each get their own RenderType and color.
+    // slot is -1 for the shader-pack cache, colorIdx -1 for chromatic.
+    private record DecoKey(int slot, CustomGlint.Layer layer, int layerIdx, int colorIdx) {}
+
+    // Capped because the stencil slot in the key moves with allocation order, so one decoration lands on many
+    // slots over a session. Access-ordered LRU; never evicts an entry handed out this frame, whose vertices are
+    // still waiting in its builder.
+    private static final int DECO_CACHE_CAP = 256;
+    private static Map<DecoKey, DecoRT> decoCache() {
+        return new LinkedHashMap<>(16, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<DecoKey, DecoRT> eldest) {
+                if (size() <= DECO_CACHE_CAP || eldest.getValue().frame == CustomGlintRenderer.glintFrame()) return false;
+                CustomGlintRenderer.unregisterFixedBuffer(eldest.getValue().rt);
+                return true;
+            }
+        };
+    }
+
+    // Built once per RenderType, for its name and its tinted-texture key.
+    private static String decoKeyString(String prefix, int slot, CustomGlint.Layer layer, int layerIdx, int colorIdx) {
+        return prefix + slot + "|" + layer.design() + "|" + Arrays.toString(layer.colors()) + "|" + layer.speed()
+                + "|" + layer.patternScale() + "|" + layer.interpolate() + "|" + layer.simultaneous() + "|"
+                + layer.seed() + "|" + colorIdx + "|" + layerIdx;
     }
 
     static { CustomGlintRenderer.additionalReloadCleanup.add(EpicKnightsGlintRT::clearCaches); }
@@ -98,7 +143,8 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     /** Per-slot WRITE RT cache, keyed by (slot, tex). Each entry's TextureStateShard closes
      *  over a stable texture, so multiple textures in one slot don't clobber each other's
      *  binding under FullyBuffered's deferred flush. */
-    private static final Map<String, RenderType> SLOT_WRITE_CACHE = new HashMap<>();
+    private static final Map<WriteKey, RenderType> SLOT_WRITE_CACHE = new HashMap<>();
+    private record WriteKey(int slot, ResourceLocation texture) {}
 
     /** Depth-correct per-slot WRITE shard. dpfail=KEEP (no back-plane bleed). Honors the once-
      *  per-frame {@code pendingFrameStencilClear} gate from CustomGlintRenderer so the stencil
@@ -129,10 +175,9 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      *  base and overlay textures (shape lives in overlay); a mutable per-slot holder would
      *  collapse the second call's texture onto both deferred draws under FullyBuffered. */
     public static RenderType forDecorationStencilWriteSlot(int v, ResourceLocation texture) {
-        String key = v + "|" + texture;
-        RenderType rt = SLOT_WRITE_CACHE.computeIfAbsent(key, k ->
+        RenderType rt = SLOT_WRITE_CACHE.computeIfAbsent(new WriteKey(v, texture), k ->
                 RenderType.create(
-                    "customglint:ek_deco_stencil_write_slot|" + k.hashCode(),
+                    "customglint:ek_deco_stencil_write_slot|" + (v + "|" + texture).hashCode(),
                     DefaultVertexFormat.POSITION_COLOR_TEX,
                     VertexFormat.Mode.QUADS,
                     1536, false, false,
@@ -173,12 +218,15 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     /** The EK decoration-glint texture-matrix animation: a triple-rotated oil-slick scroll driven by time,
      *  layer speed, and the colorIdx phase. Shared by the stencil-slot and shader-pack decoration RTs.
      *  8.0 is the base UV scale (matches core forGlint), further scaled by the layer's patternScale. */
+    // Reused: setTextureMatrix copies it, and the texturing shards run on the render thread only.
+    private static final Matrix4f DECO_MAT = new Matrix4f();
+
     private static void animateDecoMatrix(CustomGlint.Layer layer, int colorIdx) {
         float phase = (float) colorIdx / Math.max(1, layer.colors().length);
         long t = (long) (Util.getMillis() * 8.0 * layer.speed());
         float f  = (float) (t % 110000L) / 110000.0F + phase;
         float f1 = (float) (t % 30000L)  /  30000.0F;
-        Matrix4f m = new Matrix4f().translation(-f, f1, 0.0F);
+        Matrix4f m = DECO_MAT.translation(-f, f1, 0.0F);
         m.rotateZ((float) (Math.PI / 3.0));
         m.translate(f, -f1, 0.0F);
         m.rotateZ((float) (Math.PI / 3.0));
@@ -189,70 +237,74 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         RenderSystem.setTextureMatrix(m);
     }
 
-    /** Per-slot glint RT cache, keyed by (slot, design, colors, speed, scale, colorIdx). */
-    private static final Map<String, RenderType> SLOT_GLINT_CACHE = new HashMap<>();
-    private static final Map<String, float[]> SLOT_GLINT_COLORS = new HashMap<>();
+    /** Per-slot glint RT cache, keyed by (slot, layer, layerIdx, colorIdx). */
+    private static final Map<DecoKey, DecoRT> SLOT_GLINT_CACHE = decoCache();
 
     public static RenderType forDecorationGlintSlot(int slot, CustomGlint.Data glint, int layerIdx,
             float[] frameColor, int colorIdx) {
         CustomGlint.Layer layer = glint.layers()[layerIdx];
+        DecoKey dk = new DecoKey(slot, layer, layerIdx, colorIdx);
+        DecoRT hit = SLOT_GLINT_CACHE.get(dk);
+        if (hit != null) {
+            CustomGlintRenderer.registerFixedBuffer(hit.rt);
+            return hit.use(frameColor);
+        }
         if (CustomGlintRenderer.getTexture(layer.design()) == null) return null;
-        String key = "ek-deco-slot|" + slot + "|" + layer.design() + "|" + Arrays.toString(layer.colors())
-                + "|" + layer.speed() + "|" + layer.patternScale() + "|" + colorIdx + "|" + layerIdx;
-        float[] holder = SLOT_GLINT_COLORS.computeIfAbsent(key, k -> new float[4]);
-        System.arraycopy(frameColor, 0, holder, 0, 4);
-        RenderType cached = SLOT_GLINT_CACHE.computeIfAbsent(key, k -> {
-            ResourceLocation tex = layer.design();
-            return RenderType.create(
-                    "customglint:ek_deco_glint_slot|" + k.hashCode(),
-                    DefaultVertexFormat.POSITION_TEX,
-                    VertexFormat.Mode.QUADS,
-                    256, false, false,
-                    RenderType.CompositeState.builder()
-                            .setShaderState(CustomGlintRenderer.GLINT_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(tex, false, false) {
-                                @Override public void setupRenderState() {
-                                    CustomGlintRenderer.bindGlintTexture(k, tex, holder);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
-                            .setWriteMaskState(COLOR_WRITE)
-                            .setCullState(NO_CULL)
-                            .setDepthTestState(LEQUAL_DEPTH_TEST)
-                            .setLayeringState(ekGlintStencilTestLayeringSlot(slot))
-                            .setTransparencyState(GLINT_TRANSPARENCY)
-                            .setTexturingState(new TexturingStateShard("customglint:ek_deco_glint_slot_tx",
-                                    () -> animateDecoMatrix(layer, colorIdx), RenderSystem::resetTextureMatrix))
-                            .createCompositeState(false));
-        });
+        String k = decoKeyString("ek-deco-slot|", slot, layer, layerIdx, colorIdx);
+        float[] holder = new float[4];
+        ResourceLocation tex = layer.design();
+        RenderType cached = RenderType.create(
+                "customglint:ek_deco_glint_slot|" + k.hashCode(),
+                DefaultVertexFormat.POSITION_TEX,
+                VertexFormat.Mode.QUADS,
+                256, false, false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(CustomGlintRenderer.GLINT_SHADER_SHARD)
+                        .setTextureState(new TextureStateShard(tex, false, false) {
+                            @Override public void setupRenderState() {
+                                CustomGlintRenderer.bindGlintTexture(k, tex, holder);
+                            }
+                            @Override public void clearRenderState() {
+                                super.clearRenderState();
+                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                            }
+                        })
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setCullState(NO_CULL)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setLayeringState(ekGlintStencilTestLayeringSlot(slot))
+                        .setTransparencyState(GLINT_TRANSPARENCY)
+                        .setTexturingState(new TexturingStateShard("customglint:ek_deco_glint_slot_tx",
+                                () -> animateDecoMatrix(layer, colorIdx), RenderSystem::resetTextureMatrix))
+                        .createCompositeState(false));
         CustomGlintRenderer.registerFixedBuffer(cached);
-        return cached;
+        DecoRT entry = new DecoRT(cached, holder);
+        SLOT_GLINT_CACHE.put(dk, entry);
+        return entry.use(frameColor);
     }
 
-    /** Per-slot CHROMATIC RT cache, keyed like {@link #SLOT_GLINT_CACHE} but on the layer's colours/speed/scale/seed
-     *  (chromatic has no design texture). Lives here rather than in the core's BY_CHROMATIC because the key carries
-     *  our per-frame stencil slot, which would thrash that LRU. See
-     *  {@link CustomGlintRenderer#buildChromaticStencilGlint}. Released by {@link #clearCaches()}. */
-    private static final Map<String, RenderType> SLOT_CHROMATIC_CACHE = new HashMap<>();
+    /** Per-slot CHROMATIC RT cache, keyed like {@link #SLOT_GLINT_CACHE} (chromatic has no design texture, and
+     *  colorIdx is -1). Lives here rather than in the core's BY_CHROMATIC because the key carries our per-frame
+     *  stencil slot, which would thrash that LRU. See {@link CustomGlintRenderer#buildChromaticStencilGlint}.
+     *  Released by {@link #clearCaches()}. */
+    private static final Map<DecoKey, DecoRT> SLOT_CHROMATIC_CACHE = decoCache();
 
     /** Chromatic counterpart of {@link #forDecorationGlintSlot} for the stencil paths. Shares the decoration's
      *  stencil slot: the mask trims the glint to the decoration silhouette and is independent of which design the
      *  layer draws, so chromatic gates on exactly the same stamp the texture layers do. */
     public static RenderType forDecorationChromaticSlot(int slot, CustomGlint.Data glint, int layerIdx) {
         CustomGlint.Layer layer = glint.layers()[layerIdx];
-        String key = "ek-deco-chroma-slot|" + slot + "|" + Arrays.toString(layer.colors()) + "|" + layer.speed()
-                + "|" + layer.patternScale() + "|" + layer.seed() + "|" + layerIdx;
-        RenderType cached = SLOT_CHROMATIC_CACHE.get(key);
-        if (cached == null) {
-            cached = CustomGlintRenderer.buildChromaticStencilGlint(layer, key, ekGlintStencilTestLayeringSlot(slot));
-            if (cached == null) return null; // chromatic shader not loaded yet
-            SLOT_CHROMATIC_CACHE.put(key, cached);
+        DecoKey dk = new DecoKey(slot, layer, layerIdx, -1);
+        DecoRT hit = SLOT_CHROMATIC_CACHE.get(dk);
+        if (hit == null) {
+            String key = decoKeyString("ek-deco-chroma-slot|", slot, layer, layerIdx, -1);
+            RenderType rt = CustomGlintRenderer.buildChromaticStencilGlint(layer, key, ekGlintStencilTestLayeringSlot(slot));
+            if (rt == null) return null; // chromatic shader not loaded yet
+            hit = new DecoRT(rt, null);
+            SLOT_CHROMATIC_CACHE.put(dk, hit);
         }
-        CustomGlintRenderer.registerFixedBuffer(cached);
-        return cached;
+        CustomGlintRenderer.registerFixedBuffer(hit.rt);
+        return hit.use(null);
     }
 
     /**
@@ -564,48 +616,50 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      * depth lands. Otherwise FullyBuffered ordering could schedule the glint first and EQUAL
      * compares against clear-depth → invisible.
      */
-    private static final Map<String, RenderType> SHADER_GLINT_CACHE = new HashMap<>();
-    private static final Map<String, float[]> SHADER_GLINT_COLORS = new HashMap<>();
+    private static final Map<DecoKey, DecoRT> SHADER_GLINT_CACHE = decoCache();
     public static RenderType forDecorationGlintShader(CustomGlint.Data glint, int layerIdx,
             float[] frameColor, int colorIdx) {
         CustomGlint.Layer layer = glint.layers()[layerIdx];
+        DecoKey dk = new DecoKey(-1, layer, layerIdx, colorIdx);
+        DecoRT hit = SHADER_GLINT_CACHE.get(dk);
+        if (hit != null) {
+            CustomGlintRenderer.registerFixedBuffer(hit.rt);
+            return hit.use(frameColor);
+        }
         if (CustomGlintRenderer.getTexture(layer.design()) == null) return null;
-        String key = "ek-deco-sh|" + layer.design() + "|" + Arrays.toString(layer.colors())
-                + "|" + layer.speed() + "|" + layer.patternScale() + "|" + colorIdx + "|" + layerIdx;
-        float[] holder = SHADER_GLINT_COLORS.computeIfAbsent(key, k -> new float[4]);
-        System.arraycopy(frameColor, 0, holder, 0, 4);
-        RenderType cached = SHADER_GLINT_CACHE.computeIfAbsent(key, k -> {
-            ResourceLocation tex = layer.design();
-            RenderType rt = RenderType.create(
-                    "customglint:ek_decoration_glint_sh|" + k.hashCode(),
-                    DefaultVertexFormat.POSITION_TEX,
-                    VertexFormat.Mode.QUADS,
-                    256, false, false,
-                    RenderType.CompositeState.builder()
-                            .setShaderState(CustomGlintRenderer.GLINT_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(tex, false, false) {
-                                @Override public void setupRenderState() {
-                                    CustomGlintRenderer.bindGlintTexture(k, tex, holder);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
-                            .setWriteMaskState(COLOR_WRITE)
-                            .setCullState(NO_CULL)
-                            .setDepthTestState(EQUAL_DEPTH_TEST)
-                            // No layering: match the depth pre-pass which uses no polygon
-                            // offset, so EQUAL compares raw projected depths and matches.
-                            .setTransparencyState(GLINT_TRANSPARENCY)
-                            .setTexturingState(new TexturingStateShard("customglint:ek_decoration_glint_sh_texturing",
-                                    () -> animateDecoMatrix(layer, colorIdx), RenderSystem::resetTextureMatrix))
-                            .createCompositeState(false));
-            CustomGlintRenderer.tagAsLateRenderForShaders(rt);
-            return rt;
-        });
-        CustomGlintRenderer.registerFixedBuffer(cached);
-        return cached;
+        String k = decoKeyString("ek-deco-sh|", -1, layer, layerIdx, colorIdx);
+        float[] holder = new float[4];
+        ResourceLocation tex = layer.design();
+        RenderType rt = RenderType.create(
+                "customglint:ek_decoration_glint_sh|" + k.hashCode(),
+                DefaultVertexFormat.POSITION_TEX,
+                VertexFormat.Mode.QUADS,
+                256, false, false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(CustomGlintRenderer.GLINT_SHADER_SHARD)
+                        .setTextureState(new TextureStateShard(tex, false, false) {
+                            @Override public void setupRenderState() {
+                                CustomGlintRenderer.bindGlintTexture(k, tex, holder);
+                            }
+                            @Override public void clearRenderState() {
+                                super.clearRenderState();
+                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                            }
+                        })
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setCullState(NO_CULL)
+                        .setDepthTestState(EQUAL_DEPTH_TEST)
+                        // No layering: match the depth pre-pass which uses no polygon
+                        // offset, so EQUAL compares raw projected depths and matches.
+                        .setTransparencyState(GLINT_TRANSPARENCY)
+                        .setTexturingState(new TexturingStateShard("customglint:ek_decoration_glint_sh_texturing",
+                                () -> animateDecoMatrix(layer, colorIdx), RenderSystem::resetTextureMatrix))
+                        .createCompositeState(false));
+        CustomGlintRenderer.tagAsLateRenderForShaders(rt);
+        CustomGlintRenderer.registerFixedBuffer(rt);
+        DecoRT entry = new DecoRT(rt, holder);
+        SHADER_GLINT_CACHE.put(dk, entry);
+        return entry.use(frameColor);
     }
 
     /**
