@@ -185,7 +185,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Procedural chromatic glint ───────────────────────────────────────────────
+    // Procedural chromatic glint
 
     /** Custom procedural-chromatic shader (vertex + fragment): synthesises an oil-slick from value-noise
      *  instead of sampling a design texture; Sampler1 carries the up-to-8-colour palette. Files at
@@ -244,7 +244,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Procedural chromatic POST-IRIS overlay ───────────────────────────────────
+    // Procedural chromatic POST-IRIS overlay
     //
     // Under an active shader pack the chromatic glint can't draw in-phase: Iris replaces our procedural
     // program with one of its own (the glint goes flat white, the chromatic analog of the GLINT_COLOR
@@ -305,7 +305,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Normal-glint POST-IRIS overlay ───────────────────────────────────────────
+    // Normal-glint POST-IRIS overlay
     //
     // Under an active shader pack a NORMAL (non-chromatic) glint layer can't draw in-phase either: Iris
     // substitutes our GLINT_COLOR program for one of its own, and every gbuffer entity program it can pick
@@ -365,7 +365,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Wing depth pre-pass (folded-elytra spine-seam fix, shader path only) ──────────────────────
+    // Wing depth pre-pass (folded-elytra spine-seam fix, shader path only)
 
     /** Depth-only wing pre-pass shader (vertex + fragment): writes depth on the wing cutout shape and nothing
      *  to colour. Files at {@code assets/customglint/shaders/core/overlay_depth.{vsh,fsh}}. */
@@ -703,7 +703,7 @@ public final class GlintPipelines {
         return new float[]{(f + f1) * dir[0], (f + f1) * dir[1]};
     }
 
-    // ── Isolated glow-outline pipeline (parallel framegraph outline target) ──────────────────────
+    // Isolated glow-outline pipeline (parallel framegraph outline target)
     //
     // Replaces the dead-end per-pixel-depth stencil band ring the 1.20.1/1.21.1 builds used (the stencil
     // two-pass outline, removed in 26.1). That ring flickered/dropped at silhouette edges because the
