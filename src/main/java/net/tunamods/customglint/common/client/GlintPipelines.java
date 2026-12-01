@@ -21,6 +21,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 import org.joml.Matrix4f;
 
+import javax.annotation.Nullable;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import net.tunamods.customglint.common.CustomGlint;
@@ -153,7 +156,56 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Procedural chromatic glint ───────────────────────────────────────────────
+    // One-pass color layers and trim masks
+    // Both are shader defines on the glint, chromatic and overlay programs, so each variant is the same file.
+    //
+    // MULTI draws every color of a simultaneous layer in one pass: PaletteSampler holds the layer's colors
+    // (one ARGB texel each) and the shader samples the design once per color at that color's phase, writing
+    // the square root of the summed squares so one GLINT blend adds what the per-color passes added.
+    //
+    // TRIM_MASK keeps a glint off (1) or on (2) the texels of the piece's vanilla armor trim: TrimSampler is
+    // the trim atlas, and the trim sprite's rect rides spare TextureMat slots (see withTrimRect).
+
+    public static final int TRIM_NONE = 0, TRIM_EXCLUDE = 1, TRIM_ONLY = 2;
+
+    private static final Map<RenderPipeline, RenderPipeline[]> VARIANTS = new HashMap<>();
+
+    // base with MULTI and/or TRIM_MASK, built once per combination. base itself for neither.
+    public static RenderPipeline variant(RenderPipeline base, boolean multi, int trimMask) {
+        if (!multi && trimMask == TRIM_NONE) return base;
+        RenderPipeline[] slots = VARIANTS.computeIfAbsent(base, b -> new RenderPipeline[6]);
+        int slot = (multi ? 3 : 0) + trimMask;
+        RenderPipeline p = slots[slot];
+        if (p == null) {
+            RenderPipeline.Builder b = base.toBuilder()
+                    .withLocation(base.getLocation().withSuffix((multi ? "_multi" : "") + (trimMask == TRIM_NONE ? "" : "_trim" + trimMask)));
+            if (multi) b.withShaderDefine("MULTI").withSampler("PaletteSampler");
+            if (trimMask != TRIM_NONE) b.withShaderDefine("TRIM_MASK", trimMask).withSampler("TrimSampler");
+            p = slots[slot] = b.build();
+        }
+        return p;
+    }
+
+    // The UV offset between neighboring colors of a MULTI layer, in m02/m12. TextureMat only ever transforms
+    // (u, v, 0, 1) and the shaders read .xy, so rows 2 and 3 and column 2 are free for payload (chromatic
+    // already keeps its own in m20/m21/m23).
+    public static Matrix4f withPhaseStep(Matrix4f m, float stepU, float stepV) {
+        m.m02(stepU);
+        m.m12(stepV);
+        return m;
+    }
+
+    // The trim sprite's {u0, v0, u1 - u0, v1 - v0} on the trim atlas, in m03/m13/m22/m32. The shader maps the
+    // model UV into it the way TextureAtlasSprite.wrap does.
+    public static Matrix4f withTrimRect(Matrix4f m, float[] rect) {
+        m.m03(rect[0]);
+        m.m13(rect[1]);
+        m.m22(rect[2]);
+        m.m32(rect[3]);
+        return m;
+    }
+
+    // Procedural chromatic glint
 
     /** Custom procedural-chromatic shader (vertex + fragment): synthesises an oil-slick from value-noise
      *  instead of sampling a design texture; Sampler1 carries the up-to-8-colour palette. Files at
@@ -413,9 +465,18 @@ public final class GlintPipelines {
      */
     public static RenderType chromaticType(String name, Identifier whiteTex, Identifier paletteTex,
                                            LayeringTransform layering, Supplier<Matrix4f> animation) {
-        RenderSetup setup = RenderSetup.builder(CHROMATIC)
+        return chromaticType(name, whiteTex, paletteTex, layering, animation, TRIM_NONE, null);
+    }
+
+    // trimAtlas is bound for a TRIM_MASK variant (trimMask not TRIM_NONE), null otherwise.
+    public static RenderType chromaticType(String name, Identifier whiteTex, Identifier paletteTex,
+                                           LayeringTransform layering, Supplier<Matrix4f> animation,
+                                           int trimMask, @Nullable Identifier trimAtlas) {
+        RenderSetup.RenderSetupBuilder b = RenderSetup.builder(variant(CHROMATIC, false, trimMask))
                 .withTexture("Sampler0", whiteTex, GlintPipelines::glintSampler)
-                .withTexture("Sampler1", paletteTex, GlintPipelines::paletteSampler)
+                .withTexture("Sampler1", paletteTex, GlintPipelines::paletteSampler);
+        if (trimAtlas != null) b.withTexture("TrimSampler", trimAtlas, GlintPipelines::clampNearest);
+        RenderSetup setup = b
                 .setLayeringTransform(layering)
                 .setTextureTransform(new TextureTransform(name + "|tex", animation))
                 .bufferSize(256)
@@ -454,10 +515,19 @@ public final class GlintPipelines {
 
     private static RenderType chromaticOverlayType(RenderPipeline pipeline, String name, Identifier modelTex,
                                                    Identifier paletteTex, Identifier sceneDepth, Supplier<Matrix4f> animation) {
-        RenderSetup setup = RenderSetup.builder(pipeline)
+        return chromaticOverlayType(pipeline, name, modelTex, paletteTex, sceneDepth, animation, null);
+    }
+
+    // trimAtlas is bound when pipeline is a TRIM_MASK variant (see variant), null otherwise.
+    public static RenderType chromaticOverlayType(RenderPipeline pipeline, String name, Identifier modelTex,
+                                                  Identifier paletteTex, Identifier sceneDepth, Supplier<Matrix4f> animation,
+                                                  @Nullable Identifier trimAtlas) {
+        RenderSetup.RenderSetupBuilder b = RenderSetup.builder(pipeline)
                 .withTexture("Sampler0", modelTex)   // model texture: the cutout alpha-test silhouette
                 .withTexture("Sampler1", paletteTex, GlintPipelines::paletteSampler)
-                .withTexture("DepthSampler", sceneDepth, GlintPipelines::clampNearest)
+                .withTexture("DepthSampler", sceneDepth, GlintPipelines::clampNearest);
+        if (trimAtlas != null) b.withTexture("TrimSampler", trimAtlas, GlintPipelines::clampNearest);
+        RenderSetup setup = b
                 .setLayeringTransform(LayeringTransform.NO_LAYERING)
                 .setTextureTransform(new TextureTransform(name + "|tex", animation))
                 .bufferSize(1536)
@@ -497,10 +567,19 @@ public final class GlintPipelines {
 
     private static RenderType glintOverlayType(RenderPipeline pipeline, String name, Identifier grayDesign,
                                                Identifier cutoutTex, Identifier sceneDepth, Supplier<Matrix4f> animation) {
-        RenderSetup setup = RenderSetup.builder(pipeline)
+        return glintOverlayType(pipeline, name, grayDesign, cutoutTex, sceneDepth, animation, null);
+    }
+
+    // trimAtlas is bound when pipeline is a TRIM_MASK variant (see variant), null otherwise.
+    public static RenderType glintOverlayType(RenderPipeline pipeline, String name, Identifier grayDesign,
+                                              Identifier cutoutTex, Identifier sceneDepth, Supplier<Matrix4f> animation,
+                                              @Nullable Identifier trimAtlas) {
+        RenderSetup.RenderSetupBuilder b = RenderSetup.builder(pipeline)
                 .withTexture("Sampler0", grayDesign, GlintPipelines::glintSampler)
                 .withTexture("Sampler1", cutoutTex)   // model/atlas texture: the cutout alpha-test silhouette
-                .withTexture("DepthSampler", sceneDepth, GlintPipelines::clampNearest)
+                .withTexture("DepthSampler", sceneDepth, GlintPipelines::clampNearest);
+        if (trimAtlas != null) b.withTexture("TrimSampler", trimAtlas, GlintPipelines::clampNearest);
+        RenderSetup setup = b
                 .setLayeringTransform(LayeringTransform.NO_LAYERING)
                 .setTextureTransform(new TextureTransform(name + "|tex", animation))
                 .bufferSize(1536)
@@ -574,9 +653,18 @@ public final class GlintPipelines {
      *  pipeline. */
     public static RenderType glintType(String name, RenderPipeline pipeline, Identifier grayTexture,
                                        LayeringTransform layering, Supplier<Matrix4f> animation) {
-        RenderSetup setup = RenderSetup.builder(pipeline)
-                .withTexture("Sampler0", grayTexture, GlintPipelines::glintSampler)
-                .setLayeringTransform(layering)
+        return glintType(name, pipeline, grayTexture, layering, animation, null, null);
+    }
+
+    // palette for a MULTI pipeline, trimAtlas for a TRIM_MASK one, null otherwise.
+    public static RenderType glintType(String name, RenderPipeline pipeline, Identifier grayTexture,
+                                       LayeringTransform layering, Supplier<Matrix4f> animation,
+                                       @Nullable Identifier palette, @Nullable Identifier trimAtlas) {
+        RenderSetup.RenderSetupBuilder b = RenderSetup.builder(pipeline)
+                .withTexture("Sampler0", grayTexture, GlintPipelines::glintSampler);
+        if (palette != null) b.withTexture("PaletteSampler", palette, GlintPipelines::paletteSampler);
+        if (trimAtlas != null) b.withTexture("TrimSampler", trimAtlas, GlintPipelines::clampNearest);
+        RenderSetup setup = b.setLayeringTransform(layering)
                 .setTextureTransform(new TextureTransform(name + "|tex", animation))
                 .bufferSize(256)
                 .createRenderSetup();
@@ -585,13 +673,15 @@ public final class GlintPipelines {
 
     /** Block-model-layer glint RenderType on {@link #GLINT_BLOCK}: {@code grayTexture} on Sampler0 (the glint
      *  design) and {@code blockAtlas} on Sampler1 (the cutout mask the fragment shader alpha-tests). NEAREST
-     *  on the mask so the cutout edge stays crisp. */
+     *  on the mask so the cutout edge stays crisp. palette is non-null for the MULTI variant. */
     public static RenderType blockGlintType(String name, Identifier grayTexture, Identifier blockAtlas,
-                                            LayeringTransform layering, Supplier<Matrix4f> animation) {
-        RenderSetup setup = RenderSetup.builder(GLINT_BLOCK)
+                                            LayeringTransform layering, Supplier<Matrix4f> animation,
+                                            @Nullable Identifier palette) {
+        RenderSetup.RenderSetupBuilder b = RenderSetup.builder(variant(GLINT_BLOCK, palette != null, TRIM_NONE))
                 .withTexture("Sampler0", grayTexture, GlintPipelines::glintSampler)
-                .withTexture("Sampler1", blockAtlas, GlintPipelines::clampNearest)
-                .setLayeringTransform(layering)
+                .withTexture("Sampler1", blockAtlas, GlintPipelines::clampNearest);
+        if (palette != null) b.withTexture("PaletteSampler", palette, GlintPipelines::paletteSampler);
+        RenderSetup setup = b.setLayeringTransform(layering)
                 .setTextureTransform(new TextureTransform(name + "|tex", animation))
                 .bufferSize(256)
                 .createRenderSetup();

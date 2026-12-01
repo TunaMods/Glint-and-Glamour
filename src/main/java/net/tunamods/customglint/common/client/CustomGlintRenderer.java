@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.client;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderPass;
 import javax.annotation.Nullable;
@@ -25,6 +26,7 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.resources.Identifier;
 import net.tunamods.customglint.common.CustomGlint;
@@ -35,15 +37,18 @@ import org.slf4j.Logger;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.SequencedMap;
@@ -81,24 +86,38 @@ public final class CustomGlintRenderer {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<Identifier, Identifier> textureCache = new HashMap<>();
-    /** Procedural-chromatic palette strips (1px-tall RGBA), keyed by the color-array CONTENTS (see
-     *  {@link #colorsKey}). Keying on {@code Arrays.hashCode} alone collides: distinct equal-length color
-     *  arrays can hash equal (the 31*r+e formula), which would silently hand a trim the wrong cached strip.
-     *  Access-order LRU capped like the RenderType caches: one tiny DynamicTexture is registered per distinct
-     *  color-array ever seen, and without a bound they accumulate for the whole session (freed only on resource
-     *  reload). The eldest's texture is released on eviction; the cap sits far above any frame's distinct count. */
+    /** Palette strips (1px-tall RGBA, one texel per color), keyed by the color-array CONTENTS: Arrays.hashCode
+     *  alone collides, which would silently hand a trim the wrong cached strip. Opaque ones feed the chromatic
+     *  shaders, full ARGB ones the one-pass color layers.
+     *
+     *  Access-order LRU capped like the RenderType caches, but a strip is never released while a cached
+     *  RenderType binds it ({@code refs}, see {@link #holdPalette}) or was asked for this frame (the GUI binds
+     *  strips by Identifier with no RenderType). Released under a live type, a strip
+     *  leaves that type drawing a missing texture. */
     private static final int PALETTE_CACHE_CAP = 256;
-    private static final Map<String, Identifier> paletteCache =
+    private record PaletteKey(boolean opaque, int[] colors) {
+        @Override public boolean equals(Object o) {
+            return o instanceof PaletteKey k && opaque == k.opaque && Arrays.equals(colors, k.colors);
+        }
+        @Override public int hashCode() { return 31 * Arrays.hashCode(colors) + (opaque ? 1 : 0); }
+    }
+    private static final class Palette {
+        final Identifier loc;
+        int refs;
+        int frame = glintFrame;
+        Palette(Identifier loc) { this.loc = loc; }
+    }
+    private static final Map<PaletteKey, Palette> paletteCache =
         new LinkedHashMap<>(64, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<String, Identifier> eldest) {
-                if (size() <= PALETTE_CACHE_CAP) return false;
-                Identifier loc = eldest.getValue();
-                if (loc != null) {
-                    try { Minecraft.getInstance().getTextureManager().release(loc); } catch (Throwable ignored) {}
-                }
+            @Override protected boolean removeEldestEntry(Map.Entry<PaletteKey, Palette> eldest) {
+                Palette p = eldest.getValue();
+                if (size() <= PALETTE_CACHE_CAP || p.refs > 0 || p.frame == glintFrame) return false;
+                try { Minecraft.getInstance().getTextureManager().release(p.loc); } catch (Throwable ignored) {}
                 return true;
             }
         };
+    // The strip each cached RenderType binds, released with the type.
+    private static final Map<RenderType, PaletteKey> RT_PALETTE = new IdentityHashMap<>();
     /** 1×1 opaque-white dummy (lazily built), bound to the chromatic pipeline's unused Sampler0 and, on the
      *  overlay paths, as the no-cutout fallback: alpha 1 discards nothing, so the whole mesh draws. */
     private static Identifier whiteTexture;
@@ -147,21 +166,107 @@ public final class CustomGlintRenderer {
      *  sits far above any single frame's distinct-config count, so in-use entries are never evicted mid-frame. */
     private static final int RT_CACHE_CAP = 256;
 
-    /** Builds an access-order LRU RenderType cache that closes the evicted RenderType's native buffer(s). */
-    private static <K> Map<K, RenderType> newRtCache() {
-        return new LinkedHashMap<>(64, 0.75f, true) {
-            @Override protected boolean removeEldestEntry(Map.Entry<K, RenderType> eldest) {
-                if (size() <= RT_CACHE_CAP) return false;
-                evictRenderType(eldest.getValue());
-                return true;
-            }
-        };
+    // Rendered frames, so a cache can tell an entry used this frame from one it may drop.
+    private static int glintFrame;
+
+    // Called once per rendered frame, from RenderFrameEvent.Pre.
+    public static void beginGlintFrame() { glintFrame++; }
+
+    private static final class RtSlot {
+        final RenderType rt;
+        int frame = glintFrame;
+        RtSlot(RenderType rt) { this.rt = rt; }
     }
+
+    // Access-ordered LRU of RenderTypes that closes an evicted type's native buffers. Never evicts an entry
+    // handed out this frame: a submit node drawn later in the frame still holds the type, and its builder may
+    // already hold vertices, so closing it then drops them or writes into freed memory. The eldest entry is
+    // the least recently used, so when it was used this frame every entry was, and the cache grows to the
+    // frame's working set instead.
+    private static final class RtCache<K> extends LinkedHashMap<K, RtSlot> {
+        RtCache() { super(64, 0.75f, true); }
+        @Override protected boolean removeEldestEntry(Map.Entry<K, RtSlot> eldest) {
+            if (size() <= RT_CACHE_CAP || eldest.getValue().frame == glintFrame) return false;
+            evictRenderType(eldest.getValue().rt);
+            return true;
+        }
+        @Nullable RenderType use(K key) {
+            RtSlot s = get(key);
+            if (s == null) return null;
+            s.frame = glintFrame;
+            return s.rt;
+        }
+        @SuppressWarnings("unchecked")
+        RenderType add(K key, RenderType rt) {
+            put(key instanceof RtKey k ? (K) k.owned() : key, new RtSlot(rt));
+            return rt;
+        }
+        List<RenderType> types() {
+            List<RenderType> out = new ArrayList<>(size());
+            for (RtSlot s : values()) out.add(s.rt);
+            return out;
+        }
+    }
+
+    // A value key for the RenderType caches. The factories look one up per layer per color every frame, so a
+    // String key concatenated (and the color list hex-printed) on every call would cost every frame. kind names
+    // the factory and its switches. colors is compared by value and set only where the type bakes them in
+    // (chromatic palettes, one-pass layers), so types that take their color from the vertices stay shared
+    // across colors. ref and ref2 carry each surface's own texture inputs.
+    private record RtKey(int kind, @Nullable Identifier design, float speed, float scale, int colorIdx, int layerIdx,
+                         int colorCount, int scrollDir, float scrollOffset, int seed,
+                         @Nullable Object ref, @Nullable Object ref2, @Nullable int[] colors) {
+        @Override public boolean equals(Object o) {
+            return this == o || (o instanceof RtKey k && kind == k.kind && colorIdx == k.colorIdx && layerIdx == k.layerIdx
+                    && colorCount == k.colorCount && scrollDir == k.scrollDir && seed == k.seed
+                    && Float.compare(speed, k.speed) == 0 && Float.compare(scale, k.scale) == 0
+                    && Float.compare(scrollOffset, k.scrollOffset) == 0 && Objects.equals(design, k.design)
+                    && Objects.equals(ref, k.ref) && Objects.equals(ref2, k.ref2) && Arrays.equals(colors, k.colors));
+        }
+        @Override public int hashCode() {
+            int h = kind;
+            h = 31 * h + Objects.hashCode(design);
+            h = 31 * h + Float.floatToIntBits(speed);
+            h = 31 * h + Float.floatToIntBits(scale);
+            h = 31 * h + colorIdx;
+            h = 31 * h + layerIdx;
+            h = 31 * h + colorCount;
+            h = 31 * h + scrollDir;
+            h = 31 * h + Float.floatToIntBits(scrollOffset);
+            h = 31 * h + seed;
+            h = 31 * h + Objects.hashCode(ref);
+            h = 31 * h + Objects.hashCode(ref2);
+            return 31 * h + Arrays.hashCode(colors);
+        }
+        // The key a cache keeps: its own copy of colors, so a caller reusing the array can't change a stored key.
+        RtKey owned() {
+            return colors == null ? this : new RtKey(kind, design, speed, scale, colorIdx, layerIdx, colorCount,
+                    scrollDir, scrollOffset, seed, ref, ref2, colors.clone());
+        }
+    }
+
+    // RenderType names are labels (and texture-transform names derive from them). A serial keeps two configs
+    // whose keys happen to hash alike from sharing one.
+    private static int rtSerial;
+    private static int nextRtSerial() { return ++rtSerial; }
+
+    // A texture glint's key: the layer's look, without its colors unless the type bakes them in.
+    private static RtKey glintKey(int kind, Layer layer, int colorIdx, int layerIdx, @Nullable Object ref, @Nullable Object ref2) {
+        return new RtKey(kind, layer.design(), layer.speed(), layer.patternScale(), colorIdx, layerIdx,
+                layer.colors().length, layer.scrollDir(), layer.scrollOffset(), 0, ref, ref2,
+                colorIdx == ALL_COLORS ? layer.colors() : null);
+    }
+
+    // RtKey kinds. Switches ride the bits above the factory id.
+    private static final int K_ITEM = 1, K_ARMOR = 2, K_ENTITY_BODY = 3, K_BLOCK = 4, K_ENTITY_LAYER = 5,
+            K_TRANSLAYER = 6, K_OVERLAY_MODEL = 7, K_OVERLAY_SPECIAL = 8, K_OVERLAY_ITEM = 9,
+            K_CHROMATIC = 10, K_CHROMATIC_OVERLAY = 11;
+    private static final int K_FLAG_A = 1 << 8, K_FLAG_B = 1 << 9, K_FLAG_C = 1 << 10;
 
     /** Removes {@code rt} from both the captured registry and the live BufferSource's fixedBuffers, closing
      *  each native {@link ByteBufferBuilder}. Mirrors {@link #dropFixed} but also covers the live map, which
-     *  Iris/Sodium may swap for an immutable one (its {@code remove} throws, and that is swallowed). The RT
-     *  re-mints lazily on its next access. */
+     *  Iris/Sodium may swap for an immutable one (its {@code remove} throws, and that is swallowed), and every
+     *  other buffer source a glint type was put into. The RT re-mints lazily on its next access. */
     private static void evictRenderType(RenderType rt) {
         if (rt == null) return;
         if (fixedBufferRegistry != null) {
@@ -176,6 +281,31 @@ public final class CustomGlintRenderer {
                 if (lb != null) { try { lb.close(); } catch (Throwable ignored) {} }
             }
         } catch (Throwable ignored) {}
+        for (Iterator<WeakReference<Map<RenderType, ByteBufferBuilder>>> it = ADOPTED.iterator(); it.hasNext(); ) {
+            Map<RenderType, ByteBufferBuilder> fixed = it.next().get();
+            if (fixed == null) { it.remove(); continue; }
+            try {
+                ByteBufferBuilder ab = fixed.remove(rt);
+                if (ab != null) { try { ab.close(); } catch (Throwable ignored) {} }
+            } catch (UnsupportedOperationException ignored) {}
+        }
+        releasePalette(rt);
+    }
+
+    // Fixed-buffer maps of buffer sources other than the main one that a glint type was put into (the item
+    // draw puts each layer's type into whatever source it draws through, see adoptFixedBuffer), so an evicted
+    // type's builder leaves those too instead of staying there for the source's life. Weak, so a dropped
+    // source leaves with it, and compared by identity.
+    private static final List<WeakReference<Map<RenderType, ByteBufferBuilder>>> ADOPTED = new ArrayList<>();
+
+    /** Gives {@code rt} its own builder in {@code source}'s fixed buffers if it has none. A type that isn't
+     *  there shares the source's one spare builder, and asking for a second such type flushes the first,
+     *  which drops every glint layer past the first. No-op when the map is immutable (Iris, Sodium). */
+    public static void adoptFixedBuffer(MultiBufferSource.BufferSource source, RenderType rt) {
+        SequencedMap<RenderType, ByteBufferBuilder> fixed = source.fixedBuffers;
+        if (fixed.containsKey(rt) || !putFixed(fixed, rt) || fixed == fixedBufferRegistry) return;
+        for (WeakReference<Map<RenderType, ByteBufferBuilder>> ref : ADOPTED) if (ref.get() == fixed) return;
+        ADOPTED.add(new WeakReference<>(fixed));
     }
 
     public static void clearTextures() {
@@ -189,9 +319,9 @@ public final class CustomGlintRenderer {
         // resource reload (or a data pack that adds designs) re-stitches the current design set.
         invalidateGuiDesignAtlas();
         // Chromatic palette strips + the white dummy are DynamicTextures too, release and rebuild on reload.
-        for (Identifier loc : paletteCache.values())
-            if (loc != null) mc.getTextureManager().release(loc);
+        for (Palette p : paletteCache.values()) mc.getTextureManager().release(p.loc);
         paletteCache.clear();
+        RT_PALETTE.clear();
         if (whiteTexture != null) { mc.getTextureManager().release(whiteTexture); whiteTexture = null; }
         // Drop the borrowed scene-depth holder's TextureManager registration so it doesn't dangle across a
         // reload; bindSceneDepth re-registers a fresh holder on the next frame. (The view itself is owned by
@@ -214,16 +344,14 @@ public final class CustomGlintRenderer {
             // re-minted lazily on the next draw. (fixedBufferRegistry is the live bufferSource.fixedBuffers in
             // the vanilla path; under an Iris/Sodium-swapped source it can be a different instance, which
             // evictRenderType / registerLiveFixedBuffer handle separately.)
-            dropFixed(BY_GLINT.values());
-            dropFixed(BY_ARMOR_GLINT.values());
-            dropFixed(BY_ENTITY_BODY_GLINT.values());
-            dropFixed(BY_BLOCK_GLINT.values());
-            dropFixed(BY_CHROMATIC.values());
-            dropFixed(BY_CHROMATIC_OVERLAY.values());
-            dropFixed(BY_GLINT_OVERLAY.values());
-            dropFixed(BY_ENTITY_LAYER_GLINT.values());
             dropFixed(BY_GLOW_MASK.values());
             dropFixed(BY_WING_DEPTH.values());
+        }
+        // Evicted rather than dropped from the registry alone, so their builders also leave the live source (when
+        // Iris or Sodium swapped it) and every other source the item draw put them into.
+        for (RtCache<RtKey> cache : List.of(BY_GLINT, BY_ARMOR_GLINT, BY_ENTITY_BODY_GLINT, BY_BLOCK_GLINT,
+                BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY, BY_ENTITY_LAYER_GLINT)) {
+            for (RenderType rt : cache.types()) evictRenderType(rt);
         }
         BY_GLINT.clear();
         BY_ARMOR_GLINT.clear();
@@ -932,19 +1060,44 @@ public final class CustomGlintRenderer {
      *  list yields a 1×1 dummy; the shader reads the real count from the animation matrix and takes the
      *  rainbow-fallback path, so the dummy texel is never read. */
     private static Identifier getPaletteTexture(int[] colors) {
-        String key = colorsKey(colors);
-        Identifier cached = paletteCache.get(key);
-        if (cached != null) return cached;
+        return palette(colors, true).loc;
+    }
+
+    // opaque strips force alpha to 255 so texelFetch returns the pure color (chromatic); the others keep each
+    // color's alpha, which the one-pass glint scales brightness by as the per-color passes did.
+    private static Palette palette(int[] colors, boolean opaque) {
+        PaletteKey key = new PaletteKey(opaque, colors);
+        Palette cached = paletteCache.get(key);
+        if (cached != null) {
+            cached.frame = glintFrame;
+            return cached;
+        }
         int w = Math.max(1, colors.length);
         NativeImage img = new NativeImage(w, 1, false);
         for (int i = 0; i < w; i++) {
             int c = i < colors.length ? colors[i] : 0xFFFFFFFF;
-            img.setPixel(i, 0, 0xFF000000 | (c & 0xFFFFFF)); // force opaque so texelFetch returns the pure color
+            img.setPixel(i, 0, opaque ? 0xFF000000 | (c & 0xFFFFFF) : c);
         }
-        Identifier loc = CustomGlint.res("chromatic_palette/" + key);
-        Minecraft.getInstance().getTextureManager().register(loc, new DynamicTexture(() -> MOD_ID + ":chromatic_palette", img));
-        paletteCache.put(key, loc);
-        return loc;
+        String name = (opaque ? "chromatic_palette/" : "glint_palette/") + colorsKey(colors);
+        Identifier loc = CustomGlint.res(name);
+        Minecraft.getInstance().getTextureManager().register(loc, new DynamicTexture(() -> MOD_ID + ":" + name, img));
+        Palette p = new Palette(loc);
+        paletteCache.put(new PaletteKey(opaque, colors.clone()), p);
+        return p;
+    }
+
+    // rt binds this strip for as long as it stays cached.
+    private static Identifier holdPalette(RenderType rt, int[] colors, boolean opaque) {
+        Palette p = palette(colors, opaque);
+        if (RT_PALETTE.putIfAbsent(rt, new PaletteKey(opaque, colors.clone())) == null) p.refs++;
+        return p.loc;
+    }
+
+    private static void releasePalette(RenderType rt) {
+        PaletteKey key = RT_PALETTE.remove(rt);
+        if (key == null) return;
+        Palette p = paletteCache.get(key);
+        if (p != null) p.refs--;
     }
 
     /** Content key for a color array, distinct colors map to distinct keys (unlike {@code Arrays.hashCode},
@@ -1023,32 +1176,55 @@ public final class CustomGlintRenderer {
      *  {@code spritePx/atlasPx} of UV space, so without this the whole oil-slick collapses to one zoomed-in
      *  blob. {@code atlasW/16} makes a 16px sprite span ~1 UV unit (= the GUI's item-local 0..1), so both show
      *  the same ~DENSITY cells. Armor/entity sample their own 0..1 model UV, so they pass {@code 1.0}. */
-    private static RenderType chromaticRT(Layer layer, LayeringTransform layering, String tag, float uvScale) {
-        return chromaticRT(layer, layering, tag, uvScale, false);
+    private static RenderType chromaticRT(Layer layer, LayeringTransform layering, int tag, float uvScale) {
+        return chromaticRT(layer, layering, tag, uvScale, false, GlintPipelines.TRIM_NONE, null);
     }
 
+    // Chromatic surface tags: each keeps its own layering and noise scale in its own cache bucket.
+    private static final int CT_ARMOR = 1, CT_ENTITY_BODY = 2, CT_ITEM_FLAT = 3, CT_ITEM_3D = 4, CT_SPECIAL = 5,
+            CT_BLOCK = 6;
+    private static final int CO_LAYER_SOLID = 1, CO_ARMOR = 2, CO_ENTITY = 3, CO_ENTITY_LOOSE = 4, CO_SPECIAL = 5,
+            CO_ITEM = 6;
+
     /** {@code overlay=true} builds on {@link GlintPipelines#CHROMATIC_OVERLAY} (LEQUAL depth) for chromatic
-     *  drawn on top of a separately-rendered surface, block-model entity layers. See {@link #forBlockGlint}. */
-    private static RenderType chromaticRT(Layer layer, LayeringTransform layering, String tag, float uvScale, boolean overlay) {
+     *  drawn on top of a separately-rendered surface, block-model entity layers. See {@link #forBlockGlint}.
+     *  trimMask and trim mask the slick to, or off, the piece's armor trim (see {@link #forArmorGlint}). */
+    private static RenderType chromaticRT(Layer layer, LayeringTransform layering, int tag, float uvScale, boolean overlay,
+                                          int trimMask, @Nullable TextureAtlasSprite trim) {
         int[] colors = chromaticColors(layer.colors());
-        final double speed = layer.speed();
         final float effScale = layer.patternScale() * uvScale;
-        final int cc = colors.length;
-        final float seedPacked = packSeed(layer.seed());
-        Identifier white = getWhiteTexture();
-        Identifier palette = getPaletteTexture(colors);
-        String key = tag + "|" + colorsKey(colors) + "|" + speed + "|" + effScale + "|" + layer.seed();
-        RenderType cached = BY_CHROMATIC.computeIfAbsent(key, k -> {
-            String name = MOD_ID + ":custom_chromatic|" + k.hashCode();
-            Supplier<Matrix4f> anim = () -> GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked);
-            RenderType rt = overlay
+        if (trim == null || overlay) { trimMask = GlintPipelines.TRIM_NONE; trim = null; }
+        RtKey key = new RtKey(K_CHROMATIC, null, layer.speed(), effScale, tag, trimMask, colors.length, 0, 0.0f,
+                layer.seed(), trim, null, colors);
+        RenderType cached = BY_CHROMATIC.use(key);
+        if (cached == null) {
+            final double speed = layer.speed();
+            final int cc = colors.length;
+            final float seedPacked = packSeed(layer.seed());
+            final float[] rect = trimRect(trim);
+            Identifier white = getWhiteTexture();
+            Identifier palette = getPaletteTexture(colors);
+            String name = MOD_ID + ":custom_chromatic|" + nextRtSerial();
+            Supplier<Matrix4f> anim = rect == null
+                    ? () -> GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked)
+                    : () -> GlintPipelines.withTrimRect(GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked), rect);
+            cached = overlay
                     ? GlintPipelines.chromaticBlockType(name, white, palette, TextureAtlas.LOCATION_BLOCKS, layering, anim)
-                    : GlintPipelines.chromaticType(name, white, palette, layering, anim);
-            registerFixed(rt);
-            return rt;
-        });
+                    : GlintPipelines.chromaticType(name, white, palette, layering, anim, trimMask,
+                            trim != null ? trim.atlasLocation() : null);
+            registerFixed(cached);
+            holdPalette(cached, colors, true);
+            BY_CHROMATIC.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
+    }
+
+    // A trim sprite's {u0, v0, u1 - u0, v1 - v0}, see GlintPipelines.withTrimRect. Null for no trim.
+    @Nullable
+    private static float[] trimRect(@Nullable TextureAtlasSprite trim) {
+        if (trim == null) return null;
+        return new float[]{trim.getU0(), trim.getV0(), trim.getU1() - trim.getU0(), trim.getV1() - trim.getV0()};
     }
 
     /**
@@ -1059,51 +1235,64 @@ public final class CustomGlintRenderer {
      * {@code EntityGlintRender.drainChromaticOverlays}). Only meaningful for chromatic layers; callers gate
      * on {@code CustomGlint.isChromatic} and {@link #isShaderPackActive()}.
      */
-    private static RenderType chromaticOverlayRT(Layer layer, String tag, float uvScale, @Nullable Identifier texture) {
+    private static RenderType chromaticOverlayRT(Layer layer, int tag, float uvScale, @Nullable Identifier texture) {
         return chromaticOverlayRT(layer, tag, uvScale, texture, SCENE_DEPTH_ID);
     }
 
-    /** As {@link #chromaticOverlayRT(Layer, String, float, Identifier)} but samples {@code depthId} for the
+    /** As {@link #chromaticOverlayRT(Layer, int, float, Identifier)} but samples {@code depthId} for the
      *  occlusion test. The post-Iris path uses {@link #SCENE_DEPTH_ID}; the in-phase translucent-shell path
      *  uses {@link #SOLID_DEPTH_ID} (the stable opaque-depth snapshot) so a slime shell's chromatic doesn't
      *  fight the shell's re-sorted depth. */
-    private static RenderType chromaticOverlayRT(Layer layer, String tag, float uvScale, @Nullable Identifier texture,
+    private static RenderType chromaticOverlayRT(Layer layer, int tag, float uvScale, @Nullable Identifier texture,
                                                  Identifier depthId) {
         return chromaticOverlayRT(layer, tag, uvScale, texture, depthId, false);
     }
 
     /** As above but {@code wing=true} routes onto {@link GlintPipelines#CHROMATIC_OVERLAY_WING} for thin
      *  double-sided equipment (elytra wings), so the additive slick doesn't double where the wings overlap. */
-    private static RenderType chromaticOverlayRT(Layer layer, String tag, float uvScale, @Nullable Identifier texture,
+    private static RenderType chromaticOverlayRT(Layer layer, int tag, float uvScale, @Nullable Identifier texture,
                                                  Identifier depthId, boolean wing) {
-        return chromaticOverlayRT(layer, tag, uvScale, texture, depthId, false, wing);
+        return chromaticOverlayRT(layer, tag, uvScale, texture, depthId, false, wing, GlintPipelines.TRIM_NONE, null);
     }
 
     /** @param loose true routes onto {@link GlintPipelines#CHROMATIC_OVERLAY_LOOSE} (flat generous occlusion)
      *      for a translucent shell; false is the standard slope-scaled {@link GlintPipelines#CHROMATIC_OVERLAY}.
-     *      Mutually exclusive with {@code wing} (a thin wing is never a translucent shell). */
-    private static RenderType chromaticOverlayRT(Layer layer, String tag, float uvScale, @Nullable Identifier texture,
-                                                 Identifier depthId, boolean loose, boolean wing) {
+     *      Mutually exclusive with {@code wing} (a thin wing is never a translucent shell).
+     *  @param trimMask with {@code trim}, masks the slick to or off the piece's armor trim (never loose). */
+    private static RenderType chromaticOverlayRT(Layer layer, int tag, float uvScale, @Nullable Identifier texture,
+                                                 Identifier depthId, boolean loose, boolean wing, int trimMask,
+                                                 @Nullable TextureAtlasSprite trim) {
         int[] colors = chromaticColors(layer.colors());
-        final double speed = layer.speed();
         final float effScale = layer.patternScale() * uvScale;
-        final int cc = colors.length;
-        final float seedPacked = packSeed(layer.seed());
         // Sampler0 is the MODEL texture (its alpha cuts the slick to the real silhouette, a rectangular
         // elytra/armor mesh would otherwise fill its whole bounding quad). Fall back to the opaque white
         // dummy (alpha 1 → no discard, full mesh) when the caller has no texture (e.g. an opaque body).
         final Identifier sampler0 = texture != null ? texture : getWhiteTexture();
-        Identifier palette = getPaletteTexture(colors);
-        String key = tag + "|" + (wing ? "wing|" : "") + (loose ? "loose|" : "") + depthId + "|" + sampler0 + "|" + colorsKey(colors) + "|" + speed + "|" + effScale + "|" + layer.seed();
-        RenderType cached = BY_CHROMATIC_OVERLAY.computeIfAbsent(key, k -> {
-            String name = MOD_ID + ":custom_chromatic_overlay|" + k.hashCode();
-            Supplier<Matrix4f> anim = () -> GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked);
-            RenderType rt = loose
-                    ? GlintPipelines.chromaticOverlayLooseType(name, sampler0, palette, depthId, anim)
-                    : GlintPipelines.chromaticOverlayType(name, sampler0, palette, depthId, anim, wing);
-            registerFixed(rt);
-            return rt;
-        });
+        if (trim == null || loose) { trimMask = GlintPipelines.TRIM_NONE; trim = null; }
+        int kind = K_CHROMATIC_OVERLAY | (wing ? K_FLAG_A : 0) | (loose ? K_FLAG_B : 0)
+                | (SOLID_DEPTH_ID.equals(depthId) ? K_FLAG_C : 0);
+        RtKey key = new RtKey(kind, null, layer.speed(), effScale, tag, trimMask, colors.length, 0, 0.0f,
+                layer.seed(), sampler0, trim, colors);
+        RenderType cached = BY_CHROMATIC_OVERLAY.use(key);
+        if (cached == null) {
+            final double speed = layer.speed();
+            final int cc = colors.length;
+            final float seedPacked = packSeed(layer.seed());
+            final float[] rect = trimRect(trim);
+            Identifier palette = getPaletteTexture(colors);
+            String name = MOD_ID + ":custom_chromatic_overlay|" + nextRtSerial();
+            Supplier<Matrix4f> anim = rect == null
+                    ? () -> GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked)
+                    : () -> GlintPipelines.withTrimRect(GlintPipelines.chromaticMatrix(speed, effScale, cc, seedPacked), rect);
+            RenderPipeline pipeline = loose ? GlintPipelines.CHROMATIC_OVERLAY_LOOSE
+                    : GlintPipelines.variant(wing ? GlintPipelines.CHROMATIC_OVERLAY_WING : GlintPipelines.CHROMATIC_OVERLAY,
+                            false, trim != null ? trimMask : GlintPipelines.TRIM_NONE);
+            cached = GlintPipelines.chromaticOverlayType(pipeline, name, sampler0, palette, depthId, anim,
+                    trim != null && !loose ? trim.atlasLocation() : null);
+            registerFixed(cached);
+            holdPalette(cached, colors, true);
+            BY_CHROMATIC_OVERLAY.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
@@ -1113,7 +1302,7 @@ public final class CustomGlintRenderer {
      *  the chromatic counterpart of {@link #forEntityTranslucentLayerGlint}. Replaces routing layer chromatic
      *  through the EQUAL-depth body RT (which flickered against the layer's re-sorted / different-pipeline depth). */
     public static RenderType forEntityLayerChromaticSolid(Data glint, int layerIdx) {
-        return chromaticOverlayRT(glint.layers()[layerIdx], "layer_chroma_solid", CHROMATIC_MODEL_UV_SCALE,
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_LAYER_SOLID, CHROMATIC_MODEL_UV_SCALE,
                 getWhiteTexture(), SOLID_DEPTH_ID);
     }
 
@@ -1128,22 +1317,29 @@ public final class CustomGlintRenderer {
      *  so the additive slick doesn't double where the wings overlap; it pairs with the depth pre-pass the
      *  caller queues alongside it. */
     public static RenderType forArmorGlintOverlay(Data glint, int layerIdx, @Nullable Identifier texture, boolean wing) {
-        return chromaticOverlayRT(glint.layers()[layerIdx], "armor_ov", CHROMATIC_MODEL_UV_SCALE, texture, SCENE_DEPTH_ID, wing);
+        return forArmorGlintOverlay(glint, layerIdx, texture, wing, GlintPipelines.TRIM_NONE, null);
+    }
+
+    // trimMask and trim: see forArmorGlint.
+    public static RenderType forArmorGlintOverlay(Data glint, int layerIdx, @Nullable Identifier texture, boolean wing,
+                                                  int trimMask, @Nullable TextureAtlasSprite trim) {
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_ARMOR, CHROMATIC_MODEL_UV_SCALE, texture, SCENE_DEPTH_ID,
+                false, wing, trimMask, trim);
     }
 
     /** Post-Iris chromatic overlay RT for entity bodies / horse armor, the {@link #forEntityGlint} chromatic
      *  branch re-routed onto {@link GlintPipelines#CHROMATIC_OVERLAY}. {@code texture} is the body texture
      *  (its alpha cuts the slick to the entity shape); null for an opaque body draws the whole mesh. */
     public static RenderType forEntityGlintOverlay(Data glint, int layerIdx, @Nullable Identifier texture) {
-        return chromaticOverlayRT(glint.layers()[layerIdx], "entity_ov", CHROMATIC_MODEL_UV_SCALE, texture);
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_ENTITY, CHROMATIC_MODEL_UV_SCALE, texture);
     }
 
     /** LOOSE-occlusion chromatic overlay RT for a TRANSLUCENT shell (slime outer cube), the chromatic twin of
      *  {@link #forEntityGlintOverlayNormalLoose}. The shell's committed depth is re-sorted every frame under
      *  Iris, so the standard slope-scaled occlusion self-culls the slick on some faces at some angles. */
     public static RenderType forEntityGlintOverlayLoose(Data glint, int layerIdx, @Nullable Identifier texture) {
-        return chromaticOverlayRT(glint.layers()[layerIdx], "entity_ov_loose", CHROMATIC_MODEL_UV_SCALE, texture,
-                SCENE_DEPTH_ID, true, false);
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_ENTITY_LOOSE, CHROMATIC_MODEL_UV_SCALE, texture,
+                SCENE_DEPTH_ID, true, false, GlintPipelines.TRIM_NONE, null);
     }
 
     /** Post-Iris chromatic overlay RT for SPECIAL 3D items (shield/trident): the standardized special-item
@@ -1151,7 +1347,7 @@ public final class CustomGlintRenderer {
      *  #forChromaticSpecialGlint} so the slick is identical on and off a pack) + the white dummy cutout (full
      *  model shape, like the glow part path). Flat/quad items use {@link #forItemGlintOverlay} instead. */
     public static RenderType forSpecialItemGlintOverlay(Data glint, int layerIdx) {
-        return chromaticOverlayRT(glint.layers()[layerIdx], "special_ov", CHROMATIC_SPECIAL_ITEM_UV_SCALE, getWhiteTexture());
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_SPECIAL, CHROMATIC_SPECIAL_ITEM_UV_SCALE, getWhiteTexture());
     }
 
     /** In-phase (off shader-pack) chromatic RT for a SPECIAL 3D item (shield/trident): the standardized
@@ -1160,7 +1356,7 @@ public final class CustomGlintRenderer {
      *  ({@code forChromaticSpecialGlint}). Replaces routing special chromatic through {@code forGlint}
      *  (isItem=false → the plain 1.0 3D scale that read as a coarse blob on a small item). */
     public static RenderType forChromaticSpecialGlint(Data glint, int layerIdx) {
-        return chromaticRT(glint.layers()[layerIdx], LayeringTransform.NO_LAYERING, "special",
+        return chromaticRT(glint.layers()[layerIdx], LayeringTransform.NO_LAYERING, CT_SPECIAL,
                 CHROMATIC_SPECIAL_ITEM_UV_SCALE);
     }
 
@@ -1172,7 +1368,7 @@ public final class CustomGlintRenderer {
     public static RenderType forItemGlintOverlay(Data glint, int layerIdx, Identifier atlas) {
         ensureAtlasDims();
         // wing=true: LEQUAL against the item depth pre-pass, see drainChromaticOverlays.
-        return chromaticOverlayRT(glint.layers()[layerIdx], "item_ov|" + atlas,
+        return chromaticOverlayRT(glint.layers()[layerIdx], CO_ITEM,
                 cachedAtlasW / 16.0f * CHROMATIC_FLAT_ITEM_MATCH, atlas, SCENE_DEPTH_ID, true);
     }
 
@@ -1188,40 +1384,52 @@ public final class CustomGlintRenderer {
     /** Shared builder for a model-UV overlay RT (armor / entity body): grayscale design on Sampler0,
      *  {@code cutout} (the model texture, or the white dummy when null) on Sampler1, scene depth on
      *  DepthSampler, and the armor-style scroll matrix. */
-    private static RenderType modelGlintOverlayRT(Layer layer, String tag, int colorIdx, @Nullable Identifier cutout) {
-        return modelGlintOverlayRT(layer, tag, colorIdx, cutout, false, false);
+    private static RenderType modelGlintOverlayRT(Layer layer, int tag, int colorIdx, @Nullable Identifier cutout) {
+        return modelGlintOverlayRT(layer, tag, colorIdx, cutout, false, false, GlintPipelines.TRIM_NONE, null);
     }
 
     /** @param loose true routes onto {@link GlintPipelines#GLINT_OVERLAY_LOOSE} (flat generous occlusion) for a
      *      translucent shell; false is the tight per-part-occluding {@link GlintPipelines#GLINT_OVERLAY}.
      *  @param wing true routes onto {@link GlintPipelines#GLINT_OVERLAY_WING} for thin double-sided equipment
      *      (elytra wings), so the additive glint doesn't double where the wings overlap. Mutually exclusive
-     *      with {@code loose} (the translucent-shell path is never a thin wing). */
-    private static RenderType modelGlintOverlayRT(Layer layer, String tag, int colorIdx, @Nullable Identifier cutout,
-                                                  boolean loose, boolean wing) {
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
+     *      with {@code loose} (the translucent-shell path is never a thin wing).
+     *  @param trimMask with {@code trim}, masks the glint to or off the piece's armor trim (never loose). */
+    private static RenderType modelGlintOverlayRT(Layer layer, int tag, int colorIdx, @Nullable Identifier cutout,
+                                                  boolean loose, boolean wing, int trimMask,
+                                                  @Nullable TextureAtlasSprite trim) {
         final Identifier cut = cutout != null ? cutout : getWhiteTexture();
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = tag + "|" + (wing ? "wing|" : "") + layer.design() + "|" + cut + "|" + speed + "|" + ps + "|" + colorIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_GLINT_OVERLAY.computeIfAbsent(key, k -> {
-            String name = MOD_ID + ":custom_glint_overlay|" + k.hashCode();
-            Supplier<Matrix4f> anim =
-                    () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset);
-            RenderType rt = loose
-                    ? GlintPipelines.glintOverlayLooseType(name, gray, cut, SCENE_DEPTH_ID, anim)
-                    : GlintPipelines.glintOverlayType(name, gray, cut, SCENE_DEPTH_ID, anim, wing);
-            registerFixed(rt);
-            return rt;
-        });
+        if (trim == null || loose) { trimMask = GlintPipelines.TRIM_NONE; trim = null; }
+        RtKey key = glintKey(K_OVERLAY_MODEL | (wing ? K_FLAG_A : 0) | (loose ? K_FLAG_B : 0) | (tag << 12)
+                | (trimMask << 16), layer, colorIdx, -1, cut, trim);
+        RenderType cached = BY_GLINT_OVERLAY.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            final float[] rect = trimRect(trim);
+            String name = MOD_ID + ":custom_glint_overlay|" + nextRtSerial();
+            Supplier<Matrix4f> anim = rect == null
+                    ? () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset)
+                    : () -> GlintPipelines.withTrimRect(
+                            GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset), rect);
+            RenderPipeline pipeline = loose ? GlintPipelines.GLINT_OVERLAY_LOOSE
+                    : GlintPipelines.variant(wing ? GlintPipelines.GLINT_OVERLAY_WING : GlintPipelines.GLINT_OVERLAY,
+                            false, trimMask);
+            cached = GlintPipelines.glintOverlayType(pipeline, name, gray, cut, SCENE_DEPTH_ID, anim,
+                    trim != null ? trim.atlasLocation() : null);
+            registerFixed(cached);
+            BY_GLINT_OVERLAY.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
+
+    // Overlay surface tags, in the overlay keys.
+    private static final int OV_ARMOR = 1, OV_ENTITY = 2, OV_ENTITY_LOOSE = 3;
 
     /** Post-Iris NORMAL-glint overlay RT for worn equipment (humanoid armor, elytra/cape, barding), the
      *  {@link #forArmorGlint} normal branch re-routed onto {@link GlintPipelines#GLINT_OVERLAY}.
@@ -1234,21 +1442,28 @@ public final class CustomGlintRenderer {
      *  so the additive glint doesn't double where the wings overlap; it pairs with the depth pre-pass the
      *  caller queues alongside it. */
     public static RenderType forArmorGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, @Nullable Identifier texture, boolean wing) {
-        return modelGlintOverlayRT(glint.layers()[layerIdx], "armor_ovn", colorIdx, texture, false, wing);
+        return forArmorGlintOverlayNormal(glint, layerIdx, colorIdx, texture, wing, GlintPipelines.TRIM_NONE, null);
+    }
+
+    // trimMask and trim: see forArmorGlint.
+    public static RenderType forArmorGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, @Nullable Identifier texture,
+                                                        boolean wing, int trimMask, @Nullable TextureAtlasSprite trim) {
+        return modelGlintOverlayRT(glint.layers()[layerIdx], OV_ARMOR, colorIdx, texture, false, wing, trimMask, trim);
     }
 
     /** Post-Iris NORMAL-glint overlay RT for entity bodies, the {@link #forEntityGlint} normal branch
      *  re-routed onto {@link GlintPipelines#GLINT_OVERLAY}. {@code texture} is the body texture (its alpha
      *  cuts the glint to the entity shape); null draws the whole mesh. */
     public static RenderType forEntityGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, @Nullable Identifier texture) {
-        return modelGlintOverlayRT(glint.layers()[layerIdx], "entity_ovn", colorIdx, texture);
+        return modelGlintOverlayRT(glint.layers()[layerIdx], OV_ENTITY, colorIdx, texture);
     }
 
     /** LOOSE-occlusion entity-layer overlay RT for a TRANSLUCENT shell (slime outer cube). Same design +
      *  animation as {@link #forEntityGlintOverlayNormal}, routed onto {@link GlintPipelines#GLINT_OVERLAY_LOOSE}
      *  so the shell's re-sorted committed depth doesn't self-occlude the glint (per-face dropout under Iris). */
     public static RenderType forEntityGlintOverlayNormalLoose(Data glint, int layerIdx, int colorIdx, @Nullable Identifier texture) {
-        return modelGlintOverlayRT(glint.layers()[layerIdx], "entity_ovn_loose", colorIdx, texture, true, false);
+        return modelGlintOverlayRT(glint.layers()[layerIdx], OV_ENTITY_LOOSE, colorIdx, texture, true, false,
+                GlintPipelines.TRIM_NONE, null);
     }
 
     /** Post-Iris NORMAL-glint overlay RT for SPECIAL 3D items (shield/trident): the 3D scale-1 item scroll
@@ -1257,22 +1472,22 @@ public final class CustomGlintRenderer {
      *  (per-quad atlas cutout). */
     public static RenderType forSpecialItemGlintOverlayNormal(Data glint, int layerIdx, int colorIdx) {
         Layer layer = glint.layers()[layerIdx];
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "special_ovn|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + cc
-                + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_GLINT_OVERLAY.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintOverlayType(MOD_ID + ":custom_glint_overlay|" + k.hashCode(),
+        RtKey key = glintKey(K_OVERLAY_SPECIAL, layer, colorIdx, -1, null, null);
+        RenderType cached = BY_GLINT_OVERLAY.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            cached = GlintPipelines.glintOverlayType(MOD_ID + ":custom_glint_overlay|" + nextRtSerial(),
                     gray, getWhiteTexture(), SCENE_DEPTH_ID,
                     () -> GlintPipelines.itemAnimationMatrix(speed, 1.0f, 1.0f, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
+            registerFixed(cached);
+            BY_GLINT_OVERLAY.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
@@ -1283,27 +1498,26 @@ public final class CustomGlintRenderer {
      *  overlay density matches the in-phase look. */
     public static RenderType forItemGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, Identifier atlas) {
         Layer layer = glint.layers()[layerIdx];
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        ensureAtlasDims();
-        final int atlasW = cachedAtlasW, atlasH = cachedAtlasH;
-        final float scaleU = 8.0f * atlasW / 1024.0f;
-        final float scaleV = 8.0f * atlasH / 512.0f;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "item_ovn|" + atlas + "|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_GLINT_OVERLAY.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintOverlayType(MOD_ID + ":custom_glint_overlay|" + k.hashCode(),
+        RtKey key = glintKey(K_OVERLAY_ITEM, layer, colorIdx, -1, atlas, null);
+        RenderType cached = BY_GLINT_OVERLAY.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            ensureAtlasDims();
+            final float scaleU = 8.0f * cachedAtlasW / 1024.0f;
+            final float scaleV = 8.0f * cachedAtlasH / 512.0f;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            cached = GlintPipelines.glintOverlayType(MOD_ID + ":custom_glint_overlay|" + nextRtSerial(),
                     gray, atlas, SCENE_DEPTH_ID,
                     () -> GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, colorIdx, cc, scrollDir, scrollOffset),
                     true);   // wing pipeline: LEQUAL against the item depth pre-pass, see drainChromaticOverlays
-            registerFixed(rt);
-            return rt;
-        });
+            registerFixed(cached);
+            BY_GLINT_OVERLAY.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
@@ -1327,14 +1541,14 @@ public final class CustomGlintRenderer {
     /** Assigned by RenderBuffersMixin on RenderBuffers construction; null until then. */
     public static SequencedMap<RenderType, ByteBufferBuilder> fixedBufferRegistry;
 
-    private static final Map<String, RenderType> BY_GLINT              = newRtCache();
-    private static final Map<String, RenderType> BY_ARMOR_GLINT        = newRtCache();
-    private static final Map<String, RenderType> BY_ENTITY_BODY_GLINT  = newRtCache();
-    private static final Map<String, RenderType> BY_BLOCK_GLINT        = newRtCache();
-    private static final Map<String, RenderType> BY_CHROMATIC          = newRtCache();
-    private static final Map<String, RenderType> BY_CHROMATIC_OVERLAY  = newRtCache();
-    private static final Map<String, RenderType> BY_GLINT_OVERLAY      = newRtCache();
-    private static final Map<String, RenderType> BY_ENTITY_LAYER_GLINT = newRtCache();
+    private static final RtCache<RtKey> BY_GLINT = new RtCache<>();
+    private static final RtCache<RtKey> BY_ARMOR_GLINT = new RtCache<>();
+    private static final RtCache<RtKey> BY_ENTITY_BODY_GLINT = new RtCache<>();
+    private static final RtCache<RtKey> BY_BLOCK_GLINT = new RtCache<>();
+    private static final RtCache<RtKey> BY_CHROMATIC = new RtCache<>();
+    private static final RtCache<RtKey> BY_CHROMATIC_OVERLAY = new RtCache<>();
+    private static final RtCache<RtKey> BY_GLINT_OVERLAY = new RtCache<>();
+    private static final RtCache<RtKey> BY_ENTITY_LAYER_GLINT = new RtCache<>();
 
     /** Lazily resolves the block-atlas dimensions feeding the item/block glint scale. Atlas size only
      *  changes on resource reload, so this runs once until {@link #clearTextures} resets the cache. */
@@ -1362,8 +1576,7 @@ public final class CustomGlintRenderer {
     private static void registerFixed(RenderType rt) {
         if (rt == null) return;
         OWNED_RENDER_TYPES.add(rt);
-        if (fixedBufferRegistry != null && !fixedBufferRegistry.containsKey(rt))
-            fixedBufferRegistry.put(rt, new ByteBufferBuilder(rt.bufferSize()));
+        if (fixedBufferRegistry != null) putFixed(fixedBufferRegistry, rt);
     }
 
     /** Every glint/glow {@link RenderType} this class mints, identity-tracked so the ImmediatelyFast compat
@@ -1385,13 +1598,63 @@ public final class CustomGlintRenderer {
         OWNED_RENDER_TYPES.add(rt);
         SequencedMap<RenderType, ByteBufferBuilder> live =
                 Minecraft.getInstance().renderBuffers().bufferSource().fixedBuffers;
-        if (live == null || live.containsKey(rt)) return;
+        // An immutable map (Iris/Sodium) is fine: the forward/shader path handles these RTs there.
+        if (live != null) putFixed(live, rt);
+    }
+
+    // Fixed-buffer maps that refused a put (Iris and Sodium swap in immutable ones). Weak, identity-compared.
+    private static final List<WeakReference<Map<RenderType, ByteBufferBuilder>>> REFUSED = new ArrayList<>();
+
+    // Gives rt its own builder in fixed if it has none. The builder is native memory allocated before the put,
+    // so a map that refuses it gets it closed and is skipped from then on, rather than
+    // leaking one builder per glint type per frame. False when fixed already refused.
+    private static boolean putFixed(Map<RenderType, ByteBufferBuilder> fixed, RenderType rt) {
+        if (fixed.containsKey(rt)) return true;
+        for (WeakReference<Map<RenderType, ByteBufferBuilder>> ref : REFUSED) if (ref.get() == fixed) return false;
+        ByteBufferBuilder b = new ByteBufferBuilder(rt.bufferSize());
         try {
-            live.put(rt, new ByteBufferBuilder(rt.bufferSize()));
-        } catch (UnsupportedOperationException ignored) {
-            // immutable fixedBuffers (Iris/Sodium), forward/shader path handles these RTs
+            fixed.put(rt, b);
+            return true;
+        } catch (UnsupportedOperationException e) {
+            b.close();
+            REFUSED.removeIf(r -> r.get() == null);
+            REFUSED.add(new WeakReference<>(fixed));
+            return false;
         }
     }
+
+    // One-pass color layers
+    // A simultaneous layer with several colors would otherwise draw one pass per color: one RenderType, one model walk
+    // and one vertex upload each. The MULTI programs (see GlintPipelines.variant) draw them all in one pass and
+    // write what the separate passes added, so a five-color layer costs one pass. Off a shader pack only: under
+    // one every glint layer is drawn by the post-Iris overlay instead.
+    //
+    // The factories decide it, not the call sites: color 0 of a combined layer returns the one-pass
+    // RenderType and every other color returns null, which every caller already skips, so the fan-out loops
+    // in core, compat and other mods need no change.
+    public static final int ALL_COLORS = -1;
+    // a color the one-pass RenderType already drew; the factories return null for it
+    private static final int SKIP_PASS = -2;
+
+    public static boolean combinesColors(Layer layer) {
+        int n = layer.colors().length;
+        return layer.simultaneous() && n > 1 && n <= CustomGlint.MAX_COLORS_PER_LAYER
+                && !CustomGlint.isChromatic(layer) && !isShaderPackActive();
+    }
+
+    private static int passColorIdx(Layer layer, int colorIdx) {
+        if (colorIdx < 0 || !combinesColors(layer)) return colorIdx;
+        return colorIdx == 0 ? ALL_COLORS : SKIP_PASS;
+    }
+
+    // The UV shift between neighboring colors: each per-color pass sat 1/colors of a phase further along the
+    // scroll, or along U for a static layer (GlintPipelines.scrollVector).
+    private static float[] phaseStep(Layer layer) {
+        float[] dir = layer.scrollDir() == CustomGlint.SCROLL_STATIC ? STATIC_PHASE_DIR : GlintPipelines.scrollUnit(layer.scrollDir());
+        int n = Math.max(1, layer.colors().length);
+        return new float[]{dir[0] / n, dir[1] / n};
+    }
+    private static final float[] STATIC_PHASE_DIR = {1.0f, 0.0f};
 
     /**
      * Glint for a block-model entity layer (mooshroom mushrooms, snow-golem pumpkin). Mirrors
@@ -1406,25 +1669,73 @@ public final class CustomGlintRenderer {
         ensureAtlasDims();
         final int atlasW = cachedAtlasW, atlasH = cachedAtlasH;
         if (CustomGlint.isChromatic(layer))
-            return chromaticRT(layer, LayeringTransform.VIEW_OFFSET_Z_LAYERING, "block", atlasW / 16.0f, true);
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final float scaleU = 8.0f * atlasW / 1024.0f;
-        final float scaleV = 8.0f * atlasH / 512.0f;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "block|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + layerIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_BLOCK_GLINT.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.blockGlintType(MOD_ID + ":custom_block_glint|" + k.hashCode(),
-                    gray, TextureAtlas.LOCATION_BLOCKS, LayeringTransform.VIEW_OFFSET_Z_LAYERING,
-                    () -> GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
+            return chromaticRT(layer, LayeringTransform.VIEW_OFFSET_Z_LAYERING, CT_BLOCK, atlasW / 16.0f, true, GlintPipelines.TRIM_NONE, null);
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        RtKey key = glintKey(K_BLOCK, layer, ci, layerIdx, null, null);
+        RenderType cached = BY_BLOCK_GLINT.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            final float scaleU = 8.0f * atlasW / 1024.0f;
+            final float scaleV = 8.0f * atlasH / 512.0f;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            final int phase = Math.max(ci, 0);
+            final float[] step = ci == ALL_COLORS ? phaseStep(layer) : null;
+            Supplier<Matrix4f> anim = step == null
+                    ? () -> GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, phase, cc, scrollDir, scrollOffset)
+                    : () -> GlintPipelines.withPhaseStep(
+                            GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, 0, cc, scrollDir, scrollOffset), step[0], step[1]);
+            Identifier palette = step == null ? null : palette(layer.colors(), false).loc;
+            cached = GlintPipelines.blockGlintType(MOD_ID + ":custom_block_glint|" + nextRtSerial(),
+                    gray, TextureAtlas.LOCATION_BLOCKS, LayeringTransform.VIEW_OFFSET_Z_LAYERING, anim, palette);
+            registerFixed(cached);
+            if (palette != null) holdPalette(cached, layer.colors(), false);
+            BY_BLOCK_GLINT.add(key, cached);
+        }
+        registerLiveFixedBuffer(cached);
+        return cached;
+    }
+
+    // Shared by the texture-glint factories below: the cached type for key, built on base (or its MULTI /
+    // TRIM_MASK variant) when absent. The matrix is item-style (atlas-calibrated scaleU/scaleV) or armor-style
+    // (pattern scale alone, model UV). Null when the design has no texture.
+    private static RenderType textureGlint(RtCache<RtKey> cache, RtKey key, String namePrefix, Layer layer, int ci,
+                                           RenderPipeline base, LayeringTransform layering, boolean itemMatrix,
+                                           float scaleU, float scaleV, int trimMask, @Nullable TextureAtlasSprite trim) {
+        RenderType cached = cache.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            final boolean multi = ci == ALL_COLORS;
+            final int phase = multi ? 0 : ci;
+            final float[] step = multi ? phaseStep(layer) : null;
+            final float[] rect = trimRect(trim);
+            Supplier<Matrix4f> anim = () -> {
+                Matrix4f m = itemMatrix
+                        ? GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, phase, cc, scrollDir, scrollOffset)
+                        : GlintPipelines.armorAnimationMatrix(speed, ps, phase, cc, scrollDir, scrollOffset);
+                if (step != null) GlintPipelines.withPhaseStep(m, step[0], step[1]);
+                if (rect != null) GlintPipelines.withTrimRect(m, rect);
+                return m;
+            };
+            Identifier palette = multi ? palette(layer.colors(), false).loc : null;
+            cached = GlintPipelines.glintType(MOD_ID + namePrefix + nextRtSerial(),
+                    GlintPipelines.variant(base, multi, rect != null ? trimMask : GlintPipelines.TRIM_NONE),
+                    gray, layering, anim, palette, trim != null ? trim.atlasLocation() : null);
+            registerFixed(cached);
+            if (multi) holdPalette(cached, layer.colors(), false);
+            cache.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
@@ -1437,28 +1748,35 @@ public final class CustomGlintRenderer {
     // GlintPipelines.CHROMATIC_OVERLAY_WING.) Only the post-shader overlay path, which has no such depth
     // test, needs the wing pre-pass.
     public static RenderType forArmorGlint(Data glint, int layerIdx, int colorIdx) {
+        return forArmorGlint(glint, layerIdx, colorIdx, GlintPipelines.TRIM_NONE, null);
+    }
+
+    // Trim glint
+    // A vanilla trim is drawn on the armor's own geometry at the armor's own depth, so depth alone can't tell a
+    // trim texel from an armor texel, and an EQUAL-depth glint lands on both. trim is the piece's trim sprite
+    // (EquipmentLayerRendererMixin captures it from vanilla's lookup): with TRIM_EXCLUDE the glint skips every
+    // texel the trim covers, with TRIM_ONLY it draws on those alone, both tested against the trim atlas with
+    // vanilla's own cutout. So the piece's glint stays off its trim, and a trim glint goes on the trim alone.
+    //
+    // 1.20.1 draws the trim again over the armor glint and then the trim glint with a polygon offset, because
+    // its glint shard can't sample a second texture. Here the glint programs take the mask directly, so there
+    // is no second trim draw, no flush ordering to manage, and the same masking holds under a shader pack (the
+    // overlay programs take it too, see forArmorGlintOverlayNormal).
+    public static RenderType forArmorGlint(Data glint, int layerIdx, int colorIdx, int trimMask,
+                                           @Nullable TextureAtlasSprite trim) {
         Layer layer = glint.layers()[layerIdx];
+        if (trim == null) trimMask = GlintPipelines.TRIM_NONE;
         // Armor samples its own 0..1 texture UV spanning a large area, so use a SMALL noise scale
         // (CHROMATIC_MODEL_UV_SCALE) to read as an oil-slick rather than a tiny tiled grid.
-        if (CustomGlint.isChromatic(layer)) return chromaticRT(layer, LayeringTransform.VIEW_OFFSET_Z_LAYERING, "armor", CHROMATIC_MODEL_UV_SCALE);
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "armor|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_ARMOR_GLINT.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintType(MOD_ID + ":custom_armor_glint|" + k.hashCode(),
-                    GlintPipelines.GLINT_COLOR, gray,
-                    LayeringTransform.VIEW_OFFSET_Z_LAYERING,
-                    () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
-        registerLiveFixedBuffer(cached);
-        return cached;
+        if (CustomGlint.isChromatic(layer))
+            return chromaticRT(layer, LayeringTransform.VIEW_OFFSET_Z_LAYERING, CT_ARMOR, CHROMATIC_MODEL_UV_SCALE,
+                    false, trimMask, trimMask == GlintPipelines.TRIM_NONE ? null : trim);
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        TextureAtlasSprite t = trimMask == GlintPipelines.TRIM_NONE ? null : trim;
+        RtKey key = glintKey(K_ARMOR | (trimMask << 12), layer, ci, -1, t, null);
+        return textureGlint(BY_ARMOR_GLINT, key, ":custom_armor_glint|", layer, ci, GlintPipelines.GLINT_COLOR,
+                LayeringTransform.VIEW_OFFSET_Z_LAYERING, false, 1.0f, 1.0f, trimMask, t);
     }
 
     /**
@@ -1477,24 +1795,12 @@ public final class CustomGlintRenderer {
     public static RenderType forEntityBodyGlint(Data glint, int layerIdx, int colorIdx) {
         Layer layer = glint.layers()[layerIdx];
         // Entity bodies sample their own 0..1 model UV, same small chromatic scale as armor.
-        if (CustomGlint.isChromatic(layer)) return chromaticRT(layer, LayeringTransform.NO_LAYERING, "entitybody", CHROMATIC_MODEL_UV_SCALE);
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "entitybody|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + layerIdx + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_ENTITY_BODY_GLINT.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintType(MOD_ID + ":custom_entity_body_glint|" + k.hashCode(), gray,
-                    LayeringTransform.NO_LAYERING,
-                    () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
-        registerLiveFixedBuffer(cached);
-        return cached;
+        if (CustomGlint.isChromatic(layer)) return chromaticRT(layer, LayeringTransform.NO_LAYERING, CT_ENTITY_BODY, CHROMATIC_MODEL_UV_SCALE);
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        RtKey key = glintKey(K_ENTITY_BODY, layer, ci, layerIdx, null, null);
+        return textureGlint(BY_ENTITY_BODY_GLINT, key, ":custom_entity_body_glint|", layer, ci,
+                GlintPipelines.GLINT_COLOR, LayeringTransform.NO_LAYERING, false, 1.0f, 1.0f, GlintPipelines.TRIM_NONE, null);
     }
 
     /**
@@ -1511,24 +1817,12 @@ public final class CustomGlintRenderer {
         Layer layer = glint.layers()[layerIdx];
         // Chromatic layers keep the body's chromatic RT (NO_LAYERING); the flicker fix is for the design path.
         if (CustomGlint.isChromatic(layer)) return forEntityBodyGlint(glint, layerIdx, colorIdx);
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "entitylayer|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + layerIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_ENTITY_LAYER_GLINT.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintType(MOD_ID + ":custom_entity_layer_glint|" + k.hashCode(),
-                    GlintPipelines.GLINT_LEQUAL, gray, LayeringTransform.VIEW_OFFSET_Z_LAYERING,
-                    () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
-        registerLiveFixedBuffer(cached);
-        return cached;
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        RtKey key = glintKey(K_ENTITY_LAYER, layer, ci, layerIdx, null, null);
+        return textureGlint(BY_ENTITY_LAYER_GLINT, key, ":custom_entity_layer_glint|", layer, ci,
+                GlintPipelines.GLINT_LEQUAL, LayeringTransform.VIEW_OFFSET_Z_LAYERING, false, 1.0f, 1.0f,
+                GlintPipelines.TRIM_NONE, null);
     }
 
     /**
@@ -1542,22 +1836,22 @@ public final class CustomGlintRenderer {
     public static RenderType forEntityTranslucentLayerGlint(Data glint, int layerIdx, int colorIdx) {
         Layer layer = glint.layers()[layerIdx];
         if (CustomGlint.isChromatic(layer)) return forEntityBodyGlint(glint, layerIdx, colorIdx);
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = "translayer|" + layer.design() + "|" + speed + "|" + ps + "|" + colorIdx + "|" + layerIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_GLINT_OVERLAY.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintOverlayType(MOD_ID + ":custom_translayer_glint|" + k.hashCode(),
+        RtKey key = glintKey(K_TRANSLAYER, layer, colorIdx, layerIdx, null, null);
+        RenderType cached = BY_GLINT_OVERLAY.use(key);
+        if (cached == null) {
+            Identifier gray = getTexture(layer.design());
+            if (gray == null) return null;
+            final int cc = layer.colors().length;
+            final double speed = layer.speed();
+            final float ps = layer.patternScale();
+            final int scrollDir = layer.scrollDir();
+            final float scrollOffset = layer.scrollOffset();
+            cached = GlintPipelines.glintOverlayType(MOD_ID + ":custom_translayer_glint|" + nextRtSerial(),
                     gray, getWhiteTexture(), SOLID_DEPTH_ID,
                     () -> GlintPipelines.armorAnimationMatrix(speed, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
+            registerFixed(cached);
+            BY_GLINT_OVERLAY.add(key, cached);
+        }
         registerLiveFixedBuffer(cached);
         return cached;
     }
@@ -1577,34 +1871,23 @@ public final class CustomGlintRenderer {
         // actually quartered V density and squared the designs. Do NOT re-symmetrize these.
         ensureAtlasDims();
         final int atlasW = cachedAtlasW, atlasH = cachedAtlasH;
-        final float scaleU = isItem ? (8.0f * atlasW / 1024.0f) : 1.0f;
-        final float scaleV = isItem ? (8.0f * atlasH / 512.0f) : 1.0f;
         Layer layer = glint.layers()[layerIdx];
         if (CustomGlint.isChromatic(layer)) {
             // Flat items sample the block atlas (UV0 spans only spritePx/atlasPx) → scale up toward the GUI
             // density, then × CHROMATIC_FLAT_ITEM_MATCH to land on worn-armor's cell scale; 3D items (trident)
             // sample their own 0..1 model UV → scale 1.
             float uvScale = isItem ? (atlasW / 16.0f) * CHROMATIC_FLAT_ITEM_MATCH : 1.0f;
-            return chromaticRT(layer, LayeringTransform.NO_LAYERING, "item|" + isItem, uvScale);
+            return chromaticRT(layer, LayeringTransform.NO_LAYERING, isItem ? CT_ITEM_FLAT : CT_ITEM_3D, uvScale);
         }
-        Identifier gray = getTexture(layer.design());
-        if (gray == null) return null;
-        final int cc = layer.colors().length;
-        final double speed = layer.speed();
-        final float ps = layer.patternScale();
-        final int scrollDir = layer.scrollDir();
-        final float scrollOffset = layer.scrollOffset();
-        String key = layer.design() + "|" + speed + "|" + isItem + "|" + ps + "|" + colorIdx + "|" + layerIdx
-                + "|" + cc + "|" + scrollDir + "|" + scrollOffset;
-        RenderType cached = BY_GLINT.computeIfAbsent(key, k -> {
-            RenderType rt = GlintPipelines.glintType(MOD_ID + ":custom_glint|" + k.hashCode(), gray,
-                    LayeringTransform.NO_LAYERING,
-                    () -> GlintPipelines.itemAnimationMatrix(speed, scaleU, scaleV, ps, colorIdx, cc, scrollDir, scrollOffset));
-            registerFixed(rt);
-            return rt;
-        });
-        registerLiveFixedBuffer(cached);
-        return cached;
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        // layerIdx is in the key so two equal layers at different indices get two RenderTypes. One RenderType
+        // twice in applyGlint's VertexMultiConsumer is the "Duplicate delegates" crash under Embeddium/Sodium.
+        RtKey key = glintKey(K_ITEM | (isItem ? K_FLAG_A : 0), layer, ci, layerIdx, null, null);
+        return textureGlint(BY_GLINT, key, ":custom_glint|", layer, ci, GlintPipelines.GLINT_COLOR,
+                LayeringTransform.NO_LAYERING, true,
+                isItem ? (8.0f * atlasW / 1024.0f) : 1.0f, isItem ? (8.0f * atlasH / 512.0f) : 1.0f,
+                GlintPipelines.TRIM_NONE, null);
     }
 
     public static int computeAnimatedColor(Data glint, int layerIdx) {

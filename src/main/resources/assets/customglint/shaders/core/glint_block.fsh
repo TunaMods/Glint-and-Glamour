@@ -17,6 +17,9 @@ in float cylindricalVertexDistance;
 in vec2 texCoord0;
 in vec2 texCoordMask;
 in vec4 vertexColor;
+#ifdef MULTI
+uniform sampler2D PaletteSampler; // the layer's colors, one ARGB texel each
+#endif
 
 out vec4 fragColor;
 
@@ -24,10 +27,30 @@ void main() {
     if (texture(Sampler1, texCoordMask).a < 0.1) {
         discard; // transparent part of the block texture → no glint here
     }
+    float fade = (1.0 - total_fog_value(sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd)) * GlintAlpha;
+#ifdef MULTI
+    // Every color of a simultaneous layer in one pass, as glint_color.fsh draws it.
+    vec2 phaseStep = vec2(TextureMat[0][2], TextureMat[1][2]);
+    int count = textureSize(PaletteSampler, 0).x;
+    vec3 sum = vec3(0.0);
+    bool drawn = false;
+    for (int i = 0; i < count; i++) {
+        vec4 layerColor = texelFetch(PaletteSampler, ivec2(i, 0), 0);
+        vec4 c = texture(Sampler0, texCoord0 + phaseStep * float(i)) * layerColor * ColorModulator;
+        if (c.a < 0.004) continue;
+        vec3 rgb = c.rgb * fade * layerColor.a;
+        sum += rgb * rgb;
+        drawn = true;
+    }
+    if (!drawn) {
+        discard;
+    }
+    fragColor = vec4(sqrt(sum), 1.0);
+#else
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     if (color.a < 0.004) {
         discard;
     }
-    float fade = (1.0 - total_fog_value(sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd)) * GlintAlpha;
     fragColor = vec4(color.rgb * fade * vertexColor.a, color.a);
+#endif
 }

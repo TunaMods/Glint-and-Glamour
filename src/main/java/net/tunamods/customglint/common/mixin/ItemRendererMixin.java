@@ -194,13 +194,8 @@ public class ItemRendererMixin {
      * dedicated buffer lets them all accumulate and draw together.
      */
     private static VertexConsumer cg_buffer(MultiBufferSource buffer, RenderType rt) {
-        if (buffer instanceof MultiBufferSource.BufferSource src && !src.fixedBuffers.containsKey(rt)) {
-            try {
-                src.fixedBuffers.put(rt, new ByteBufferBuilder(rt.bufferSize()));
-            } catch (UnsupportedOperationException ignored) {
-                // Immutable fixedBuffers (Iris/Sodium), falls back to the shared builder.
-            }
-        }
+        // Registered with the renderer, so an evicted type's builder leaves this source too.
+        if (buffer instanceof MultiBufferSource.BufferSource src) CustomGlintRenderer.adoptFixedBuffer(src, rt);
         return buffer.getBuffer(rt);
     }
 

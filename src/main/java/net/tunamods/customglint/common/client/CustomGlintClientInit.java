@@ -87,6 +87,8 @@ public final class CustomGlintClientInit {
             // Resolve "is a shader pack active" once for this frame (reflective Iris probe, hit many times
             // per frame downstream); a pack can't toggle mid-frame.
             CustomGlintRenderer.refreshFrameShaderActive();
+            // Ages the glint RenderType caches, which never drop an entry handed out this frame.
+            CustomGlintRenderer.beginGlintFrame();
         });
 
         // Entity-body glow rings are queued during the entity submit(...) extraction (where the
