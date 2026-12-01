@@ -19,6 +19,11 @@ layout(location = 0) out float sphericalVertexDistance;
 layout(location = 1) out float cylindricalVertexDistance;
 layout(location = 2) out vec2 texCoord0;
 layout(location = 3) out vec4 vertexColor;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+// The piece's trim slot on its trim texture, at this vertex: rows 2 and 3 of TextureMat's first two columns
+// hold the slot's corners (u0, v0) and (u1, v1), as the trim's own draw maps the model UV into it.
+layout(location = 4) out vec2 trimCoord;
+#endif
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -27,4 +32,7 @@ void main() {
     cylindricalVertexDistance = fog_cylindrical_distance(Position);
     texCoord0 = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
     vertexColor = Color;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+    trimCoord = vec2(mix(TextureMat[0][2], TextureMat[1][2], UV0.x), mix(TextureMat[0][3], TextureMat[1][3], UV0.y));
+#endif
 }

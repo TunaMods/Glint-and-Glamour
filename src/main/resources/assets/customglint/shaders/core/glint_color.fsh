@@ -16,10 +16,26 @@ layout(location = 0) in float sphericalVertexDistance;
 layout(location = 1) in float cylindricalVertexDistance;
 layout(location = 2) in vec2 texCoord0;
 layout(location = 3) in vec4 vertexColor;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+uniform sampler2D TrimSampler; // the piece's trim texture
+layout(location = 4) in vec2 trimCoord;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
 void main() {
+    // Trim mask: the same 0.1 alpha cutout the trim itself is drawn with. INSIDE keeps the trim's texels only,
+    // OUTSIDE drops them, so a piece's glint and its trim's glint never land on the same texel.
+#ifdef TRIM_INSIDE
+    if (texture(TrimSampler, trimCoord).a < 0.1) {
+        discard;
+    }
+#endif
+#ifdef TRIM_OUTSIDE
+    if (texture(TrimSampler, trimCoord).a >= 0.1) {
+        discard;
+    }
+#endif
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     if (color.a < 0.004) {
         discard;

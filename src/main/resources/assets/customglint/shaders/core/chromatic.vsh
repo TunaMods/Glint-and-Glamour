@@ -25,6 +25,11 @@ layout(location = 3) out vec4 vertexColor;
 layout(location = 4) out float vSeed;
 layout(location = 5) out float vMorph;
 layout(location = 6) out float vCount;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+// The piece's trim slot on its trim texture, at this vertex: rows 2 and 3 of TextureMat's first two columns
+// hold the slot's corners (u0, v0) and (u1, v1), as the trim's own draw maps the model UV into it.
+layout(location = 7) out vec2 trimCoord;
+#endif
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -36,4 +41,7 @@ void main() {
     vSeed  = TextureMat[2][3];
     vMorph = TextureMat[2][0];
     vCount = TextureMat[2][1];
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+    trimCoord = vec2(mix(TextureMat[0][2], TextureMat[1][2], UV0.x), mix(TextureMat[0][3], TextureMat[1][3], UV0.y));
+#endif
 }
