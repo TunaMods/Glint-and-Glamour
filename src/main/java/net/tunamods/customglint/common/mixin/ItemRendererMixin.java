@@ -18,6 +18,7 @@ import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlintCarrier;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -108,8 +109,7 @@ public class ItemRendererMixin {
                             glint, layerIdx, submit.lightCoords(), heldFp);
                     continue;
                 }
-                int[] colors = gl[layerIdx].colors();
-                if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
                 if (gl[layerIdx].simultaneous()) {
                     for (int i = 0; i < colors.length; i++)
                         EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),
@@ -164,8 +164,7 @@ public class ItemRendererMixin {
         // Off the shader path this draws the glint in-phase. Under a pack the foil-buffer hook returns the
         // swallowing NO_OP consumer before ever reaching here, so this loop is the non-pack path only.
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            int[] colors = layers[layerIdx].colors();
-            if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+            int[] colors = EntityGlintRender.layerColors(layers[layerIdx]);
             // Under a shader pack a chromatic layer is drawn by the post-Iris overlay drain (queued in
             // cg_renderItemHead), not here; drawing it in-phase would flash flat white. Skip it.
             if (CustomGlint.isChromatic(layers[layerIdx]) && CustomGlintRenderer.isShaderPackActive()) continue;

@@ -18,6 +18,7 @@ import net.minecraft.util.Util;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CgGlintHolder;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlintPipelines;
 import net.tunamods.customglint.common.client.GuiItemChromaticRenderState;
 import net.tunamods.customglint.common.client.GuiItemGlintRenderState;
@@ -25,6 +26,7 @@ import org.joml.Matrix3x2f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -188,10 +190,7 @@ public class GuiRendererMixin {
                 tex = TextureSetup.doubleTexture(slotView.textureView(), slotSampler, designView, designSampler);
                 modeAspect = guiScale & 127;
             }
-            int[] colors = layer.colors();
-            // An unchosen layer (no dye picked) renders as a white placeholder, the colors stay empty
-            // everywhere else (so it isn't "chosen" and can't be printed), only the draw substitutes white.
-            if (colors.length == 0) colors = new int[]{0xFFFFFFFF};
+            int[] colors = EntityGlintRender.layerColors(layer);
             int cc = Math.max(1, colors.length);
             // patternScale as 12-bit fixed point, clamped to the int16 the payload field can hold.
             int psPacked = Math.min(32767, Math.round(layer.patternScale() * 4096.0f));

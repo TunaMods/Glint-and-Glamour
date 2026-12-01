@@ -194,11 +194,15 @@ public final class EntityGlintRender {
         }
     }
 
+    // Shared and never written, so the placeholder costs no allocation per layer per frame.
+    private static final int[] WHITE_ONLY = {0xFFFFFFFF};
+
     /** A layer's colours, or a single white placeholder when the editor never assigned one, so an
-     *  unchosen layer still draws instead of silently vanishing. Every glint loop starts here. */
-    private static int[] layerColors(CustomGlint.Layer layer) {
+     *  unchosen layer still draws instead of silently vanishing. The colours stay empty everywhere else, so the
+     *  layer isn't "chosen" and can't be printed. Every glint loop starts here. */
+    public static int[] layerColors(CustomGlint.Layer layer) {
         int[] colors = layer.colors();
-        return colors.length == 0 ? new int[]{0xFFFFFFFF} : colors;
+        return colors.length == 0 ? WHITE_ONLY : colors;
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
