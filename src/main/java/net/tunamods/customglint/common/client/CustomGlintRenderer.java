@@ -1820,13 +1820,23 @@ public final class CustomGlintRenderer extends RenderStateShard {
             }
         }
         if (SHADER_IS_IN_USE == null) return false;
+        if (shaderPackFrame == glintFrame) return shaderPackInUse;
+        boolean inUse;
         try {
             Object inst = SHADER_GET_INSTANCE.invoke(null);
-            return (Boolean) SHADER_IS_IN_USE.invoke(inst);
+            inUse = (Boolean) SHADER_IS_IN_USE.invoke(inst);
         } catch (Throwable t) {
-            return false;
+            inUse = false;
         }
+        shaderPackInUse = inUse;
+        shaderPackFrame = glintFrame;
+        return inUse;
     }
+
+    // The answer for the frame shaderPackFrame. Asked several times per glinted surface every frame, and each
+    // fresh answer is two reflective calls; a pack switched mid-frame shows from the next frame.
+    private static volatile boolean shaderPackInUse;
+    private static volatile int shaderPackFrame = -1;
 
     /**
      * True iff a shader mod is installed (detection API class resolved), regardless of whether
