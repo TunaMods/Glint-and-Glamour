@@ -1446,7 +1446,8 @@ public final class EntityGlintRender {
             int layerIdx, int colorIdx, int argb) {
         RenderType rt = CustomGlintRenderer.forBlockGlint(glint, layerIdx, colorIdx);
         if (rt == null) return;
-        final int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb; // A=0 from a non-editor source → opaque
+        // Alpha honored as written: every color source carries an alpha byte, so 0 is the editor's A slider and draws nothing.
+        final int color = argb;
         GlintFeatureRenderer.submitQuads(collector, poseStack.last(), quads, rt, light, overlay, color, false);
     }
 

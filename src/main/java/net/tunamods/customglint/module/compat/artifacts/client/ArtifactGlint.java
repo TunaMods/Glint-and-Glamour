@@ -133,7 +133,8 @@ public final class ArtifactGlint {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void submit(SubmitNodeCollector collector, Model model, Object state, PoseStack pose,
             RenderType rt, int light, int argb) {
-        int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb;
+        // Alpha honored as written: every color source carries an alpha byte, so 0 is the editor's A slider and draws nothing.
+        int color = argb;
         GlintFeatureRenderer.submitModel(collector, model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, color);
     }
 }
