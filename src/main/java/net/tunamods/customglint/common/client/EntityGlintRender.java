@@ -4,8 +4,10 @@ import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -377,7 +379,7 @@ public final class EntityGlintRender {
     public static void queueArmorOutline(Model model, Object state,
             PoseStack.Pose pose, Identifier texture, int light, @Nullable CustomGlint.Data glint,
             boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp, boolean ownRing) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (model == null || state == null || texture == null || pose == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
         if (!GlintClientConfig.entityOutlines() || beyondOutlineDistance(pose)) return;
@@ -405,7 +407,7 @@ public final class EntityGlintRender {
     public static void queueSpecialModelOutline(Model model, Object state,
             PoseStack.Pose pose, int light, @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors,
             float glowSpeed, boolean glowInterp) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (model == null || state == null || pose == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
         if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
@@ -437,7 +439,7 @@ public final class EntityGlintRender {
     public static void queueItemOutline(List<BakedQuad> quads, PoseStack.Pose pose, int light,
             @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp,
             boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (quads == null || quads.isEmpty() || pose == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
         if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
@@ -566,7 +568,7 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueChromaticModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                            boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, 0xFFFFFFFF, heldFirstPerson, null);
     }
 
@@ -575,7 +577,7 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueChromaticModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                            boolean heldFirstPerson, RenderType depthRt) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, 0xFFFFFFFF, heldFirstPerson, depthRt);
     }
 
@@ -584,7 +586,7 @@ public final class EntityGlintRender {
      *  first-person hand item to the hand-projection drain instead of the world drain. */
     public static void queueChromaticItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
                                           int layerIdx, int light, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         // Chromatic: colorIdx/color are unused at drain (the drain resolves the procedural RT + white).
         queueGlintOverlayItem(quads, pose, glint, layerIdx, 0, 0xFFFFFFFF, light, heldFirstPerson);
     }
@@ -601,7 +603,7 @@ public final class EntityGlintRender {
      *  animated colour, drawn onto the model's vertices by the overlay shader. */
     public static void queueGlintOverlayModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                               int color, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, color, heldFirstPerson, null);
     }
 
@@ -611,7 +613,7 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueGlintOverlayModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                               int color, boolean heldFirstPerson, RenderType depthRt) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (model == null || state == null || pose == null || rt == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
         ChromaModelJob job = new ChromaModelJob(model, state, pose.copy(), rt, light, color, depthRt);
@@ -623,7 +625,7 @@ public final class EntityGlintRender {
      *  per quad and tints it with {@code color}. */
     public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
                                              int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (quads == null || quads.isEmpty() || pose == null || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
         ChromaItemJob job = new ChromaItemJob(quads, pose.copy(), light, glint, layerIdx, colorIdx, color);
@@ -1151,7 +1153,7 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueTranslucentLayerGlint(EntityModel model, Object state, PoseStack.Pose pose,
                                                   CustomGlint.Data glint, int light) {
-        if (!pose.pose().isFinite()) return;
+        if (pose == null || !pose.pose().isFinite()) return;
         if (model == null || state == null || pose == null || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;
         TRANSLUCENT_LAYER_GLINTS.add(new TranslucentLayerJob(model, state, pose.copy(), glint, light));
