@@ -175,8 +175,8 @@ public class GlintEditorScreen extends Screen {
 
     // ── Glint import overlay (server blueprint pool, then the built-in trims) ──
     private boolean      showImportPicker = false;
-    // builtin is null for a server blueprint.
-    private record ImportRow(String name, @Nullable BuiltinTrims.Entry builtin) {}
+    // builtin is null for a server blueprint. nameRgb is read once, when the list is built.
+    private record ImportRow(String name, @Nullable BuiltinTrims.Entry builtin, int nameRgb) {}
     /** Every import row; {@link #availableGlints} is the search-filtered view. */
     private List<ImportRow> allGlints       = new ArrayList<>();
     private List<ImportRow> availableGlints = new ArrayList<>();
@@ -774,12 +774,13 @@ public class GlintEditorScreen extends Screen {
         allGlints = new ArrayList<>();
         Set<String> listed = new HashSet<>();
         for (String n : names) {
-            allGlints.add(new ImportRow(n, null));
+            allGlints.add(new ImportRow(n, null,
+                    TrimJson.nameRgbOf(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(n))));
             listed.add(n.toLowerCase(Locale.ROOT));
         }
         // A saved copy of a built-in under the same name stands in for it, so it isn't listed twice.
         for (BuiltinTrims.Entry b : BuiltinTrims.all()) {
-            if (!listed.contains(b.name().toLowerCase(Locale.ROOT))) allGlints.add(new ImportRow(b.name(), b));
+            if (!listed.contains(b.name().toLowerCase(Locale.ROOT))) allGlints.add(new ImportRow(b.name(), b, b.trim().nameRgb()));
         }
         lastListedCount = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.size();
         filterGlints(importSearchBox != null ? importSearchBox.getValue() : "");
@@ -1177,9 +1178,7 @@ public class GlintEditorScreen extends Screen {
             int ry = listY + i * IMPORT_ROW_H;
             boolean hovered = mx >= ox && mx < sbX && my >= ry && my < ry + IMPORT_ROW_H;
             if (hovered) g.fill(ox, ry, sbX, ry + IMPORT_ROW_H, 0x40FFFFFF);
-            // A built-in row is drawn in its own name colour.
-            int nameRgb = row.builtin() == null ? TrimJson.NO_NAME_COLOR : row.builtin().trim().nameRgb();
-            label(g, row.name(), ox + 4, ry + 2, nameRgb == TrimJson.NO_NAME_COLOR ? 0xDDDDDD : nameRgb);
+            label(g, row.name(), ox + 4, ry + 2, row.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xDDDDDD : row.nameRgb());
             // Trash icon on the far right of a hovered row (mirrors the Glint Table's import list). Built-in
             // rows can't be deleted.
             if (hovered && row.builtin() == null) {
