@@ -88,7 +88,8 @@ public final class ChromaticTextureBaker {
 
     private record Request(Layer layer, int[] colors) {}
 
-    private static String key(int[] colors, double speed, int seed) {
+    // The config a layer bakes as. A RenderType builds it once and hands it to textureId on every draw.
+    static String key(int[] colors, double speed, int seed) {
         return CustomGlintRenderer.colorsKey(colors) + "|" + speed + "|" + seed;
     }
 
@@ -104,8 +105,12 @@ public final class ChromaticTextureBaker {
      * to the default framebuffer. Creation belongs in {@link #bakeFrame}, which rebinds main in its finally.
      */
     public static int textureId(Layer layer, int[] colors) {
-        String k = key(colors, layer.speed(), layer.seed());
-        WANTED.put(k, new Request(layer, colors));
+        return textureId(key(colors, layer.speed(), layer.seed()), layer, colors);
+    }
+
+    static int textureId(String k, Layer layer, int[] colors) {
+        Request wanted = WANTED.get(k);
+        if (wanted == null) WANTED.put(k, new Request(layer, colors));
         Baked b = CACHE.get(k);
         return b != null ? b.colorTextureId() : 0;
     }

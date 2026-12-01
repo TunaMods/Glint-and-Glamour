@@ -43,6 +43,7 @@ public final class CustomGlintClientInit {
             if (event.phase == TickEvent.Phase.START) {
                 CustomGlintRenderer.pendingFrameStencilClear = true;
                 CustomGlintRenderer.resetStencilSlots();
+                CustomGlintRenderer.beginGlintFrame();
                 CustomGlintRenderer.setRenderingWorld(false);
                 GlowOutlineRenderer.beginFrame();
                 // Re-bake each chromatic slick drawn last frame at the current time. HAS to be here rather than
