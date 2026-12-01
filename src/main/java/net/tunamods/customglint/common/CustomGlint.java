@@ -105,9 +105,18 @@ public final class CustomGlint {
                     && seed == l.seed
                     && Objects.equals(design, l.design) && Arrays.equals(colors, l.colors);
         }
+        // Objects.hash would box every field into a new array, and the renderer hashes a layer on every glint
+        // lookup, every frame.
         @Override public int hashCode() {
-            return Objects.hash(design, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed) * 31
-                    + Arrays.hashCode(colors);
+            int h = Objects.hashCode(design);
+            h = 31 * h + Float.floatToIntBits(speed);
+            h = 31 * h + (interpolate ? 1231 : 1237);
+            h = 31 * h + Float.floatToIntBits(patternScale);
+            h = 31 * h + (simultaneous ? 1231 : 1237);
+            h = 31 * h + scrollDir;
+            h = 31 * h + Float.floatToIntBits(scrollOffset);
+            h = 31 * h + seed;
+            return h * 31 + Arrays.hashCode(colors);
         }
     }
 
@@ -172,8 +181,13 @@ public final class CustomGlint {
             return glowing == g.glowing && glowInterp == g.glowInterp && Float.compare(glowSpeed, g.glowSpeed) == 0
                     && Objects.equals(data, g.data) && Arrays.equals(glowColors, g.glowColors);
         }
+        // Unboxed, for the same reason as Layer.hashCode: item stacks and the GUI item identity cache hash it.
         @Override public int hashCode() {
-            return Objects.hash(data, glowing, glowSpeed, glowInterp) * 31 + Arrays.hashCode(glowColors);
+            int h = Objects.hashCode(data);
+            h = 31 * h + (glowing ? 1231 : 1237);
+            h = 31 * h + Float.floatToIntBits(glowSpeed);
+            h = 31 * h + (glowInterp ? 1231 : 1237);
+            return h * 31 + Arrays.hashCode(glowColors);
         }
     }
 
