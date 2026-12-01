@@ -137,6 +137,8 @@ public class CustomGlintJeiPlugin implements IModPlugin {
             Component.literal("Holds Glint Trims, Tears, Rainbow Dye and Glint Table materials. Auto-collects glint loot as you play (shift-right-click to toggle). Shift-right-click a Glint Table to unload trims into its library and materials into its slots."));
         registration.addIngredientInfo(new ItemStack(ModItems.TRIM_POWDER.get()), VanillaTypes.ITEM_STACK,
             Component.literal("Smelt an unwanted Glint or Glow Trim into Trim Powder. Craft 4 Trim Powder with 2 Glowstone Dust to get a fresh random Glint Trim."));
+        registration.addIngredientInfo(new ItemStack(ModItems.GLINT_GUIDE.get()), VanillaTypes.ITEM_STACK,
+            Component.literal("Every player gets one the first time they join a world. Right-click to read it. Craft any Glint or Glow Trim with a Book for another."));
 
         IVanillaRecipeFactory factory = registration.getVanillaRecipeFactory();
         List<RecipeHolder<CraftingRecipe>> crafting = new ArrayList<>();
@@ -222,6 +224,11 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         // rolled at craft time, so a blank sample trim stands in for the "random" result (the item's info
         // page spells out that it's random).
         addPowderCraft(crafting, factory, "jei_trim_powder");
+
+        // A new Glint Guide: any Glint or Glow Trim with a Book. The recipe is special, so this example is how JEI
+        // lists it.
+        craftShapeless(crafting, factory, "jei_glint_guide", new ItemStack(ModItems.GLINT_GUIDE.get()),
+                trim(CustomGlint.WAVE, new int[0]), new ItemStack(Items.BOOK));
 
         registration.addRecipes(RecipeTypes.CRAFTING, crafting);
 

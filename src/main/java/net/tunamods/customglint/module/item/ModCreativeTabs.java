@@ -29,6 +29,7 @@ public final class ModCreativeTabs {
                 return icon;
             })
             .displayItems((parameters, output) -> {
+                output.accept(ModItems.GLINT_GUIDE.get());
                 output.accept(ModItems.GLINT_WAND.get());
                 output.accept(ModItems.GLINT_TABLE_ITEM.get());
                 output.accept(ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance());

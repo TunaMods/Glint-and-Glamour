@@ -43,6 +43,14 @@ public final class ModAttachments {
                             .copyOnDeath()
                             .build());
 
+    // Set once the player has been handed the Glint Guide, so it comes only on their first join of a world.
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> GUIDE_GIVEN =
+            ATTACHMENT_TYPES.register("guide_given", () ->
+                    AttachmentType.builder(() -> false)
+                            .serialize(Codec.BOOL.fieldOf("given"))
+                            .copyOnDeath()
+                            .build());
+
     public static void register(IEventBus bus) {
         ATTACHMENT_TYPES.register(bus);
     }

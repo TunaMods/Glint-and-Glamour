@@ -40,6 +40,9 @@ public final class ModItems {
     public static final DeferredItem<GlintBagItem> GLINT_BAG = ITEMS.registerItem("glint_bag",
             props -> new GlintBagItem(props.stacksTo(1)));
 
+    public static final DeferredItem<GlintGuideItem> GLINT_GUIDE = ITEMS.registerItem("glint_guide",
+            props -> new GlintGuideItem(props.stacksTo(1)));
+
     public static final DeferredItem<TrimPowderItem> TRIM_POWDER = ITEMS.registerItem("trim_powder",
             props -> new TrimPowderItem(props.stacksTo(64)));
 

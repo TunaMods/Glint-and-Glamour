@@ -41,6 +41,8 @@ import net.tunamods.customglint.module.client.GlintTableClientInit;
 import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.tunamods.customglint.module.client.TrimItemColors;
 import net.tunamods.customglint.module.command.GlintCommand;
+import net.tunamods.customglint.module.guide.GlintGuide;
+import net.tunamods.customglint.module.guide.client.GlintGuideClient;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModComponents;
@@ -92,6 +94,7 @@ public class CustomGlintMod {
             TrimItemColors.register(modEventBus);
             GlintTableClientInit.register(modEventBus);
             GlintTableModelClient.register(modEventBus);
+            GlintGuideClient.register(modEventBus);
             // Feed the renderer's shared GUI glint atlas the full, data-pack-inclusive design list (the api
             // jar can't see the module's design registry). A snapshot copy avoids a torn read while the
             // data-pack reload mutates PATTERNS on another thread; the renderer re-stitches on invalidation.
@@ -219,5 +222,6 @@ public class CustomGlintMod {
             PacketDistributor.sendToPlayer(player, new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
         }
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintGuide.giveOnFirstJoin(player);
     }
 }
