@@ -61,7 +61,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    // ── Texture cache ─────────────────────────────────────────────────────────
+    // Texture cache
 
     private static final Map<ResourceLocation, ResourceLocation> TEXTURE_CACHE = new HashMap<>();
 
@@ -235,7 +235,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return loc;
     }
 
-    // ── Shared GUI design atlas (inventory glint batching) ───────────────────────────────────────
+    // Shared GUI design atlas (inventory glint batching)
     // A many-icon screen (creative tab, the Glint Table palettes) draws each glinted icon's glint through the
     // deferred GUI source (guiGlintBuffer); with a per-design texture, each distinct design is its own
     // RenderType and so its own draw (a palette of trims = dozens of draws/frame). Stitching every design into
@@ -383,7 +383,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return gray;
     }
 
-    // ── Atlased GUI glint RenderType + per-vertex injector ───────────────────────────────────────
+    // Atlased GUI glint RenderType + per-vertex injector
     /** Atlased GUI item-glint core shader: samples the shared design atlas cell selected per-vertex, so every
      *  glinted inventory icon batches into one draw. Declared before its shard to avoid a forward reference,
      *  mirroring {@code glintCutoutShader}. Assigned in {@link #registerShaders}. */
@@ -477,7 +477,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return GUI_ATLAS_CONSUMER.get().set(guiGlintBuffer(rt), cr, cg, cb, sx16, sy16, ps4096, cell);
     }
 
-    // ── Render types ──────────────────────────────────────────────────────────
+    // Render types
 
     /** Assigned by RenderBuffersMixin on RenderBuffers construction; null until then. */
     public static SequencedMap<RenderType, ByteBufferBuilder> fixedBufferRegistry;
@@ -533,7 +533,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
-    // ── Deferred GUI glint batching ──────────────────────────────────────────────
+    // Deferred GUI glint batching
     // A many-icon screen (the creative tab, the Glint Table palettes) draws each icon through
     // GuiGraphics.renderItem, which calls GuiGraphics.flush() after EVERY icon, so inline glint pays one flush
     // per item and same-design icons never batch. Route those icons' glint into this private source instead:
@@ -580,7 +580,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  allocating a fresh {@link Matrix4f} on every batch flush of every glinted surface. */
     private static final ThreadLocal<Matrix4f> TEX_MATRIX = ThreadLocal.withInitial(Matrix4f::new);
 
-    // ── Scroll direction → UV drift ─────────────────────────────────────────────
+    // Scroll direction to UV drift
     // The glint motif drifts along one of eight compass directions (or freezes when STATIC). The pattern
     // *appears* to move opposite to the UV drift, so these are negated from screen direction; texture-V runs
     // DOWN so North (pattern up) drifts +V. Shared immutable vectors avoid a per-flush float[] allocation.
@@ -690,7 +690,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final Map<String, RenderType> BY_HORSE_ARMOR_GLINT  = new RtCache();
     private static final Map<String, RenderType> BY_MOUNT_ARMOR_GLINT  = new RtCache();
 
-    // ── Procedural chromatic glint ──────────────────────────────────────────────
+    // Procedural chromatic glint
     // The chromatic design has no PNG: a custom core shader (registered via RegisterShadersEvent)
     // synthesises an oil-slick from value-noise. Per-layer payload (seed / morph-speed / colour count)
     // rides spare TextureMat slots [2][0]/[2][1]/[2][3]; up to 8 colours ride a 1px palette strip on
@@ -1941,7 +1941,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return resolveGlow(stack, true, 0.0f);
     }
 
-    // ── Glint render-state support (glow outline moved to GlowOutlineRenderer) ──────
+    // Glint render-state support
 
     /** Guards re-entrance during glint passes that re-enter the item/model render. Kept as a
      *  recursion guard for the glint paths (e.g. item foil). */
@@ -1960,7 +1960,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     private CustomGlintRenderer() { super("", () -> {}, () -> {}); }
 
-    // ── Shader-mod detection ──────────────────────────────────────────────────
+    // Shader-mod detection
     // Reflective so we don't need a compileOnly dep on the shader mod. Resolved once and
     // cached. Consumed by compat outline RTs to decide their shader-pack-safe routing.
     private static volatile boolean SHADER_LOOKUP_DONE = false;
