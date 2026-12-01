@@ -10,6 +10,10 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import org.joml.Matrix4fc;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,11 +47,19 @@ public final class GlintBatch implements AutoCloseable {
         this.staged = new StagedVertexBuffer(this.label, INITIAL_CAPACITY);
     }
 
+    // One consumer per draw, handed out again on every request: the drains ask once per baked quad, and a consumer
+    // re-resolves its builder at each vertex anyway, so sharing one per draw changes nothing it writes.
+    private final Map<RenderType, DrawConsumer> consumers = new HashMap<>();
+
     /** A consumer that appends to {@code rt}'s draw in this batch. Safe to hold alongside others. */
     public VertexConsumer getBuffer(RenderType rt) {
+        DrawConsumer consumer = consumers.get(rt);
+        if (consumer != null) return consumer;
         StagedVertexBuffer.Draw draw = draws.computeIfAbsent(rt, k -> staged.appendDraw(k.format(), k.primitiveTopology(),
                 k.sortOnUpload() ? RenderSystem.getProjectionType().vertexSorting() : null));
-        return new DrawConsumer(staged, draw);
+        consumer = new DrawConsumer(staged, draw);
+        consumers.put(rt, consumer);
+        return consumer;
     }
 
     public boolean isEmpty() {
@@ -60,9 +72,12 @@ public final class GlintBatch implements AutoCloseable {
         if (draws.isEmpty()) return;
         try {
             staged.upload();
-            List<RenderType> order = new ArrayList<>();
-            for (RenderType rt : first) if (draws.containsKey(rt)) order.add(rt);
-            for (RenderType rt : draws.keySet()) if (!order.contains(rt)) order.add(rt);
+            List<RenderType> order = new ArrayList<>(draws.size());
+            // A set beside the list: List.contains made this quadratic in the draw count, and an overlay drain
+            // can stage hundreds of types.
+            Set<RenderType> ordered = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (RenderType rt : first) if (draws.containsKey(rt) && ordered.add(rt)) order.add(rt);
+            for (RenderType rt : draws.keySet()) if (ordered.add(rt)) order.add(rt);
             // Resolve and prepare every draw BEFORE the pass opens: no buffer or texture writes inside a pass.
             // That covers growing the shared sequential index buffer (vanilla only resizes it once per frame,
             // before our late drains), the transforms prepare() uploads, and textures it loads on first use.
@@ -86,6 +101,7 @@ public final class GlintBatch implements AutoCloseable {
         } finally {
             staged.endDraw();
             draws.clear();
+            consumers.clear();
         }
     }
 
@@ -98,6 +114,7 @@ public final class GlintBatch implements AutoCloseable {
         if (draws.isEmpty()) return;
         staged.endDraw();
         draws.clear();
+        consumers.clear();
     }
 
     /** Once per frame: recycles the GPU buffers this batch used once their frame has finished. */
@@ -109,6 +126,7 @@ public final class GlintBatch implements AutoCloseable {
     @Override
     public void close() {
         draws.clear();
+        consumers.clear();
         staged.close();
     }
 

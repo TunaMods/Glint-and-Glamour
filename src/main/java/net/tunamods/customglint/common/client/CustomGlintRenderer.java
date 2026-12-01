@@ -543,7 +543,10 @@ public final class CustomGlintRenderer {
         // changes per atlas. Build one wrapper per distinct atlas instead of one per quad, a modeled item
         // (crossbow, banner) has dozens of quads but usually a single atlas, so this drops the per-frame
         // allocation from O(quads) to O(distinct atlases).
-        Map<Identifier, VertexConsumer> byAtlas = new HashMap<>();
+        // One map reused across items (render thread only), emptied per item, rather than a new one per glowing
+        // item per frame.
+        Map<Identifier, VertexConsumer> byAtlas = ITEM_MASK_BY_ATLAS;
+        byAtlas.clear();
         for (BakedQuad quad : quads) {
             Identifier tex = quad.materialInfo().sprite().atlasLocation();
             VertexConsumer c = byAtlas.get(tex);
@@ -554,7 +557,10 @@ public final class CustomGlintRenderer {
             }
             c.putBakedQuad(pose, quad, qi);
         }
+        byAtlas.clear(); // drop the wrappers so they don't hold this item's buffers until the next one
     }
+
+    private static final Map<Identifier, VertexConsumer> ITEM_MASK_BY_ATLAS = new HashMap<>();
 
     /** Draws every silhouette accumulated for the current group (one draw per texture) into the mask target. */
     public static void flushGlowMask(GpuTextureView maskColor, GpuTextureView maskDepth) {

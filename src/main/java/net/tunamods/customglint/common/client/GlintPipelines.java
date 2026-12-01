@@ -647,7 +647,6 @@ public final class GlintPipelines {
     // draws the trim at the armor's own depth, so depth can't tell them apart and the mask does. The slot rides
     // TextureMat rows 2 and 3 of columns 0 and 1 (withTrimRect), which the 2D UV transform never reads. Works
     // under a shader pack too, through the overlay variants.
-        float[] scroll = scrollVector(speed, phase, scrollDir, scrollOffset);
     private static final BindGroupLayout TRIM_SAMPLER = BindGroupLayout.builder()
             .withUniform("TrimSampler", UniformType.COMBINED_IMAGE_SAMPLER).build();
 
@@ -778,7 +777,9 @@ public final class GlintPipelines {
     private static final float[] SU_E = {-1f, 0f}, SU_NE = {-0.70710677f, 0.70710677f},
             SU_N = {0f, 1f}, SU_NW = {0.70710677f, 0.70710677f}, SU_W = {1f, 0f},
             SU_SW = {0.70710677f, -0.70710677f}, SU_S = {0f, -1f}, SU_SE = {-0.70710677f, -0.70710677f},
-            SU_STATIC = {0f, 0f};
+            SU_STATIC = {0f, 0f},
+            // a static layer fans its colors out along U alone (see scrollVector)
+            SU_STATIC_PHASE = {1f, 0f};
 
     /** The item-glint scroll matrix: a plain centre-scale plus an additive drift along {@code scrollDir}
      *  at the wall-clock rate (or a frozen {@code scrollOffset} when {@code scrollDir == SCROLL_STATIC}).
@@ -791,7 +792,7 @@ public final class GlintPipelines {
         float phase = (float) colorIdx / Math.max(1, colorCount);
         // Drift first, then scale about the texture centre (0.5, 0.5). Centre-pivot scaling keeps the pattern
         // from sliding off as patternScale grows (was most visible drifting a shield's glint downward).
-        Matrix4f m = new Matrix4f().translation(scroll[0], scroll[1], 0.0f);
+        Matrix4f m = scrollTranslation(speed, phase, scrollDir, scrollOffset);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(scaleU * patternScale, scaleV * patternScale, 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
@@ -806,29 +807,30 @@ public final class GlintPipelines {
     public static Matrix4f armorAnimationMatrix(double speed, float patternScale, int colorIdx, int colorCount,
                                                 int scrollDir, float scrollOffset) {
         float phase = (float) colorIdx / Math.max(1, colorCount);
-        float[] scroll = scrollVector(speed, phase, scrollDir, scrollOffset);
-        Matrix4f m = new Matrix4f().translation(scroll[0], scroll[1], 0.0f);
+        Matrix4f m = scrollTranslation(speed, phase, scrollDir, scrollOffset);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(patternScale);
         m.translate(-0.5f, -0.5f, 0.0f);
         return m;
     }
 
-    /** The animated UV drift shared by the item and armor scroll matrices, returned as {@code {x, y}}.
-     *  Timing mirrors vanilla's enchantment-glint cadence (GlintTexture): wall-clock scaled 8x by speed, then
-     *  folded through a 110000 ms slow carrier and a 30000 ms fast wobble that sum into the drift. */
-    private static float[] scrollVector(double speed, float phase, int scrollDir, float scrollOffset) {
+    /** The animated UV drift shared by the item and armor scroll matrices, as a fresh translation matrix (the
+     *  TextureTransform supplier hands it on, so it can't be shared). Timing mirrors vanilla's enchantment-glint
+     *  cadence (GlintTexture): wall-clock scaled 8x by speed, then folded through a 110000 ms slow carrier and a
+     *  30000 ms fast wobble that sum into the drift. Built straight into the matrix: this runs per glint
+     *  RenderType per draw, and the old float[] it returned was one more allocation each time. */
+    private static Matrix4f scrollTranslation(double speed, float phase, int scrollDir, float scrollOffset) {
         if (scrollDir == CustomGlint.SCROLL_STATIC) {
             // No animation, so each color of a simultaneous layer would otherwise sample the SAME UV and
             // stack exactly on top of one another. Spread them by their phase (same per-color offset the
             // animated path folds into f) so the colors fan out across the pattern instead of overlapping.
-            return new float[]{scrollOffset + phase, 0.0f};
+            return new Matrix4f().translation(scrollOffset + phase, 0.0f, 0.0f);
         }
         long t = (long) (Util.getMillis() * 8.0 * speed);
         float f  = (float) (t % 110000L) / 110000.0F + phase;
         float f1 = (float) (t % 30000L)  /  30000.0F;
         float[] dir = scrollUnit(scrollDir);
-        return new float[]{(f + f1) * dir[0], (f + f1) * dir[1]};
+        return new Matrix4f().translation((f + f1) * dir[0], (f + f1) * dir[1], 0.0f);
     }
 
     // ── Isolated glow-outline pipeline (parallel framegraph outline target) ──────────────────────
