@@ -20,7 +20,11 @@ import org.joml.Matrix4f;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 /**
  * Client-only entity glint draw. Called from {@link
@@ -123,27 +127,27 @@ public final class EntityGlintRender {
     // world items at AFTER_WEATHER.
 
     /** Draw the entity body AND, when it glows, capture its silhouette in the SAME model walk: the in-phase
-     *  tee. Called from {@code LivingEntityRendererMixin}'s {@code @Redirect} on the body {@code renderToBuffer}.
+     *  tee. Called from {@code LivingEntityRendererMixin}'s {@code @WrapOperation} on the body {@code renderToBuffer}.
      *
      *  <p>The {@code consumer} is the renderer's real (glint-fanned, if the entity also has glint) body buffer.
-     *  When glowing we route the walk through a {@link CapturingModelConsumer} whose {@code delegate} is that
+     *  {@code draw} runs the real draw into the buffer it is given, through any other mod's wrap or redirect on
+     *  the same call. When glowing we hand it a {@link CapturingModelConsumer} whose {@code delegate} is the
      *  real buffer, so the body renders identically while we record its camera-relative {@code [x,y,z,u,v]}.
-     *  Non-glowing entities just draw straight through (one extra method call). The captured modelview matches
-     *  the world-item capture path so the deferred drain replays both under the same transform. */
+     *  Non-glowing entities just draw straight through. The captured modelview matches the world-item capture
+     *  path so the deferred drain replays both under the same transform. */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, EntityModel model,
-                                     PoseStack pose, VertexConsumer consumer, int light, int overlay,
-                                     float red, float green, float blue, float alpha) {
+    public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, VertexConsumer consumer,
+                                     Consumer<VertexConsumer> draw) {
         Resolution r = entity.isInvisible() ? null : instanceResolver.resolve(entity);
         boolean glow = r != null && (r.glowing || r.glowColors.length > 0);
-        if (!glow) { model.renderToBuffer(pose, consumer, light, overlay, red, green, blue, alpha); return; }
+        if (!glow) { draw.accept(consumer); return; }
         ResourceLocation tex = renderer.getTextureLocation(entity);
-        if (tex == null) { model.renderToBuffer(pose, consumer, light, overlay, red, green, blue, alpha); return; }
+        if (tex == null) { draw.accept(consumer); return; }
         CapturingModelConsumer cap = CAPTURE_POOL.get();
         cap.reset();
         cap.delegate = consumer;
         try {
-            model.renderToBuffer(pose, cap, light, overlay, red, green, blue, alpha);
+            draw.accept(cap);
         } finally {
             cap.delegate = null;
         }
@@ -176,6 +180,22 @@ public final class EntityGlintRender {
         }
     }
 
+    /** The 1.9.0 form, kept for mods that call it: draws {@code model} itself rather than through a wrapped
+     *  operation. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, EntityModel model,
+                                     PoseStack pose, VertexConsumer consumer, int light, int overlay,
+                                     float red, float green, float blue, float alpha) {
+        renderBodyTee(renderer, entity, consumer,
+                vc -> model.renderToBuffer(pose, vc, light, overlay, red, green, blue, alpha));
+    }
+
+    /** The 1.9.0 form of {@link #teeOutline}, kept for mods that call it: draws {@code model} itself. */
+    public static void teeOutline(Model model, PoseStack pose, VertexConsumer realVc, int light, int overlay,
+                                  float red, float green, float blue, float alpha, @Nullable OutlineSpec spec) {
+        teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay, red, green, blue, alpha));
+    }
+
     /** Capture spec for an entity-surface layer (sheep wool, saddle, stray clothing, …), or null when the
      *  entity isn't glowing / is invisible. CAT_ENTITY + the entity id → folds into the body ring. */
     @Nullable
@@ -186,18 +206,17 @@ public final class EntityGlintRender {
         return new OutlineSpec(entity, texture, outlineColorFor(r), GlowOutlineRenderer.CAT_ENTITY);
     }
 
-    /** In-phase tee for an 8-arg {@code Model.renderToBuffer(pose, vc, light, overlay, r,g,b,a)} draw (entity
-     *  surface layers). Forwards the real draw unchanged; when {@code spec} is non-null it ALSO records the
-     *  silhouette in the SAME walk and queues it (no second {@code renderToBuffer}). {@code spec == null}
-     *  (entity not glowing) → plain forward. */
-    public static void teeOutline(Model model, PoseStack pose, VertexConsumer realVc, int light, int overlay,
-                                  float red, float green, float blue, float alpha, @Nullable OutlineSpec spec) {
-        if (spec == null) { model.renderToBuffer(pose, realVc, light, overlay, red, green, blue, alpha); return; }
+    /** In-phase tee for a model draw (entity surface layers). {@code draw} runs the real draw into the buffer
+     *  it is given, through any other mod's wrap or redirect on the same call. When {@code spec} is non-null
+     *  the draw goes through a recording consumer so the silhouette is captured in the SAME walk and queued
+     *  (no second {@code renderToBuffer}). {@code spec == null} (entity not glowing) → plain forward. */
+    public static void teeOutline(VertexConsumer realVc, @Nullable OutlineSpec spec, Consumer<VertexConsumer> draw) {
+        if (spec == null) { draw.accept(realVc); return; }
         CapturingModelConsumer cap = CAPTURE_POOL.get();
         cap.reset();
         cap.delegate = realVc;
         try {
-            model.renderToBuffer(pose, cap, light, overlay, red, green, blue, alpha);
+            draw.accept(cap);
         } finally {
             cap.delegate = null;
         }

@@ -10,7 +10,9 @@ import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 
 /**
  * Two hooks on {@code LivingEntityRenderer.render}:
@@ -19,10 +21,12 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  *     GlintWrappingBufferSource so every {@code entity_*} RenderType the renderer or any RenderLayer
  *     (StrayClothingLayer, EyesLayer, VillagerProfessionLayer, …) requests gets a glint pass. No-op when the
  *     entity has no glint data.
- *  2. {@link Redirect} on the body {@code model.renderToBuffer} call: the IN-PHASE TEE. Instead of
+ *  2. {@link WrapOperation} on the body {@code model.renderToBuffer} call: the IN-PHASE TEE. Instead of
  *     re-rendering the body model a second time to capture its glow silhouette (a full extra model walk per
  *     glowing entity every frame), it records the silhouette DURING the single real body draw. No-op
- *     capture-wise when the entity doesn't glow (it just forwards the draw).
+ *     capture-wise when the entity doesn't glow (it just forwards the draw). A wrap rather than a redirect,
+ *     so other mods hooking the same body draw (Nothing Things' cursed tint) chain with it instead of one
+ *     of the two failing to apply.
  *
  * Dual SRG/named, require=0 on every hook: same pattern as the armor-layer mixins.
  */
@@ -52,35 +56,32 @@ public class LivingEntityRendererMixin {
 
     // remap=false on BOTH variants so the SRG-named one stays literal (matches the SRG runtime in
     // production) and the named one stays literal (matches the deobf dev runtime). Exactly one resolves per
-    // environment: two @Redirects on the SAME instruction would conflict if both resolved (unlike @Inject,
-    // @Redirect is not stackable). Mirrors the dual-@Redirect pattern in LayerDragonArmorMixin.
-    @Redirect(
+    // environment. Mirrors the dual SRG/named pattern in LayerDragonArmorMixin.
+    @WrapOperation(
         method = "m_7392_",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/EntityModel;m_7695_(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;IIFFFF)V"),
         require = 0, remap = false
     )
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    @SuppressWarnings("rawtypes")
     private void cg_teeBodyOutline_srg(EntityModel model, PoseStack pose, VertexConsumer consumer,
                                        int light, int overlay, float red, float green, float blue, float alpha,
-                                       LivingEntity entity, float yaw, float partialTicks,
-                                       PoseStack pose2, MultiBufferSource buffer, int light2) {
-        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, model, pose, consumer,
-                light, overlay, red, green, blue, alpha);
+                                       Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
+        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, consumer,
+                vc -> original.call(model, pose, vc, light, overlay, red, green, blue, alpha));
     }
 
-    @Redirect(
+    @WrapOperation(
         method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/EntityModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;IIFFFF)V"),
         require = 0, remap = false
     )
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    @SuppressWarnings("rawtypes")
     private void cg_teeBodyOutline_named(EntityModel model, PoseStack pose, VertexConsumer consumer,
                                          int light, int overlay, float red, float green, float blue, float alpha,
-                                         LivingEntity entity, float yaw, float partialTicks,
-                                         PoseStack pose2, MultiBufferSource buffer, int light2) {
-        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, model, pose, consumer,
-                light, overlay, red, green, blue, alpha);
+                                         Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
+        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, consumer,
+                vc -> original.call(model, pose, vc, light, overlay, red, green, blue, alpha));
     }
 }

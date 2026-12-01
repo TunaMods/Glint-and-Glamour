@@ -27,7 +27,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Only the armor branch (entity.getArmor() != 0) is interesting for glint: it picks one of three
  * solid textures (iron/gold/diamond) and draws the parent hippogryph model with that texture.
  *
- * Unlike dragon armor (one layered texture composed at runtime, captured via @Redirect on
+ * Unlike dragon armor (one layered texture composed at runtime, captured via @WrapOperation on
  * entityTranslucent), hippogryph armor uses three pre-built RenderTypes built in the layer's
  * ctor. We resolve the texture directly from getArmor() rather than redirecting; the mapping is
  * stable and the texture paths are part of IaF's published assets.

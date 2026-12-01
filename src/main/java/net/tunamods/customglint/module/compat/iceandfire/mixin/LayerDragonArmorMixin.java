@@ -19,14 +19,15 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Standalone-only compat: LayerDragonArmor is the single convergence point for fire/ice/lightning
  * dragon armor: it composes a per-(dragonType + 4 ordinals) layered texture and renders the dragon
  * model once via RenderType.entityTranslucent(layeredTex). We capture the layered ResourceLocation
- * via @Redirect on entityTranslucent (rewriting that RT to armorCutoutNoCull) and unwrap IaF's
+ * via @WrapOperation on entityTranslucent (rewriting that RT to armorCutoutNoCull) and unwrap IaF's
  * base-armor getBuffer, then at RETURN re-render MODEL with the glint RTs and draw an outline.
  *
  * Masking + body-glint isolation: the dragon body shares the same EntityModel as the armor layer
@@ -55,9 +56,9 @@ public class LayerDragonArmorMixin {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
     };
 
-    // Clear any texture left over from a previous render that threw between the capture redirect and the
-    // RETURN inject, otherwise the next armorless dragon (whose render never hits the redirect) would read a
-    // stale CG_TEX and draw a spurious glint/outline. HEAD always runs before the redirect.
+    // Clear any texture left over from a previous render that threw between the capture wrap and the
+    // RETURN inject, otherwise the next armorless dragon (whose render never hits the wrap) would read a
+    // stale CG_TEX and draw a spurious glint/outline. HEAD always runs before the wrap.
     @Inject(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At("HEAD"), require = 0)
     private void cg_clearTex(PoseStack pose, MultiBufferSource buffer, int light,
@@ -69,20 +70,20 @@ public class LayerDragonArmorMixin {
     // Capture layered ResourceLocation passed to entityTranslucent
     // Dual SRG/named pair because class-level remap=false leaves vanilla method descriptors as-written.
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/RenderType;m_110458_(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/client/renderer/RenderType;"),
             require = 0)
-    private RenderType cg_capTex_srg(ResourceLocation loc) {
+    private RenderType cg_capTex_srg(ResourceLocation loc, Operation<RenderType> original) {
         CG_TEX.set(loc);
         return RenderType.armorCutoutNoCull(loc);
     }
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/RenderType;entityTranslucent(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/client/renderer/RenderType;"),
             require = 0)
-    private RenderType cg_capTex_named(ResourceLocation loc) {
+    private RenderType cg_capTex_named(ResourceLocation loc, Operation<RenderType> original) {
         CG_TEX.set(loc);
         return RenderType.armorCutoutNoCull(loc);
     }
@@ -97,20 +98,22 @@ public class LayerDragonArmorMixin {
     // it. Non-glinted dragons: unwrap returns the same buffer and the offset is sub-pixel → identical.
     // Dual SRG/named INVOKE targets, require=0 on both.
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/MultiBufferSource;m_6299_(Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
             require = 0)
-    private VertexConsumer cg_unwrapBase_srg(MultiBufferSource buf, RenderType rt) {
-        return EntityGlintRender.unwrap(buf).getBuffer(rt);
+    private VertexConsumer cg_unwrapBase_srg(MultiBufferSource buf, RenderType rt,
+            Operation<VertexConsumer> original) {
+        return original.call(EntityGlintRender.unwrap(buf), rt);
     }
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/MultiBufferSource;getBuffer(Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
             require = 0)
-    private VertexConsumer cg_unwrapBase_named(MultiBufferSource buf, RenderType rt) {
-        return EntityGlintRender.unwrap(buf).getBuffer(rt);
+    private VertexConsumer cg_unwrapBase_named(MultiBufferSource buf, RenderType rt,
+            Operation<VertexConsumer> original) {
+        return original.call(EntityGlintRender.unwrap(buf), rt);
     }
 
     // Apply glint + outline at RETURN (base already drawn via unwrap + armorCutoutNoCull)
