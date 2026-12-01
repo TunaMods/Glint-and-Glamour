@@ -725,10 +725,11 @@ public final class GlintPipelines {
     public static Matrix4f itemAnimationMatrix(double speed, float scaleU, float scaleV, float patternScale,
                                                int colorIdx, int colorCount, int scrollDir, float scrollOffset) {
         float phase = (float) colorIdx / Math.max(1, colorCount);
-        float[] scroll = scrollVector(speed, phase, scrollDir, scrollOffset);
+        float drift = scrollAmount(speed, phase, scrollDir, scrollOffset);
+        float[] dir = scrollDir == CustomGlint.SCROLL_STATIC ? STATIC_DRIFT : scrollUnit(scrollDir);
         // Drift first, then scale about the texture centre (0.5, 0.5). Centre-pivot scaling keeps the pattern
         // from sliding off as patternScale grows (was most visible drifting a shield's glint downward).
-        Matrix4f m = new Matrix4f().translation(scroll[0], scroll[1], 0.0f);
+        Matrix4f m = new Matrix4f().translation(drift * dir[0], drift * dir[1], 0.0f);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(scaleU * patternScale, scaleV * patternScale, 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
@@ -743,29 +744,32 @@ public final class GlintPipelines {
     public static Matrix4f armorAnimationMatrix(double speed, float patternScale, int colorIdx, int colorCount,
                                                 int scrollDir, float scrollOffset) {
         float phase = (float) colorIdx / Math.max(1, colorCount);
-        float[] scroll = scrollVector(speed, phase, scrollDir, scrollOffset);
-        Matrix4f m = new Matrix4f().translation(scroll[0], scroll[1], 0.0f);
+        float drift = scrollAmount(speed, phase, scrollDir, scrollOffset);
+        float[] dir = scrollDir == CustomGlint.SCROLL_STATIC ? STATIC_DRIFT : scrollUnit(scrollDir);
+        Matrix4f m = new Matrix4f().translation(drift * dir[0], drift * dir[1], 0.0f);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(patternScale);
         m.translate(-0.5f, -0.5f, 0.0f);
         return m;
     }
 
-    /** The animated UV drift shared by the item and armor scroll matrices, returned as {@code {x, y}}.
+    private static final float[] STATIC_DRIFT = {1.0f, 0.0f};
+
+    /** How far along its direction the item and armor scroll matrices drift (along U for a static layer). A
+     *  scalar rather than a vector, so the matrices, built per draw every frame, allocate nothing for it.
      *  Timing mirrors vanilla's enchantment-glint cadence (GlintTexture): wall-clock scaled 8x by speed, then
      *  folded through a 110000 ms slow carrier and a 30000 ms fast wobble that sum into the drift. */
-    private static float[] scrollVector(double speed, float phase, int scrollDir, float scrollOffset) {
+    private static float scrollAmount(double speed, float phase, int scrollDir, float scrollOffset) {
         if (scrollDir == CustomGlint.SCROLL_STATIC) {
             // No animation, so each color of a simultaneous layer would otherwise sample the SAME UV and
             // stack exactly on top of one another. Spread them by their phase (same per-color offset the
             // animated path folds into f) so the colors fan out across the pattern instead of overlapping.
-            return new float[]{scrollOffset + phase, 0.0f};
+            return scrollOffset + phase;
         }
         long t = (long) (Util.getMillis() * 8.0 * speed);
         float f  = (float) (t % 110000L) / 110000.0F + phase;
         float f1 = (float) (t % 30000L)  /  30000.0F;
-        float[] dir = scrollUnit(scrollDir);
-        return new float[]{(f + f1) * dir[0], (f + f1) * dir[1]};
+        return f + f1;
     }
 
     // Isolated glow-outline pipeline (parallel framegraph outline target)

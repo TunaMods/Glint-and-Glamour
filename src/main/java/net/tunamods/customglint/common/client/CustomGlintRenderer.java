@@ -624,6 +624,9 @@ public final class CustomGlintRenderer {
         part.render(pose, c, packedLight, OverlayTexture.NO_OVERLAY);
     }
 
+    // Reused by every accumulateItemGlowMask call (render thread only), cleared at the start of each.
+    private static final Map<Identifier, VertexConsumer> ITEM_MASK_BY_ATLAS = new HashMap<>();
+
     /** Accumulates one held/dropped item's silhouette into the combined glow mask, the item analog of
      *  {@link #accumulateGlowMask}. Items are a list of {@link BakedQuad}s rather than an {@link EntityModel},
      *  so each quad is re-emitted into the {@link #glowMaskRT} for its sprite's atlas (so the mask shader's
@@ -647,7 +650,8 @@ public final class CustomGlintRenderer {
         // changes per atlas. Build one wrapper per distinct atlas instead of one per quad, a modeled item
         // (crossbow, banner) has dozens of quads but usually a single atlas, so this drops the per-frame
         // allocation from O(quads) to O(distinct atlases).
-        Map<Identifier, VertexConsumer> byAtlas = new HashMap<>();
+        Map<Identifier, VertexConsumer> byAtlas = ITEM_MASK_BY_ATLAS;
+        byAtlas.clear();
         for (BakedQuad quad : quads) {
             Identifier tex = quad.materialInfo().sprite().atlasLocation();
             VertexConsumer c = byAtlas.get(tex);
