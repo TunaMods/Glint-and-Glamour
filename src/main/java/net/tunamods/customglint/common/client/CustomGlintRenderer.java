@@ -625,9 +625,19 @@ public final class CustomGlintRenderer {
      */
     public static void compositeGlowOutline(GpuTextureView maskColorView, GpuTextureView maskDepthView,
                                             GpuTextureView outColorView, @Nullable int[] scissor, int search) {
+        compositeGlowOutline(maskColorView, maskDepthView, outColorView, scissor, search, null);
+    }
+
+    // rowView: this pass's row scan (rowScanGlow, same size as the mask), for the composite's exterior
+    // early-out; null scans the full kernel everywhere.
+    public static void compositeGlowOutline(GpuTextureView maskColorView, GpuTextureView maskDepthView,
+                                            GpuTextureView outColorView, @Nullable int[] scissor, int search,
+                                            @Nullable GpuTextureView rowView) {
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
                 .createRenderPass(() -> "customglint glow outline composite", outColorView, Optional.empty())) {
-            pass.setPipeline(GlintPipelines.glowCompositePipe(search));
+            pass.setPipeline(rowView != null ? GlintPipelines.glowCompositeRowPipe(search) : GlintPipelines.glowCompositePipe(search));
+            if (rowView != null) pass.bindTexture("RowSampler", rowView,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             RenderSystem.bindDefaultUniforms(pass);
             pass.bindTexture("MaskSampler", maskColorView,
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
@@ -639,6 +649,22 @@ public final class CustomGlintRenderer {
             // The mask target's OWN depth, written by GLOW_MASK_PIPE at exactly the silhouette texels, which
             // is where the SOURCE's distance has to come from. See the srcDist note in post/glow_outline_id.
             pass.bindTexture("MaskDepthSampler", maskDepthView,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            if (scissor != null) pass.enableScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+            pass.draw(3, 1, 0, 0);
+        }
+    }
+
+    // Fills rowView with each pixel's nearest visible mask texel in its row (post/glow_rowscan). scissor
+    // {x,y,w,h} in mask texels must cover every row the composite's kernel reaches, so the pass rect plus
+    // search rows above and below; null covers the whole target.
+    public static void rowScanGlow(GpuTextureView maskColorView, GpuTextureView rowView, @Nullable int[] scissor,
+                                   int search) {
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
+                .createRenderPass(() -> "customglint glow row scan", rowView, Optional.empty())) {
+            pass.setPipeline(GlintPipelines.glowRowScanPipe(search));
+            RenderSystem.bindDefaultUniforms(pass);
+            pass.bindTexture("MaskSampler", maskColorView,
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             if (scissor != null) pass.enableScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
             pass.draw(3, 1, 0, 0);
