@@ -23,14 +23,15 @@ import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Intercepts HumanoidArmorLayer: a HEAD context + a {@code renderModel} {@link Redirect} tee the vanilla
+/** Intercepts HumanoidArmorLayer: a HEAD context + a {@code renderModel} {@link WrapOperation} tee the vanilla
  *  base-armor draw to capture the glow silhouette in-phase (no re-render, eliminating up to 4 extra model
  *  walks per armored entity per frame), and the RETURN {@link Inject} draws the custom glint, on vanilla +
  *  modded armor. */
@@ -69,21 +70,21 @@ public class HumanoidArmorLayerMixin {
     /** Tee the base-armor draw inside renderModel (the Model-typed overload that actually draws). Forwards
      *  every layer; records only the FIRST drawn layer (= material layer 0, the base shape whose texture the
      *  spec uses). Captures the glow silhouette in the same walk vanilla draws the armor with. */
-    @Redirect(
+    @WrapOperation(
         method = "renderModel(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/client/model/Model;ILnet/minecraft/resources/ResourceLocation;)V",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/Model;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V"),
         require = 0, remap = false
     )
     private void cg_teeArmorBaseOutline_named(Model model, PoseStack pose, VertexConsumer vc,
-            int light, int overlay, int color) {
+            int light, int overlay, int color, Operation<Void> original) {
         EntityGlintRender.OutlineSpec spec = CG_ARMOR_SPEC.get();
         if (spec == null || CG_ARMOR_RECORDED.get()) {
-            model.renderToBuffer(pose, vc, light, overlay, color);
+            original.call(model, pose, vc, light, overlay, color);
             return;
         }
         CG_ARMOR_RECORDED.set(Boolean.TRUE);
-        EntityGlintRender.teeOutline5(model, pose, vc, light, overlay, color, spec);
+        EntityGlintRender.teeOutline(vc, spec, c -> original.call(model, pose, c, light, overlay, color));
     }
 
     /**

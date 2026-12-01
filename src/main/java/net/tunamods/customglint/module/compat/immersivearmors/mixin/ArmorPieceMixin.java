@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * <p>Hooking {@code render} (not the shared {@code renderParts}) gives us the wearer entity, needed to key
  * the glow ring. HEAD records the piece + stack + wearer so {@code PieceRenderMixin}'s {@code renderParts}
- * redirect can fan the glint into each real armor draw; RETURN queues the glow ring and disarms.
+ * wrap can fan the glint into each real armor draw; RETURN queues the glow ring and disarms.
  *
  * <p>{@code remap = false}: the target is IA-owned and its {@code render} signature references only vanilla
  * types, stable in dev + production. Reflection into the piece's model/texture lives in the glue class so

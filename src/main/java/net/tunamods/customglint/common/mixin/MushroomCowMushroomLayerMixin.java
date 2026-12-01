@@ -12,7 +12,8 @@ import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -43,13 +44,13 @@ public class MushroomCowMushroomLayerMixin {
         CG_ENTITY.remove();
     }
 
-    @Redirect(method = "renderMushroomBlock(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IZLnet/minecraft/world/level/block/state/BlockState;ILnet/minecraft/client/resources/model/BakedModel;)V",
+    @WrapOperation(method = "renderMushroomBlock(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IZLnet/minecraft/world/level/block/state/BlockState;ILnet/minecraft/client/resources/model/BakedModel;)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderSingleBlock(Lnet/minecraft/world/level/block/state/BlockState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;II)V"),
             require = 0, remap = false)
     private void cg_teeMushroom(BlockRenderDispatcher dispatcher, BlockState state, PoseStack pose,
-            MultiBufferSource buffer, int light, int overlay) {
-        dispatcher.renderSingleBlock(state, pose, buffer, light, overlay); // real draw, untouched
+            MultiBufferSource buffer, int light, int overlay, Operation<Void> original) {
+        original.call(dispatcher, state, pose, buffer, light, overlay); // real draw, untouched
         LivingEntity entity = CG_ENTITY.get();
         if (entity == null || entity.isInvisible()) return;
         EntityGlintRender.Resolution r = EntityGlintRender.instanceResolver.resolve(entity);

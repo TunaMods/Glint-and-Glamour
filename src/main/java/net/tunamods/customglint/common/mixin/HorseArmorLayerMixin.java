@@ -20,13 +20,15 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Intercepts HorseArmorLayer.render: a {@link Redirect} tees the vanilla base horse-armor draw to capture
+/** Intercepts HorseArmorLayer.render: a {@link WrapOperation} tees the vanilla base horse-armor draw to capture
  *  the glow silhouette in-phase (no re-render), and the RETURN {@link Inject} draws the custom glint. */
 @Mixin(HorseArmorLayer.class)
 public class HorseArmorLayerMixin {
@@ -43,16 +45,14 @@ public class HorseArmorLayerMixin {
 
     // ── in-phase glow tee on the vanilla base horse-armor draw ────────────────────
 
-    @Redirect(
+    @WrapOperation(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/animal/horse/Horse;FFFFFF)V",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/HorseModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V"),
         require = 0, remap = false
     )
     private void cg_teeHorseArmorOutline_named(HorseModel drawModel, PoseStack pose, VertexConsumer vc,
-            int light, int overlay, int color, PoseStack pose2, MultiBufferSource buffer, int packedLight,
-            Horse entity, float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks,
-            float netHeadYaw, float headPitch) {
+            int light, int overlay, int color, Operation<Void> original, @Local(argsOnly = true) Horse entity) {
         EntityGlintRender.OutlineSpec spec = null;
         ItemStack stack = entity.getBodyArmorItem();
         if (!entity.isInvisible() && !stack.isEmpty() && CustomGlint.hasGlowEffect(stack)
@@ -62,7 +62,7 @@ public class HorseArmorLayerMixin {
         }
         // Sodium coplanar armor-vs-body z-fight (shaders OFF, glowing horses only): draw the real base armor
         // straight through vc so it rides the SAME vertex pipeline as the horse body. Under Sodium the body goes
-        // through EntityRenderer.renderCuboid; teeOutline5 would instead route this draw through a
+        // through EntityRenderer.renderCuboid; teeOutline would instead route this draw through a
         // CapturingModelConsumer (for the silhouette), which Sodium cannot fast-path (it logs "does not support
         // optimized vertex writing"), so the armor would fall to the vanilla per-vertex path. HorseModel bakes
         // the armor coplanar with the body on the torso and neck (both CubeDeformation 0.05F), so armor-on-vanilla
@@ -70,8 +70,8 @@ public class HorseArmorLayerMixin {
         // (body needs renderCuboid) and only when glowing (only then was the capture consumer in the path).
         // The glow silhouette is captured in a SEPARATE record-only walk that never writes the on-screen armor's
         // depth, so glow still works and the armor stays on Sodium's path. Worn humanoid armor sits proud
-        // (VIEW_OFFSET) and is not coplanar, so it keeps teeOutline5's cheaper single-walk tee.
-        drawModel.renderToBuffer(pose, vc, light, overlay, color);
+        // (VIEW_OFFSET) and is not coplanar, so it keeps teeOutline's cheaper single-walk tee.
+        original.call(drawModel, pose, vc, light, overlay, color);
         if (spec != null) {
             EntityGlintRender.captureModelSilhouette(entity, spec.identity, drawModel, spec.tex, pose, light,
                     spec.color, spec.category, spec.priority);
@@ -96,7 +96,7 @@ public class HorseArmorLayerMixin {
         ItemStack stack = entity.getBodyArmorItem();
         if (stack.isEmpty()) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
-        if (glint == null) return; // glow outline is captured by the in-phase tee redirect above
+        if (glint == null) return; // glow outline is captured by the in-phase tee wrap above
         if (!(stack.getItem() instanceof AnimalArmorItem aa)
                 || aa.getBodyType() != AnimalArmorItem.BodyType.EQUESTRIAN) return;
         ResourceLocation tex = aa.getTexture();
@@ -187,7 +187,7 @@ public class HorseArmorLayerMixin {
                 model.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
         }
-        // Glow outline is captured by the in-phase tee redirect above (no re-render here).
+        // Glow outline is captured by the in-phase tee wrap above (no re-render here).
     }
 
 }

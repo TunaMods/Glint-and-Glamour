@@ -24,6 +24,8 @@ import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 /**
  * Client-only entity glint draw. Wraps the renderer's {@link MultiBufferSource} so every
@@ -264,18 +266,18 @@ public final class EntityGlintRender {
      *  tee. Replaces the old "re-render the body model into a record-only buffer after the fact" path (a full
      *  second {@code renderToBuffer} walk per glowing entity every frame), which was the dominant cost with
      *  many glowing entities on screen (matches 26.1.2's measured bottleneck; 26.1.2 fixed it the same way).
-     *  Called from {@code LivingEntityRendererMixin}'s {@code @Redirect} on the body {@code renderToBuffer}.
+     *  Called from {@code LivingEntityRendererMixin}'s {@code @WrapOperation} on the body {@code renderToBuffer}.
      *
      *  <p>The {@code consumer} is the renderer's real (glint-fanned if the entity also has glint) body buffer.
-     *  When glowing we route the walk through a {@link CapturingModelConsumer} whose {@code delegate} is that
+     *  {@code draw} runs the real draw into the buffer it is given, through any other mod's wrap or redirect on
+     *  the same call. When glowing we hand it a {@link CapturingModelConsumer} whose {@code delegate} is the
      *  real buffer, so the body renders identically while we record its camera-relative {@code [x,y,z,u,v]}
-     *  for the drain. Non-glowing entities just draw straight through (one extra method call). Teeing an
-     *  entity model is safe under Sodium: the body uses the per-vertex {@code ModelPart} path, NOT the
-     *  {@code putBulkData} intrinsic that made the ITEM tee a net loss. */
+     *  for the drain. Non-glowing entities just draw straight through. Teeing an entity model is safe under
+     *  Sodium: the body uses the per-vertex {@code ModelPart} path, NOT the {@code putBulkData} intrinsic that
+     *  made the ITEM tee a net loss. */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void renderBodyTee(LivingEntityRenderer renderer,
-                                     LivingEntity entity, Model model, PoseStack pose, VertexConsumer consumer,
-                                     int light, int overlay, int color) {
+    public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, VertexConsumer consumer,
+                                     Consumer<VertexConsumer> draw) {
         Resolution r = entity.isInvisible() ? null : instanceResolver.resolve(entity);
         boolean bodyGlow = r != null && (r.glowing || r.glowColors.length > 0);
         // Capture the body silhouette only when the figure glows through its own BODY. A worn armor piece
@@ -288,14 +290,14 @@ public final class EntityGlintRender {
         // buffer draws chromatic in-phase, so this is glow-only there.
         CustomGlint.Data glint = entity.isInvisible() ? null : resolveData(entity);
         boolean chromaPack = glint != null && CustomGlintRenderer.isShaderPackActive() && hasChromaticLayer(glint);
-        if (!glow && !chromaPack) { model.renderToBuffer(pose, consumer, light, overlay, color); return; }
+        if (!glow && !chromaPack) { draw.accept(consumer); return; }
         ResourceLocation tex = renderer.getTextureLocation(entity);
-        if (tex == null) { model.renderToBuffer(pose, consumer, light, overlay, color); return; }
+        if (tex == null) { draw.accept(consumer); return; }
         CapturingModelConsumer cap = CAPTURE_POOL.get();
         cap.reset();
         cap.delegate = consumer;
         try {
-            model.renderToBuffer(pose, cap, light, overlay, color);
+            draw.accept(cap);
         } finally {
             cap.delegate = null;
         }
@@ -307,6 +309,15 @@ public final class EntityGlintRender {
         if (chromaPack) {
             queueChromaticLayers(cap, tex, glint, 1.0f);
         }
+    }
+
+    /** The 1.9.0 form, kept for mods that call it: draws {@code model} itself rather than through a wrapped
+     *  operation. */
+    @SuppressWarnings("rawtypes")
+    public static void renderBodyTee(LivingEntityRenderer renderer,
+                                     LivingEntity entity, Model model, PoseStack pose, VertexConsumer consumer,
+                                     int light, int overlay, int color) {
+        renderBodyTee(renderer, entity, consumer, vc -> model.renderToBuffer(pose, vc, light, overlay, color));
     }
 
     /** True when any layer of {@code glint} is the procedural chromatic design. */
@@ -354,19 +365,19 @@ public final class EntityGlintRender {
         }
     }
 
-    /** In-phase tee for a 5-arg {@code Model.renderToBuffer(pose, vc, light, overlay, color)} draw (worn
-     *  humanoid armor base layer, horse armor, entity-surface layers). Forwards the real draw unchanged;
-     *  when {@code spec} is non-null it ALSO records the silhouette in the SAME walk and queues it (no second
-     *  {@code renderToBuffer}). {@code spec == null} (entity not glowing) → plain forward. Safe under Sodium
-     *  (these are ModelPart per-vertex draws, not the {@code putBulkData} item intrinsic). */
-    public static void teeOutline5(Model model, PoseStack pose, VertexConsumer realVc,
-                                   int light, int overlay, int color, @Nullable OutlineSpec spec) {
-        if (spec == null) { model.renderToBuffer(pose, realVc, light, overlay, color); return; }
+    /** In-phase tee for a model draw (worn humanoid armor base layer, elytra, entity-surface layers).
+     *  {@code draw} runs the real draw into the buffer it is given, through any other mod's wrap or redirect
+     *  on the same call. When {@code spec} is non-null the draw goes through a recording consumer so the
+     *  silhouette is captured in the SAME walk and queued (no second {@code renderToBuffer}).
+     *  {@code spec == null} (entity not glowing) is a plain forward. Safe under Sodium (these are ModelPart
+     *  per-vertex draws, not the {@code putBulkData} item intrinsic). */
+    public static void teeOutline(VertexConsumer realVc, @Nullable OutlineSpec spec, Consumer<VertexConsumer> draw) {
+        if (spec == null) { draw.accept(realVc); return; }
         CapturingModelConsumer cap = CAPTURE_POOL.get();
         cap.reset();
         cap.delegate = realVc;
         try {
-            model.renderToBuffer(pose, cap, light, overlay, color);
+            draw.accept(cap);
         } finally {
             cap.delegate = null;
         }
@@ -374,21 +385,18 @@ public final class EntityGlintRender {
                 GlowOutlineRenderer.glowKeyFor(spec.identity, spec.category), spec.category, spec.priority);
     }
 
-    /** As {@link #teeOutline5} for a 4-arg {@code Model.renderToBuffer(pose, vc, light, overlay)} draw
-     *  (the elytra; vanilla's overload defaults colour to white). */
+    /** The 1.9.0 form of {@link #teeOutline} for a 5-arg {@code Model.renderToBuffer} draw, kept for mods that
+     *  call it. */
+    public static void teeOutline5(Model model, PoseStack pose, VertexConsumer realVc,
+                                   int light, int overlay, int color, @Nullable OutlineSpec spec) {
+        teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay, color));
+    }
+
+    /** The 1.9.0 form of {@link #teeOutline} for a 4-arg {@code Model.renderToBuffer} draw (vanilla's overload
+     *  defaults color to white), kept for mods that call it. */
     public static void teeOutline4(Model model, PoseStack pose, VertexConsumer realVc,
                                    int light, int overlay, @Nullable OutlineSpec spec) {
-        if (spec == null) { model.renderToBuffer(pose, realVc, light, overlay); return; }
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        cap.delegate = realVc;
-        try {
-            model.renderToBuffer(pose, cap, light, overlay);
-        } finally {
-            cap.delegate = null;
-        }
-        GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, spec.tex, spec.color,
-                GlowOutlineRenderer.glowKeyFor(spec.identity, spec.category), spec.category, spec.priority);
+        teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay));
     }
 
     /** Capture spec for an entity-surface layer (sheep wool, saddle, clothing, …), or null when the entity

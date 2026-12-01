@@ -29,9 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * picks a RenderType off the piece's own {@code isTranslucent()} / {@code isGlowing()} flags.
  *
  * <p>{@code ArmorPieceMixin} brackets one {@code Piece.render} (HEAD {@link #begin}, RETURN {@link #finish})
- * to record the wearer/stack and, on RETURN, queue the glow ring. {@code PieceRenderMixin} redirects the
- * {@code EntityModel.renderToBuffer} call inside {@code renderParts} to {@link #fanGlint}, which fans the
- * glint into that SAME draw via a {@link VertexMultiConsumer} (identical pose and vertices as the armor),
+ * to record the wearer/stack and, on RETURN, queue the glow ring. {@code PieceRenderMixin} wraps the
+ * {@code EntityModel.renderToBuffer} call inside {@code renderParts} and swaps in {@link #fanGlint}'s buffer,
+ * which fans the glint into that SAME draw via a {@link VertexMultiConsumer} (identical pose and vertices as the armor),
  * so the EQUAL-depth glint never z-fights. The glint RenderType's polygon offset is chosen to match IA's
  * per-piece pick (NO_LAYERING for translucent / glowing pieces, VIEW_OFFSET for plain armorCutoutNoCull).
  *
@@ -45,7 +45,7 @@ public final class ImmersiveArmorsGlint {
     private static final ThreadLocal<Object> CURRENT_PIECE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> CURRENT_NO_OFFSET = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-    /** HEAD of {@code Piece.render}: record the piece being drawn so the {@code renderParts} redirect can fan
+    /** HEAD of {@code Piece.render}: record the piece being drawn so the {@code renderParts} wrap can fan
      *  its glint, and RETURN can queue its glow ring. Only arms when the stack has glint or glow. */
     public static void begin(Object piece, LivingEntity entity, ItemStack stack) {
         CURRENT_STACK.remove();
@@ -61,15 +61,12 @@ public final class ImmersiveArmorsGlint {
         CURRENT_NO_OFFSET.set(readBool(piece, "isTranslucent") || readBool(piece, "isGlowing"));
     }
 
-    /** Redirect of {@code EntityModel.renderToBuffer} inside {@code renderParts}: draw the armor exactly as
-     *  IA would, plus the glint fanned into the same submission. */
-    public static void fanGlint(Model model, PoseStack pose, VertexConsumer base, int light, int overlay, int color) {
+    /** For the wrap on {@code EntityModel.renderToBuffer} inside {@code renderParts}: the buffer to draw the
+     *  armor into, which is IA's own {@code base} plus the glint fanned into the same submission. */
+    public static VertexConsumer fanGlint(VertexConsumer base) {
         ItemStack stack = CURRENT_STACK.get();
         CustomGlint.Data glint = stack == null ? null : CustomGlint.readForRender(stack);
-        if (glint == null) {
-            model.renderToBuffer(pose, base, light, overlay, color); // unchanged
-            return;
-        }
+        if (glint == null) return base;
         boolean noOffset = CURRENT_NO_OFFSET.get();
         MultiBufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
         CustomGlint.Layer[] layers = glint.layers();
@@ -101,9 +98,13 @@ public final class ImmersiveArmorsGlint {
                 if (rt != null) list.add(bufferSource.getBuffer(rt));
             }
         }
-        VertexConsumer combined = list.size() == 1
-                ? base : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        model.renderToBuffer(pose, combined, light, overlay, color);
+        return list.size() == 1 ? base : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+    }
+
+    /** The 1.9.0 form, kept for mods that call it: draws {@code model} into {@link #fanGlint(VertexConsumer)}'s
+     *  buffer. */
+    public static void fanGlint(Model model, PoseStack pose, VertexConsumer base, int light, int overlay, int color) {
+        model.renderToBuffer(pose, fanGlint(base), light, overlay, color);
     }
 
     /** RETURN of {@code Piece.render}: queue the glow ring (keyed on the wearer + CAT_ARMOR so every piece

@@ -20,7 +20,8 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.lang.reflect.Method;
@@ -32,7 +33,7 @@ import java.util.List;
  * Only the armor branch (entity.getArmor() != 0) is interesting for glint: it picks one of three
  * solid textures (iron/gold/diamond) and draws the parent hippogryph model with that texture.
  *
- * Unlike dragon armor (per-part textures resolved at runtime, captured via @Redirect on
+ * Unlike dragon armor (per-part textures resolved at runtime, captured via @WrapOperation on
  * entityCutoutNoCull), hippogryph armor uses three pre-built RenderTypes built in the layer's
  * ctor. We resolve the texture directly from getArmor() rather than redirecting; the mapping is
  * stable and the texture paths are part of IaF's published assets.
@@ -107,12 +108,13 @@ public class LayerHippogryphArmorMixin {
     // painting glint over the saddle and chest that don't carry it. Unwrap so those equipment draws render plain;
     // the armor's own glint is re-added below through the unwrapped buffer, and the body keeps its glint from the
     // main renderer. No-op when the mount has no entity glint (the buffer isn't wrapped then).
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/HippogryphEntity;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/HippogryphEntity;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/MultiBufferSource;getBuffer(Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
             require = 0)
-    private VertexConsumer cg_unwrapEquipment(MultiBufferSource src, RenderType rt) {
-        return EntityGlintRender.unwrap(src).getBuffer(rt);
+    private VertexConsumer cg_unwrapEquipment(MultiBufferSource src, RenderType rt,
+            Operation<VertexConsumer> original) {
+        return original.call(EntityGlintRender.unwrap(src), rt);
     }
 
     @Inject(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/HippogryphEntity;FFFFFF)V",

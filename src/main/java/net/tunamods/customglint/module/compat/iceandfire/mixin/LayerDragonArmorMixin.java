@@ -21,7 +21,8 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
@@ -39,9 +40,9 @@ import java.util.List;
  * only the LAST captured texture (the tail), which the model's UVs sample broadly → the glint and
  * outline bled over the entire dragon.
  *
- * <p><b>Fix.</b> We {@link Redirect} each part's {@code EntityModel.renderToBuffer} call, draw the
+ * <p><b>Fix.</b> We {@link WrapOperation} each part's {@code EntityModel.renderToBuffer} call, draw the
  * base part unchanged, then run the glint and the outline against THAT part's texture
- * ({@code CG_TEX}, side-channelled from the {@code entityCutoutNoCull} redirect that fires
+ * ({@code CG_TEX}, side-channelled from the {@code entityCutoutNoCull} wrap that fires
  * immediately before each part draw). The body shares the dragon model, so an EQUAL-depth glint
  * would cover every face; instead the glint uses {@link CustomGlintRenderer#forArmorGlint},
  * which masks to each part's armor texture cutout via EQUAL depth against the armorCutoutNoCull
@@ -68,13 +69,13 @@ public class LayerDragonArmorMixin {
 
     // ── Capture each part's armor texture passed to entityCutoutNoCull, just before its draw. ──
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/RenderType;entityCutoutNoCull(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/client/renderer/RenderType;"),
             require = 0)
-    private RenderType cg_capTex_named(ResourceLocation loc) {
+    private RenderType cg_capTex_named(ResourceLocation loc, Operation<RenderType> original) {
         CG_TEX.set(loc);
-        return RenderType.entityCutoutNoCull(loc);
+        return original.call(loc);
     }
 
     // ── Resolve the active glint once at HEAD. ──
@@ -103,16 +104,16 @@ public class LayerDragonArmorMixin {
 
     // ── Per-part: draw the base armor part, then glint + outline against THAT part's texture. ──
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/model/EntityModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V"),
             require = 0)
     private void cg_drawPart(EntityModel<?> model, PoseStack pose, VertexConsumer consumer, int light, int overlay, int color,
-            @Local(argsOnly = true) MultiBufferSource buffer) {
+            Operation<Void> original, @Local(argsOnly = true) MultiBufferSource buffer) {
         // Unwrap once: used both to draw the base part and to flush our glint RTs through the real
         // BufferSource.
         MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
-        ResourceLocation tex = CG_TEX.get();   // this part's armor texture (set by the redirect above)
+        ResourceLocation tex = CG_TEX.get();   // this part's armor texture (set by the wrap above)
 
         // Draw the base armor part through the UNWRAPPED buffer, and with armorCutoutNoCull instead
         // of CE's entityCutoutNoCull. Two reasons, both tied to the dragon being glinted:
@@ -142,7 +143,7 @@ public class LayerDragonArmorMixin {
                 spec = new EntityGlintRender.OutlineSpec(ent, tex, glowColor, GlowOutlineRenderer.CAT_ARMOR, 0);
             }
         }
-        EntityGlintRender.teeOutline5(model, pose, base, light, overlay, color, spec);
+        EntityGlintRender.teeOutline(base, spec, c -> original.call(model, pose, c, light, overlay, color));
 
         if (CustomGlintRenderer.IN_OUTLINE.get()) return;
         if (tex == null) return;

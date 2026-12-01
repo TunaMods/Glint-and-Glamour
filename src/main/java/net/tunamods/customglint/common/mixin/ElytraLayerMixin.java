@@ -20,15 +20,17 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Two hooks on {@code ElytraLayer.render}:
- *  1. {@link Redirect} on the vanilla elytra {@code renderToBuffer}: the IN-PHASE glow TEE. The elytra
+ *  1. {@link WrapOperation} on the vanilla elytra {@code renderToBuffer}: the IN-PHASE glow TEE. The elytra
  *     wings are drawn once by vanilla (inside its {@code translate(0,0,0.125)} push/pop); we route that
  *     single walk through a recording consumer to capture the glow silhouette in place, instead of a second
  *     re-render. Keyed by the elytra STACK so it keeps its own ring. No-op capture when not glowing.
@@ -42,7 +44,7 @@ public class ElytraLayerMixin {
 
     // ── in-phase glow tee on the vanilla elytra draw ──────────────────────────
 
-    @Redirect(
+    @WrapOperation(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/ElytraModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;II)V"),
@@ -50,9 +52,7 @@ public class ElytraLayerMixin {
     )
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void cg_teeElytraOutline_named(ElytraModel model, PoseStack pose, VertexConsumer vc, int light,
-            int overlay, PoseStack pose2, MultiBufferSource buffer, int packedLight, LivingEntity entity,
-            float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks, float netHeadYaw,
-            float headPitch) {
+            int overlay, Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
         EntityGlintRender.OutlineSpec spec = null;
         ItemStack stack = entity.getItemBySlot(EquipmentSlot.CHEST);
         if (!entity.isInvisible() && !stack.isEmpty() && CustomGlint.hasGlowEffect(stack)) {
@@ -64,7 +64,7 @@ public class ElytraLayerMixin {
                         GlowOutlineRenderer.CAT_ARMOR, 1);
             }
         }
-        EntityGlintRender.teeOutline4(model, pose, vc, light, overlay, spec);
+        EntityGlintRender.teeOutline(vc, spec, c -> original.call(model, pose, c, light, overlay));
     }
 
     // ── custom glint draw at RETURN ───────────────────────────────────────────
@@ -91,7 +91,7 @@ public class ElytraLayerMixin {
         // which only renders HDPE elytra) don't double-draw glint on a vanilla elytra.
         if (!((ElytraLayer)self).shouldRender(stack, entity)) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
-        if (glint == null) return; // glow outline is captured by the in-phase tee redirect above
+        if (glint == null) return; // glow outline is captured by the in-phase tee wrap above
 
         CustomGlint.Layer[] layers = glint.layers();
         float[] buf = CustomGlintRenderer.COLOR_BUF.get();

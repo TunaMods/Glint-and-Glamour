@@ -8,7 +8,8 @@ import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 /**
  * Standalone-only compat for Ice &amp; Fire Community Edition's male-dragon overlay.
@@ -25,12 +26,13 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(targets = "com.iafenvoy.iceandfire.render.entity.feature.DragonMaleOverlayFeatureRenderer", remap = false)
 public class DragonMaleOverlayGlintMixin {
 
-    @Redirect(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
+    @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/iafenvoy/iceandfire/entity/DragonBaseEntity;FFFFFF)V",
             at = @At(value = "INVOKE",
                      target = "Lnet/minecraft/client/renderer/MultiBufferSource;getBuffer(Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;"),
             require = 0)
-    private VertexConsumer cg_unwrapMaleOverlay(MultiBufferSource src, RenderType rt) {
+    private VertexConsumer cg_unwrapMaleOverlay(MultiBufferSource src, RenderType rt,
+            Operation<VertexConsumer> original) {
         if (CustomGlintRenderer.isShaderPackActive()) src = EntityGlintRender.unwrap(src);
-        return src.getBuffer(rt);
+        return original.call(src, rt);
     }
 }
