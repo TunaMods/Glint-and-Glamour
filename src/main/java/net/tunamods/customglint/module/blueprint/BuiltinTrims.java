@@ -1,6 +1,7 @@
 package net.tunamods.customglint.module.blueprint;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.module.item.GlintTrimItem;
@@ -11,11 +12,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The premade trims that ship inside the jar: six elemental lines (fire, water, grass, ghost, dark, light) of five
  * tiers each. They are read from the jar itself, not the config folder or a data pack, so every install has them.
- * Both Import lists show them as read-only rows, and chest loot rarely drops one as a finished trim. Server-safe.
+ * Both Import lists show all 30 as read-only rows. Only T4 and T5 are loot: treasure trims, found finished and
+ * very rarely in the vanilla structures that fit their element. Server-safe.
  */
 public final class BuiltinTrims {
     private BuiltinTrims() {}
@@ -23,6 +26,9 @@ public final class BuiltinTrims {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final String DIR = "/data/customglint/builtin_trims/";
+
+    // Element columns of TIERS.
+    public static final int FIRE = 0, WATER = 1, GRASS = 2, GHOST = 3, DARK = 4, LIGHT = 5;
 
     // One row per tier, T1 first. Each row runs fire, water, grass, ghost, dark, light.
     private static final List<List<String>> TIERS = List.of(
@@ -32,14 +38,45 @@ public final class BuiltinTrims {
             List.of("Inferno", "Boreal", "Overgrowth", "Demonic", "Starless", "Holy"),
             List.of("Nova", "Quiescent", "Gaia", "Eldritch", "Void", "Divine"));
 
-    // Loot weight per tier, T1 first: each tier drops half as often as the one below it.
-    private static final int[] TIER_WEIGHTS = {16, 8, 4, 2, 1};
+    // Vanilla chest tables that hold treasure trims, and the element each one gives.
+    private static final Map<String, Integer> TREASURE_TABLES = Map.ofEntries(
+            Map.entry("chests/bastion_treasure", FIRE),
+            Map.entry("chests/bastion_other", FIRE),
+            Map.entry("chests/bastion_bridge", FIRE),
+            Map.entry("chests/bastion_hoglin_stable", FIRE),
+            Map.entry("chests/nether_bridge", FIRE),
+            Map.entry("chests/ruined_portal", FIRE),
+            Map.entry("chests/shipwreck_treasure", WATER),
+            Map.entry("chests/shipwreck_map", WATER),
+            Map.entry("chests/shipwreck_supply", WATER),
+            Map.entry("chests/buried_treasure", WATER),
+            Map.entry("chests/underwater_ruin_big", WATER),
+            Map.entry("chests/underwater_ruin_small", WATER),
+            Map.entry("chests/jungle_temple", GRASS),
+            Map.entry("chests/woodland_mansion", GRASS),
+            Map.entry("chests/ancient_city", GHOST),
+            Map.entry("chests/ancient_city_ice_box", GHOST),
+            Map.entry("chests/stronghold_corridor", GHOST),
+            Map.entry("chests/stronghold_crossing", GHOST),
+            Map.entry("chests/stronghold_library", GHOST),
+            Map.entry("chests/end_city_treasure", DARK),
+            Map.entry("chests/simple_dungeon", DARK),
+            Map.entry("chests/abandoned_mineshaft", DARK),
+            Map.entry("chests/desert_pyramid", LIGHT),
+            Map.entry("chests/pillager_outpost", LIGHT),
+            Map.entry("chests/igloo_chest", LIGHT));
+
+    // Per chest in a treasure table: 1 in 400.
+    private static final float TREASURE_CHANCE = 0.0025f;
+
+    // Of the treasure that drops, 1 in 10 is the element's T5, the rest its T4.
+    private static final float T5_SHARE = 0.10f;
 
     // The trim cap every Import path enforces.
     private static final int MAX_LAYERS = 8;
 
-    // tier is 1 to 5.
-    public record Entry(String name, int tier, String json, TrimJson trim) {}
+    // tier is 1 to 5, element one of the column constants.
+    public record Entry(String name, int tier, int element, String json, TrimJson trim) {}
 
     // Loaded on first use, from whichever thread asks first.
     private static final class Holder {
@@ -57,26 +94,28 @@ public final class BuiltinTrims {
         return null;
     }
 
-    // A tier by weight, then an even pick inside it. EMPTY only if the jar is missing its trims.
-    public static ItemStack rollLoot(RandomSource random) {
-        int total = 0;
-        for (int w : TIER_WEIGHTS) total += w;
-        int pick = random.nextInt(total);
-        int t = 0;
-        while (pick >= TIER_WEIGHTS[t]) pick -= TIER_WEIGHTS[t++];
-
-        List<Entry> pool = new ArrayList<>();
-        for (Entry e : Holder.ENTRIES) if (e.tier() == t + 1) pool.add(e);
-        if (pool.isEmpty()) return ItemStack.EMPTY;
-        TrimJson trim = pool.get(random.nextInt(pool.size())).trim();
-        return GlintTrimItem.finishedTrim(trim.layers(), trim.glowing(), trim.glowColors(), trim.displayName(),
-                trim.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFF : trim.nameRgb());
+    // A finished treasure trim for a chest from this table, or EMPTY: a table that holds no treasure, a missed
+    // roll, or a jar missing its trims.
+    public static ItemStack rollTreasure(Identifier table, RandomSource random) {
+        if (!"minecraft".equals(table.getNamespace())) return ItemStack.EMPTY;
+        Integer element = TREASURE_TABLES.get(table.getPath());
+        if (element == null || random.nextFloat() >= TREASURE_CHANCE) return ItemStack.EMPTY;
+        int tier = random.nextFloat() < T5_SHARE ? 5 : 4;
+        for (Entry e : Holder.ENTRIES) {
+            if (e.tier() != tier || e.element() != element) continue;
+            TrimJson trim = e.trim();
+            return GlintTrimItem.finishedTrim(trim.layers(), trim.glowing(), trim.glowColors(), trim.displayName(),
+                    trim.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFF : trim.nameRgb());
+        }
+        return ItemStack.EMPTY;
     }
 
     private static List<Entry> load() {
         List<Entry> out = new ArrayList<>();
         for (int tier = 1; tier <= TIERS.size(); tier++) {
-            for (String name : TIERS.get(tier - 1)) {
+            List<String> row = TIERS.get(tier - 1);
+            for (int element = 0; element < row.size(); element++) {
+                String name = row.get(element);
                 try (InputStream in = BuiltinTrims.class.getResourceAsStream(DIR + name + ".json")) {
                     if (in == null) {
                         LOGGER.warn("Built-in trim {} is missing from the jar", name);
@@ -88,7 +127,7 @@ public final class BuiltinTrims {
                         LOGGER.warn("Built-in trim {} did not parse", name);
                         continue;
                     }
-                    out.add(new Entry(name, tier, json, trim));
+                    out.add(new Entry(name, tier, element, json, trim));
                 } catch (Exception e) {
                     LOGGER.warn("Could not read built-in trim {}: {}", name, e.toString());
                 }
