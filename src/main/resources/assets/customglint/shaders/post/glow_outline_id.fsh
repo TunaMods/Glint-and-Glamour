@@ -21,6 +21,11 @@
 uniform sampler2D MaskSampler;
 uniform sampler2D DepthSampler;       // scene depth, sampled at the RING pixel
 uniform sampler2D MaskDepthSampler;   // the mask target's own depth, sampled at the SOURCE texel
+#ifdef ROW_SCAN
+// post/glow_rowscan's output for this pass: per texel, the horizontal distance to the nearest visible texel
+// in its row (texels / 255, 255 for none in reach). Same size as the mask.
+uniform sampler2D RowSampler;
+#endif
 
 in vec2 texCoord;
 
@@ -77,6 +82,22 @@ const float EDGE_FEATHER = 1.0;
 
 void main() {
     vec2 texel = 1.0 / vec2(textureSize(MaskSampler, 0));
+#ifdef ROW_SCAN
+    // Exterior early-out. A source the kernel below could accept at (dx, dy) leaves row y+dy a distance of at
+    // most |dx| in the row scan, so if no row in reach holds a distance inside the kernel's disk, no source is
+    // in reach and the pixel cannot ring. One column of taps instead of the whole disk.
+    bool inReach = false;
+    for (int dy = -SEARCH; dy <= SEARCH; dy++) {
+        int m = int(texture(RowSampler, texCoord + vec2(0.0, float(dy) * texel.y)).r * 255.0 + 0.5);
+        if (m * m + dy * dy <= SEARCH * SEARCH) {
+            inReach = true;
+            break;
+        }
+    }
+    if (!inReach) {
+        discard;
+    }
+#endif
     int vP = int(texture(MaskSampler, texCoord).a * 255.0 + 0.5);
     int keyP = vP >= 128 ? vP - 128 : vP;   // this pixel's object key (category<<5 | id); 0 = empty
 

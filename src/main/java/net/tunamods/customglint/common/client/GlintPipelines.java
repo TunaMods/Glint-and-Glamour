@@ -861,4 +861,30 @@ public final class GlintPipelines {
     public static RenderPipeline glowCompositePipe(int search) {
         return GLOW_COMPOSITE_ID_PIPES[Math.clamp(search, 1, MAX_GLOW_SEARCH)];
     }
+
+    // Row scan, the first half of the composite's early-out: per mask texel, the horizontal distance to the
+    // nearest visible silhouette texel in its row (post/glow_rowscan). The ROW_SCAN composite variants read a
+    // column of it and skip their kernel where no source can be in reach. Only radii from
+    // ROW_SCAN_MIN_SEARCH up get them: below that the full kernel costs about what the scan does.
+    public static final int ROW_SCAN_MIN_SEARCH = 3;
+    public static final RenderPipeline[] GLOW_ROWSCAN_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    public static final RenderPipeline[] GLOW_COMPOSITE_ROWSCAN_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    static {
+        for (int s = ROW_SCAN_MIN_SEARCH; s <= MAX_GLOW_SEARCH; s++) {
+            GLOW_ROWSCAN_PIPES[s] = RenderPipeline.builder()
+                    .withLocation(CustomGlint.res("pipeline/glow_rowscan_" + s))
+                    .withVertexShader(CustomGlint.res("core/screenquad"))
+                    .withFragmentShader(CustomGlint.res("post/glow_rowscan"))
+                    .withShaderDefine("GLOW_SEARCH", s)
+                    .withSampler("MaskSampler")
+                    .withColorTargetState(ColorTargetState.DEFAULT)
+                    .withVertexFormat(DefaultVertexFormat.EMPTY, VertexFormat.Mode.TRIANGLES)
+                    .build();
+            GLOW_COMPOSITE_ROWSCAN_PIPES[s] = GLOW_COMPOSITE_ID_PIPES[s].toBuilder()
+                    .withLocation(CustomGlint.res("pipeline/glow_outline_id_rowscan_" + s))
+                    .withShaderDefine("ROW_SCAN")
+                    .withSampler("RowSampler")
+                    .build();
+        }
+    }
 }

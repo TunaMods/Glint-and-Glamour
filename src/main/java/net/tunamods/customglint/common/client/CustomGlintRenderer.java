@@ -717,9 +717,44 @@ public final class CustomGlintRenderer {
      */
     public static void compositeGlowOutline(GpuTextureView maskColorView, GpuTextureView maskDepthView,
                                             GpuTextureView outColorView, @Nullable int[] scissor, int search) {
+        compositeGlowOutline(maskColorView, maskDepthView, outColorView, scissor, search, null, 0, 0);
+    }
+
+    // Estimate, not measured: below this many mask texels the row scan's extra pass likely costs more than
+    // the kernel taps it saves.
+    private static final int ROW_SCAN_MIN_AREA = 64 * 64;
+
+    /** As above, first filling {@code rowView} (a {@code maskW} x {@code maskH} color target) with the row
+     *  scan for this pass when the kernel is wide and the pass big enough, so the composite skips its kernel
+     *  on every texel no source can reach (post/glow_rowscan). Null {@code rowView} composites without it. */
+    public static void compositeGlowOutline(GpuTextureView maskColorView, GpuTextureView maskDepthView,
+                                            GpuTextureView outColorView, @Nullable int[] scissor, int search,
+                                            @Nullable GpuTextureView rowView, int maskW, int maskH) {
+        int s = Math.clamp(search, 1, GlintPipelines.MAX_GLOW_SEARCH);
+        long area = scissor != null ? (long) scissor[2] * scissor[3] : (long) maskW * maskH;
+        boolean rowScan = rowView != null && s >= GlintPipelines.ROW_SCAN_MIN_SEARCH && area >= ROW_SCAN_MIN_AREA;
+        if (rowScan) {
+            // The composite reads the scan up to s rows above and below the pass, so those rows are scanned too.
+            try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
+                    .createRenderPass(() -> "customglint glow row scan", rowView, OptionalInt.empty())) {
+                pass.setPipeline(GlintPipelines.GLOW_ROWSCAN_PIPES[s]);
+                RenderSystem.bindDefaultUniforms(pass);
+                pass.bindTexture("MaskSampler", maskColorView,
+                        RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                if (scissor != null) {
+                    int y0 = Math.max(0, scissor[1] - s);
+                    int y1 = Math.min(maskH, scissor[1] + scissor[3] + s);
+                    pass.enableScissor(scissor[0], y0, scissor[2], y1 - y0);
+                }
+                pass.draw(0, 3);
+            }
+        }
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
                 .createRenderPass(() -> "customglint glow outline composite", outColorView, OptionalInt.empty())) {
-            pass.setPipeline(GlintPipelines.glowCompositePipe(search));
+            pass.setPipeline(rowScan ? GlintPipelines.GLOW_COMPOSITE_ROWSCAN_PIPES[s] : GlintPipelines.glowCompositePipe(s));
+            if (rowScan) {
+                pass.bindTexture("RowSampler", rowView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            }
             RenderSystem.bindDefaultUniforms(pass);
             pass.bindTexture("MaskSampler", maskColorView,
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));

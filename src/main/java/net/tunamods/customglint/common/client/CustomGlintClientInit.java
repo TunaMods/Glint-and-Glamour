@@ -48,6 +48,10 @@ public final class CustomGlintClientInit {
             for (int s = 1; s <= GlintPipelines.MAX_GLOW_SEARCH; s++) {
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ID_PIPES[s]);
             }
+            for (int s = GlintPipelines.ROW_SCAN_MIN_SEARCH; s <= GlintPipelines.MAX_GLOW_SEARCH; s++) {
+                event.registerPipeline(GlintPipelines.GLOW_ROWSCAN_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROWSCAN_PIPES[s]);
+            }
             event.registerPipeline(GlintPipelines.GLOW_UPSCALE_PIPE);
             event.registerPipeline(GlintPipelines.CHROMATIC_COMPOSITE_PIPE);
         });

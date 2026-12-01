@@ -544,6 +544,8 @@ public final class EntityGlintRender {
      *  thin each source's ring with distance. */
     private static TextureTarget maskTarget;
     private static TextureTarget ringTarget;
+    // The glow row scan for the composite pass being drawn, mask-sized (see CustomGlintRenderer.compositeGlowOutline).
+    private static TextureTarget rowTarget;
     /** First-person hand projection matrix (captured by GameRendererMixin at renderItemInHand HEAD).
      *  Combined with the live modelview in the FP drain to scissor the held-item composite to its
      *  silhouette instead of running it full-screen. Null until first captured. */
@@ -564,6 +566,7 @@ public final class EntityGlintRender {
     public static void releaseTargets() {
         if (maskTarget != null)      { maskTarget.destroyBuffers();      maskTarget = null; }
         if (ringTarget != null)      { ringTarget.destroyBuffers();      ringTarget = null; }
+        if (rowTarget != null)       { rowTarget.destroyBuffers();       rowTarget = null; }
         if (chromaticTarget != null) { chromaticTarget.destroyBuffers(); chromaticTarget = null; }
         if (solidDepthTarget != null){ solidDepthTarget.destroyBuffers();solidDepthTarget = null; }
     }
@@ -908,6 +911,11 @@ public final class EntityGlintRender {
         } else if (maskTarget.width != w || maskTarget.height != h) {
             maskTarget.resize(w, h);
         }
+        if (rowTarget == null) {
+            rowTarget = new TextureTarget("customglint glow row scan", w, h, false);
+        } else if (rowTarget.width != w || rowTarget.height != h) {
+            rowTarget.resize(w, h);
+        }
         // ringTarget (composed ring, colour only), only needed when DOWNSCALE>1, where the ring is
         // composed at reduced res then bilinear-upscaled onto main. At DOWNSCALE=1 that upscale is a 1:1
         // copy (pure waste), so we composite straight onto the main target and skip the ring buffer + the
@@ -1045,16 +1053,17 @@ public final class EntityGlintRender {
 
             var maskV = maskTarget.getColorTextureView();
             var maskD = maskTarget.getDepthTextureView();
+            var rowV = rowTarget.getColorTextureView();
             if (DOWNSCALE == 1) {
                 // Full-res: composite the ring straight onto the main target, no ring buffer + upscale.
                 var mainV = main.getColorTextureView();
                 for (OutlinePass p : passes) {
-                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, p.target(), p.search());
+                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, p.target(), p.search(), rowV, w, h);
                 }
             } else {
                 var ringV = ringTarget.getColorTextureView();
                 for (OutlinePass p : passes) {
-                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, ringV, p.target(), p.search());
+                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, ringV, p.target(), p.search(), rowV, w, h);
                 }
                 var mainV = main.getColorTextureView();
                 for (OutlinePass p : passes) {
