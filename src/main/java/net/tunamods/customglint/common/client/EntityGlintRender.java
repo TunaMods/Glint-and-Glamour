@@ -1453,7 +1453,7 @@ public final class EntityGlintRender {
     /** Identity cache for {@link #isEntitySurface}: RenderTypes are interned singletons drawn every frame,
      *  so the {@code toString()} + prefix scan is computed once per distinct RenderType, not per submit. */
     // Weak: our own glint types pass through here too (their submits reach the same hooks), and a strong map
-    // would keep every evicted one alive until the next reload. RenderType keeps identity equality, so this still
+    // kept every evicted one alive until the next reload. RenderType keeps identity equality, so this still
     // compares by identity.
     private static final Map<RenderType, Byte> SURFACE_CACHE = new WeakHashMap<>();
     private static final byte NOT_SURFACE = 0, OPAQUE_SURFACE = 1, TRANSLUCENT_SURFACE = 2;
@@ -1472,7 +1472,7 @@ public final class EntityGlintRender {
     }
 
     // A translucent entity surface (entity_translucent, the slime's outer shell). Read from the same cache, so
-    // the layer hook doesn't build the type's toString() for every glinted layer it sees.
+    // the layer hook no longer builds the type's toString() for every glinted layer it sees.
     public static boolean isTranslucentSurface(RenderType rt) {
         return surfaceOf(rt) == TRANSLUCENT_SURFACE;
     }

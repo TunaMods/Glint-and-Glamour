@@ -59,7 +59,7 @@ public class ItemModelResolverMixin {
         // share one cached slot. Without this, giving a glinted item freezes the editor preview on
         // that config. Fold the glint config into the identity so each distinct look gets its own slot.
         if (glint != null || glowing) {
-            // The state itself, a value-equal record: a String built from it every rebuild would cost a few hundred
+            // The state itself, a value-equal record: the String built from it every rebuild cost a few hundred
             // characters per glinted item per frame for the same equality.
             output.appendModelIdentityElement(state);
         }

@@ -92,8 +92,8 @@ public final class CustomGlintRenderer {
      *
      *  Access-order LRU capped like the RenderType caches, but a strip is never released while a cached
      *  RenderType binds it ({@code refs}, see {@link #holdPalette}) or was asked for this frame (the GUI binds
-     *  strips by Identifier with no RenderType). Released under a live type, a strip
-     *  leaves that type drawing a missing texture. */
+     *  strips by Identifier with no RenderType). Releasing one under a live type left it drawing a missing
+     *  texture once more than the cap's worth of chromatic configs had been seen. */
     private static final int PALETTE_CACHE_CAP = 256;
     private record PaletteKey(boolean opaque, int[] colors) {
         @Override public boolean equals(Object o) {
@@ -208,8 +208,8 @@ public final class CustomGlintRenderer {
         }
     }
 
-    // A value key for the RenderType caches. The factories look one up per layer per color every frame, so a
-    // String key concatenated (and the color list hex-printed) on every call would cost every frame. kind names
+    // A value key for the RenderType caches. The factories look one up per layer per color every frame, where
+    // the String keys they replace were concatenated (and the color list hex-printed) on every call. kind names
     // the factory and its switches. colors is compared by value and set only where the type bakes them in
     // (chromatic palettes, one-pass layers), so types that take their color from the vertices stay shared
     // across colors. ref and ref2 carry each surface's own texture inputs.
@@ -1645,8 +1645,8 @@ public final class CustomGlintRenderer {
     private static final List<WeakReference<Map<RenderType, ByteBufferBuilder>>> REFUSED = new ArrayList<>();
 
     // Gives rt its own builder in fixed if it has none. The builder is native memory allocated before the put,
-    // so a map that refuses it gets it closed and is skipped from then on, rather than
-    // leaking one builder per glint type per frame. False when fixed already refused.
+    // so a map that refuses it gets it closed and is skipped from then on: asking again every frame leaked one
+    // builder per glint type per frame. False when fixed already refused.
     private static boolean putFixed(Map<RenderType, ByteBufferBuilder> fixed, RenderType rt) {
         if (fixed.containsKey(rt)) return true;
         for (WeakReference<Map<RenderType, ByteBufferBuilder>> ref : REFUSED) if (ref.get() == fixed) return false;
@@ -1663,7 +1663,7 @@ public final class CustomGlintRenderer {
     }
 
     // One-pass color layers
-    // A simultaneous layer with several colors would otherwise draw one pass per color: one RenderType, one model walk
+    // A simultaneous layer with several colors used to draw one pass per color: one RenderType, one model walk
     // and one vertex upload each. The MULTI programs (see GlintPipelines.variant) draw them all in one pass and
     // write what the separate passes added, so a five-color layer costs one pass. Off a shader pack only: under
     // one every glint layer is drawn by the post-Iris overlay instead.

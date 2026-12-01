@@ -168,7 +168,7 @@ public class EquipmentLayerRendererMixin {
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
             int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
             // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
-            // chromatic goes flat white and normal glint goes SOLID (opaque
+            // chromatic goes flat white (the reported elytra bug) and normal glint goes SOLID (opaque
             // gbuffer program). Queue BOTH for the post-Iris overlay drain, cut out against the equipment
             // texture. See EntityGlintRender.queueGlintOverlayModel / drainChromaticOverlays.
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
