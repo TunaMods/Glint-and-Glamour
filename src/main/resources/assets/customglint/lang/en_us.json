@@ -25,6 +25,7 @@
   "advancement.customglint.collect_all.description": "Collect every base trim",
 
   "item.customglint.glint_wand": "Glint Wand",
+  "item.customglint.glint_guide": "Glint Guide",
   "item.customglint.glint_trim": "Glint Trim",
   "item.customglint.glow_trim": "Glow Trim",
   "item.customglint.glint_tear_simultaneous": "Simultaneous Glint Tear",

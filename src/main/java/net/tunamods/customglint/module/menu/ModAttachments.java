@@ -35,6 +35,14 @@ public final class ModAttachments {
                             .copyOnDeath()
                             .build());
 
+    // Whether the player has been handed the Glint Guide, so it comes once per player, not once per join or death.
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> GUIDE_GIVEN =
+            ATTACHMENT_TYPES.register("guide_given", () ->
+                    AttachmentType.<Boolean>builder(() -> Boolean.FALSE)
+                            .serialize(Codec.BOOL.fieldOf("given"))
+                            .copyOnDeath()
+                            .build());
+
     /** Per-player Glint Table slot contents (trims, dyes, modifiers); every table the player opens shares it. */
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<ItemContainerContents>> GLINT_TABLE_CONTENTS =
             ATTACHMENT_TYPES.register("glint_table_contents", () ->
