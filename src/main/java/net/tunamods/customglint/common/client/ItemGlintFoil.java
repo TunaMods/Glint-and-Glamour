@@ -34,8 +34,7 @@ public final class ItemGlintFoil {
     public static void add(CustomGlint.Data glint, PoseStack.Pose pose, List<BakedQuad> quads, int light, int overlay) {
         CustomGlint.Layer[] layers = glint.layers();
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            int[] colors = layers[layerIdx].colors();
-            if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+            int[] colors = EntityGlintRender.layerColors(layers[layerIdx]);
             // Chromatic composites every color in ONE draw (palette texture), so never loop per-color.
             if (layers[layerIdx].simultaneous() && !CustomGlint.isChromatic(layers[layerIdx])) {
                 for (int i = 0; i < colors.length; i++) {

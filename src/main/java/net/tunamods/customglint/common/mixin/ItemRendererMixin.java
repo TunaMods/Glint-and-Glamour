@@ -91,8 +91,7 @@ public abstract class ItemRendererMixin extends RenderTypeFeatureRenderer<ItemFe
                             glint, layerIdx, submit.lightCoords(), heldFp);
                     continue;
                 }
-                int[] colors = gl[layerIdx].colors();
-                if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
                 if (gl[layerIdx].simultaneous()) {
                     for (int i = 0; i < colors.length; i++)
                         EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),

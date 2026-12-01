@@ -79,8 +79,7 @@ public final class ArtifactGlint {
         if (glint != null) {
             CustomGlint.Layer[] gl = glint.layers();
             for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                int[] colors = gl[layerIdx].colors();
-                if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
                 boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
                 if (CustomGlintRenderer.isShaderPackActive()) {
                     // Under a pack nothing draws in-phase correctly (Iris swaps our program): chromatic goes
