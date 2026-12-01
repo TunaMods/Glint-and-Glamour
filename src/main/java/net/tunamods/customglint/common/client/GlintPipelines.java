@@ -921,4 +921,41 @@ public final class GlintPipelines {
     public static RenderPipeline glowCompositePipe(int search) {
         return GLOW_COMPOSITE_ID_PIPES[Math.clamp(search, 1, MAX_GLOW_SEARCH)];
     }
+
+    // The composite's exterior early-out. GLOW_ROW_SCAN_PIPES write each pixel's nearest visible source in its
+    // row (post/glow_rowscan) into a target the mask's size, and GLOW_COMPOSITE_ROW_PIPES are the composite
+    // reading it (USE_ROW_SCAN), so a pixel with no source in reach leaves after one column of taps instead of
+    // the whole disk. One variant per radius, like the composite.
+    private static final BindGroupLayout ROW_SCAN_SAMPLERS = BindGroupLayout.builder()
+            .withUniform("MaskSampler", UniformType.COMBINED_IMAGE_SAMPLER).build();
+    private static final BindGroupLayout ROW_SAMPLER = BindGroupLayout.builder()
+            .withUniform("RowSampler", UniformType.COMBINED_IMAGE_SAMPLER).build();
+    public static final RenderPipeline[] GLOW_ROW_SCAN_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    public static final RenderPipeline[] GLOW_COMPOSITE_ROW_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    static {
+        for (int s = 1; s <= MAX_GLOW_SEARCH; s++) {
+            GLOW_ROW_SCAN_PIPES[s] = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+                    .withLocation(CustomGlint.res("pipeline/glow_rowscan_" + s))
+                    .withVertexShader(CustomGlint.res("core/screenquad"))
+                    .withFragmentShader(CustomGlint.res("post/glow_rowscan"))
+                    .withShaderDefine("GLOW_SEARCH", s)
+                    .withBindGroupLayout(ROW_SCAN_SAMPLERS)
+                    .withColorTargetState(ColorTargetState.DEFAULT)
+                    .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+                    .build();
+            GLOW_COMPOSITE_ROW_PIPES[s] = GLOW_COMPOSITE_ID_PIPES[s].toBuilder()
+                    .withLocation(CustomGlint.res("pipeline/glow_outline_id_row_" + s))
+                    .withShaderDefine("USE_ROW_SCAN")
+                    .withBindGroupLayout(ROW_SAMPLER)
+                    .build();
+        }
+    }
+
+    public static RenderPipeline glowRowScanPipe(int search) {
+        return GLOW_ROW_SCAN_PIPES[Math.clamp(search, 1, MAX_GLOW_SEARCH)];
+    }
+
+    public static RenderPipeline glowCompositeRowPipe(int search) {
+        return GLOW_COMPOSITE_ROW_PIPES[Math.clamp(search, 1, MAX_GLOW_SEARCH)];
+    }
 }

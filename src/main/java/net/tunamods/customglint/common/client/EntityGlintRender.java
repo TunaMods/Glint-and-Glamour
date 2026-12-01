@@ -461,6 +461,9 @@ public final class EntityGlintRender {
      *  thin each source's ring with distance. */
     private static TextureTarget maskTarget;
     private static TextureTarget ringTarget;
+    // Each pass's row scan for the composite's exterior early-out (CustomGlintRenderer.rowScanGlow), the mask's
+    // size so a texel means the same pixel in both.
+    private static TextureTarget rowTarget;
     /** Transparent black, the clear for every isolated colour target. */
     private static final Vector4fc CLEAR = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
     /** The FAR depth clear. 26.2 renders reversed-Z (near = 1, far = 0, tests are GREATER_THAN_OR_EQUAL), so
@@ -486,6 +489,7 @@ public final class EntityGlintRender {
     public static void releaseTargets() {
         if (maskTarget != null)      { maskTarget.destroyBuffers();      maskTarget = null; }
         if (ringTarget != null)      { ringTarget.destroyBuffers();      ringTarget = null; }
+        if (rowTarget != null)       { rowTarget.destroyBuffers();       rowTarget = null; }
         if (chromaticTarget != null) { chromaticTarget.destroyBuffers(); chromaticTarget = null; }
         if (solidDepthTarget != null){ solidDepthTarget.destroyBuffers();solidDepthTarget = null; }
     }
@@ -794,6 +798,11 @@ public final class EntityGlintRender {
                 ringTarget.resize(w, h);
             }
         }
+        if (rowTarget == null) {
+            rowTarget = new TextureTarget("customglint glow row scan", w, h, GpuFormat.RGBA8_UNORM, null);
+        } else if (rowTarget.width != w || rowTarget.height != h) {
+            rowTarget.resize(w, h);
+        }
         // Expose the live full-res scene depth to the mask shader (sampled per-fragment for occlusion,
         // replaces the old separate downsample pass).
         CustomGlintRenderer.bindSceneDepth(sceneDepth != null ? sceneDepth : main.getDepthTextureView());
@@ -906,12 +915,12 @@ public final class EntityGlintRender {
                 // Full-res: composite the ring straight onto the main target, no ring buffer + upscale.
                 var mainV = main.getColorTextureView();
                 for (OutlinePass p : passes) {
-                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, p.target(), p.search());
+                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, p.target(), p.search(), rowScan(p, maskV, h));
                 }
             } else {
                 var ringV = ringTarget.getColorTextureView();
                 for (OutlinePass p : passes) {
-                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, ringV, p.target(), p.search());
+                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, ringV, p.target(), p.search(), rowScan(p, maskV, h));
                 }
                 var mainV = main.getColorTextureView();
                 for (OutlinePass p : passes) {
@@ -927,6 +936,31 @@ public final class EntityGlintRender {
             modelJobs.clear();
             CustomGlintRenderer.resetBodyGlow();
         }
+    }
+
+    // Estimates, not measured (the 1.20.1 values). Below this radius an empty pixel's full kernel is about as cheap
+    // as the row scan, and below this area the extra pass likely costs more than the taps it saves.
+    private static final int ROW_SCAN_MIN_RADIUS = 3;
+    private static final int ROW_SCAN_MIN_AREA = 64 * 64;
+
+    // Runs this pass's row scan and returns its view for the composite, or null when the pass is too small or too
+    // thin to gain from it. Run right before its own composite: a later pass's scan rewrites rows near it with a
+    // different radius. h is the mask height.
+    @Nullable
+    private static GpuTextureView rowScan(OutlinePass p, GpuTextureView maskV, int h) {
+        if (rowTarget == null || p.search() < ROW_SCAN_MIN_RADIUS) return null;
+        int[] scissor = null;
+        if (!p.fullScreen()) {
+            int[] t = p.target();
+            if (t[2] * t[3] < ROW_SCAN_MIN_AREA) return null;
+            int y0 = Math.max(0, t[1] - p.search());
+            int y1 = Math.min(h, t[1] + t[3] + p.search());
+            if (y1 <= y0) return null;
+            scissor = new int[]{t[0], y0, t[2], y1 - y0};
+        }
+        var rowV = rowTarget.getColorTextureView();
+        CustomGlintRenderer.rowScanGlow(maskV, rowV, scissor, p.search());
+        return rowV;
     }
 
     private static final int MAX_CLUSTERS = 16;

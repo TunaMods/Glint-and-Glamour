@@ -15,13 +15,17 @@
 // CATEGORY thickness. That rings the outer edge of every object PLUS the boundary wherever two objects overlap,
 // and each category can have its own ring width. MaskSampler MUST be NEAREST (alpha is a packed classifier).
 //
-// Cost note: every pixel scans the whole kernel (no cheap "deep interior" early-out), so the kernel radius
-// is the cost of the pass. The drain compiles one variant per radius (GLOW_SEARCH define, see
+// Cost note: every pixel in reach of a source scans the whole kernel (no cheap "deep interior" early-out;
+// pixels with no source in reach leave after one column with USE_ROW_SCAN), so the kernel radius is the cost
+// of the pass. The drain compiles one variant per radius (GLOW_SEARCH define, see
 // GlintPipelines.GLOW_COMPOSITE_ID_PIPES) and picks the smallest that covers every ring in the pass.
 
 uniform sampler2D MaskSampler;
 uniform sampler2D DepthSampler;       // scene depth, sampled at the RING pixel
 uniform sampler2D MaskDepthSampler;   // the mask target's own depth, sampled at the SOURCE texel
+#ifdef USE_ROW_SCAN
+uniform sampler2D RowSampler;         // post/glow_rowscan: per pixel, the nearest visible source in its row
+#endif
 
 layout(location = 0) in vec2 texCoord;
 
@@ -92,6 +96,23 @@ void main() {
     vec2 texel = 1.0 / vec2(textureSize(MaskSampler, 0));
     int vP = int(texture(MaskSampler, texCoord).a * 255.0 + 0.5);
     int keyP = vP >= 128 ? vP - 128 : vP;   // this pixel's object key (category<<5 | id); 0 = empty
+
+#ifdef USE_ROW_SCAN
+    // Exterior early-out. Any source the kernel below can accept at (dx, dy) leaves row y+dy a distance of at
+    // most |dx| in the row scan, so if no row in reach holds a distance inside the kernel's disk, no source is
+    // in reach and the pixel cannot ring. Costs one column of taps where the full kernel would cost the disk.
+    bool inReach = false;
+    for (int dy = -SEARCH; dy <= SEARCH; dy++) {
+        int m = int(texture(RowSampler, texCoord + vec2(0.0, float(dy) * texel.y)).r * 255.0 + 0.5);
+        if (m * m + dy * dy <= SEARCH * SEARCH) {
+            inReach = true;
+            break;
+        }
+    }
+    if (!inReach) {
+        discard;
+    }
+#endif
 
     // This RING pixel's own scene distance, for the ring-occlusion test below. Computed once (depends only on
     // texCoord, not on the source being scanned).

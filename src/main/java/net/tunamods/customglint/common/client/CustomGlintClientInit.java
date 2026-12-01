@@ -47,6 +47,8 @@ public final class CustomGlintClientInit {
         modEventBus.addListener((RegisterRenderPipelinesEvent event) -> {
             for (int s = 1; s <= GlintPipelines.MAX_GLOW_SEARCH; s++) {
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ID_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROW_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_ROW_SCAN_PIPES[s]);
             }
             event.registerPipeline(GlintPipelines.GLOW_UPSCALE_PIPE);
             event.registerPipeline(GlintPipelines.CHROMATIC_COMPOSITE_PIPE);
