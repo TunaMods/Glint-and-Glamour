@@ -103,6 +103,12 @@ public final class EntityGlintRender {
         return buffer instanceof GlintWrappingBufferSource w ? w.delegate : buffer;
     }
 
+    // An entity_* RenderType, by the same per-type cache the glint fan-out uses, so a hot path can ask without
+    // building the type's toString.
+    public static boolean isEntitySurface(RenderType rt) {
+        return GlintWrappingBufferSource.surfaceOf(rt) != GlintWrappingBufferSource.NOT_ENTITY;
+    }
+
     @Nullable
     private static CustomGlint.Data resolveData(LivingEntity entity) {
         Resolution r = instanceResolver.resolve(entity);
@@ -326,12 +332,13 @@ public final class EntityGlintRender {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            if (!shouldApplyGlint(rt)) return delegate.getBuffer(rt);
+            byte surface = surfaceOf(rt);
+            if (surface == NOT_ENTITY) return delegate.getBuffer(rt);
             // Don't bleed entity glint onto the item the entity is holding. ItemRenderer.render
             // (mixin'd to set CURRENT_ITEM_STACK at HEAD, clear at RETURN) is invoked through
             // HeldItemLayer / ItemInHandLayer during the entity render: those item draws route
             // through entity_solid / entity_translucent RTs which would otherwise match
-            // shouldApplyGlint and fan-out the entity's glint onto the item's vertex stream.
+            // the entity_* check above and fan-out the entity's glint onto the item's vertex stream.
             // The item has its own per-item glint via ItemRendererMixin's getFoilBuffer, which
             // still fires correctly; we just want to skip the entity-glint overlay on it.
             if (CustomGlintRenderer.CURRENT_ITEM_STACK.get() != null) return delegate.getBuffer(rt);
@@ -355,7 +362,7 @@ public final class EntityGlintRender {
             // FullyBuffered pipeline, so gate on an active pack: with shaders off (even with Oculus/Embeddium
             // installed) there is no deferred flush, so use the plain opaque EQUAL-depth glint there and the
             // shell renders normally with the glint on top.
-            boolean translucent = isTranslucent(rt) && CustomGlintRenderer.isShaderPackActive();
+            boolean translucent = surface == TRANSLUCENT_ENTITY && CustomGlintRenderer.isShaderPackActive();
             CustomGlint.Layer[] layers = glint.layers();
             float[] buf = CustomGlintRenderer.COLOR_BUF.get();
             List<VertexConsumer> list = new ArrayList<>(layers.length + 1);
@@ -401,16 +408,24 @@ public final class EntityGlintRender {
             return VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
         }
 
-        private static boolean shouldApplyGlint(RenderType rt) {
-            String name = rt.toString();
-            // Cover entity_cutout_no_cull / entity_solid / entity_translucent / etc.
-            return name.startsWith("entity_") || name.startsWith("RenderType[entity_");
-        }
+        private static final byte NOT_ENTITY = 0, OPAQUE_ENTITY = 1, TRANSLUCENT_ENTITY = 2;
 
-        /** entity_translucent / entity_translucent_cull / item_entity_translucent_cull: the shader mod defers
-         *  these to a later pass than our fixed glint buffer, so their glint must be shader-late-tagged. */
-        private static boolean isTranslucent(RenderType rt) {
-            return rt.toString().contains("translucent");
+        // Worked out once per RenderType: toString() spells out the whole composite state, a few hundred characters
+        // built on every call, and this runs on every buffer a glinted entity asks for, every frame. RenderType has
+        // identity equality, so this is an identity map, weak so a dropped RenderType leaves with it.
+        private static final Map<RenderType, Byte> SURFACE = Collections.synchronizedMap(new WeakHashMap<>());
+
+        // entity_* covers entity_cutout_no_cull / entity_solid / entity_translucent / etc. Translucent ones
+        // (entity_translucent / entity_translucent_cull / item_entity_translucent_cull) are deferred by the shader
+        // mod to a later pass than our fixed glint buffer, so their glint must be shader-late-tagged.
+        private static byte surfaceOf(RenderType rt) {
+            Byte known = SURFACE.get(rt);
+            if (known != null) return known;
+            String name = rt.toString();
+            byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_ENTITY
+                    : name.contains("translucent") ? TRANSLUCENT_ENTITY : OPAQUE_ENTITY;
+            SURFACE.put(rt, surface);
+            return surface;
         }
     }
 }

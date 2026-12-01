@@ -132,8 +132,6 @@ public final class EpicFightEntityGlow {
     }
 
     private static boolean isTriangleEntityRt(RenderType rt) {
-        if (rt.mode() != VertexFormat.Mode.TRIANGLES) return false;
-        String n = rt.toString();
-        return n.startsWith("entity_") || n.startsWith("RenderType[entity_");
+        return rt.mode() == VertexFormat.Mode.TRIANGLES && EntityGlintRender.isEntitySurface(rt);
     }
 }
