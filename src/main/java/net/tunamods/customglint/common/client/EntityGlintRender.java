@@ -41,6 +41,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
 
@@ -1300,15 +1301,25 @@ public final class EntityGlintRender {
         return r != null && (r.glowing || r.glowColors.length > 0);
     }
 
-    /** Identity cache for {@link #isEntitySurface}: RenderTypes are interned singletons drawn every frame,
-     *  so the {@code toString()} + prefix scan is computed once per distinct RenderType, not per submit. */
-    private static final Map<RenderType, Boolean> SURFACE_CACHE = new IdentityHashMap<>();
-
-    /** Identity cache for {@link #isOwnRenderType}, same reasoning as {@link #SURFACE_CACHE}. */
-    private static final Map<RenderType, Boolean> OWN_CACHE = new IdentityHashMap<>();
+    // Caches for isEntitySurface, isOwnRenderType and isTranslucentSurface: toString() spells out the whole
+    // RenderSetup, a few hundred characters built per call, so each is worked out once per RenderType.
+    // RenderType has identity equality, so a WeakHashMap is an identity map here, and weak so the glint types
+    // the LRU caches drop (and rebuild) leave with them instead of piling up until the next reload.
+    private static final Map<RenderType, Boolean> SURFACE_CACHE = new WeakHashMap<>();
+    private static final Map<RenderType, Boolean> OWN_CACHE = new WeakHashMap<>();
+    private static final Map<RenderType, Boolean> TRANSLUCENT_CACHE = new WeakHashMap<>();
 
     /** Drops the entity-surface identity cache on resource reload (called from {@code clearTextures}). */
-    public static void clearSurfaceCache() { SURFACE_CACHE.clear(); OWN_CACHE.clear(); }
+    public static void clearSurfaceCache() { SURFACE_CACHE.clear(); OWN_CACHE.clear(); TRANSLUCENT_CACHE.clear(); }
+
+    // A translucent entity surface (slime outer shell, ...): its depth is re-sorted every frame.
+    public static boolean isTranslucentSurface(RenderType rt) {
+        Boolean cached = TRANSLUCENT_CACHE.get(rt);
+        if (cached != null) return cached;
+        boolean translucent = rt.toString().contains("translucent");
+        TRANSLUCENT_CACHE.put(rt, translucent);
+        return translucent;
+    }
 
     /** True for a RenderType this mod minted (every glint/glow/overlay type is named {@code customglint:...}). */
     public static boolean isOwnRenderType(RenderType rt) {
