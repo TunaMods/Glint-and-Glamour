@@ -247,7 +247,7 @@ public class ItemRendererMixin {
      *  the per-vertex colour passed to putBulkData (white) is ignored by the glint shader. */
     private static void cg_emitGlint(RenderType rt, List<BakedQuad> quads, PoseStack.Pose pose, int light,
             MultiBufferSource buffer) {
-        VertexConsumer vc = buffer.getBuffer(rt);
+        VertexConsumer vc = CustomGlintRenderer.glintBuffer(buffer, rt);
         for (BakedQuad q : quads) vc.putBulkData(pose, q, 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
     }
 
@@ -367,6 +367,8 @@ public class ItemRendererMixin {
 
     /** Returns a VertexMultiConsumer combining all glint layers + base renderType, or null if no glint. */
     private static VertexConsumer applyGlint(MultiBufferSource buffer, RenderType renderType, boolean isItem) {
+        // a glint type asked for by another mod's model (a render pass of its own) comes through here as renderType
+        CustomGlintRenderer.adopt(buffer, renderType);
         // During the glow-outline special-item re-render, route foil requests to the bare recording
         // buffer so the silhouette captures the item's geometry, not fanned-out glint layers.
         if (CustomGlintRenderer.IN_OUTLINE.get()) return buffer.getBuffer(renderType);
@@ -417,13 +419,13 @@ public class ItemRendererMixin {
                 for (int i = 0; i < colors.length; i++) {
                     CustomGlintRenderer.fillPremul(buf, colors[i]);
                     RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, buf, isItem, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
+                    if (rt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, rt));
                 }
             } else {
                 int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
                 CustomGlintRenderer.fillPremul(buf, color);
                 RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, buf, isItem, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
+                if (rt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, rt));
             }
         }
         if (list.isEmpty()) return null;

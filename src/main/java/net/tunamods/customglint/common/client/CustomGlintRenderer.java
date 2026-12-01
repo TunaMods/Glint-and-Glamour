@@ -627,17 +627,36 @@ public final class CustomGlintRenderer extends RenderStateShard {
     /** Register {@code rt}'s dedicated builder into the captured registry and the live fixed-buffer map
      *  (usually the same instance), reusing a pooled builder when one is free. Idempotent. */
     public static void registerFixedBuffer(RenderType rt) {
+        OWN.add(rt);
         SortedMap<RenderType, BufferBuilder> live = null;
         try { live = Minecraft.getInstance().renderBuffers().fixedBuffers; } catch (Throwable ignored) {}
-        if (fixedBufferRegistry != null && !fixedBufferRegistry.containsKey(rt))
-            fixedBufferRegistry.put(rt, obtainBuilder(rt.bufferSize()));
-        if (live != null && live != fixedBufferRegistry && !live.containsKey(rt))
-            live.put(rt, obtainBuilder(rt.bufferSize()));
+        if (fixedBufferRegistry != null && !fixedBufferRegistry.containsKey(rt)) putBuilder(fixedBufferRegistry, rt);
+        if (live != null && live != fixedBufferRegistry && !live.containsKey(rt)) putBuilder(live, rt);
+    }
+
+    // Fixed-buffer maps that refused a put: a mod that swaps in a read-only view. Asked once, not every frame.
+    private static final Set<Map<RenderType, BufferBuilder>> REFUSED = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    // A builder for rt in fixed. One the map refuses goes back to the pool: obtainBuilder may have just allocated it,
+    // and it would otherwise be native memory nothing frees, once per lookup.
+    private static boolean putBuilder(Map<RenderType, BufferBuilder> fixed, RenderType rt) {
+        if (REFUSED.contains(fixed)) return false;
+        BufferBuilder bb = obtainBuilder(rt.bufferSize());
+        try {
+            fixed.put(rt, bb);
+            return true;
+        } catch (UnsupportedOperationException e) {
+            RECYCLED_BUILDERS.offer(bb);
+            REFUSED.add(fixed);
+            return false;
+        }
     }
 
     /** Remove {@code rt} from the fixed-buffer map(s) and recycle its builder(s) rather than orphaning the
      *  native buffer. Used by {@link #clearTextures}, the chromatic LRU eviction, and EpicKnightsGlintRT. */
     public static void unregisterFixedBuffer(RenderType rt) {
+        OWN.remove(rt);
+        SHADER_TT_TAGGED.remove(rt); // else every evicted late type stays reachable until the next reload
         if (fixedBufferRegistry != null) {
             BufferBuilder bb = fixedBufferRegistry.remove(rt);
             if (bb != null) RECYCLED_BUILDERS.offer(bb);
@@ -649,6 +668,41 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 if (bb != null) RECYCLED_BUILDERS.offer(bb);
             }
         } catch (Throwable ignored) {}
+        for (Map<RenderType, BufferBuilder> fixed : ADOPTED) {
+            BufferBuilder bb = fixed.remove(rt);
+            if (bb != null) RECYCLED_BUILDERS.offer(bb);
+        }
+    }
+
+    // Batching buffer sources
+    // ImmediatelyFast draws HUD items through a buffer source of its own. Its fixed buffers are vanilla's glint
+    // types as they stood when it was made, and it draws every other type before those, with the sort-on-upload
+    // ones (the item's own translucent sheet) last. A glint type made after that is one of the others, so it
+    // drew before its item and its EQUAL depth test matched nothing: no glint on the hotbar. A glint type put
+    // into that source's fixed buffers draws after the item, as vanilla's glint does.
+    private static final ClassValue<Boolean> BATCHING_SOURCE = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass())
+                if (c.getName().startsWith("net.raphimc.immediatelyfast.")) return true;
+            return false;
+        }
+    };
+    private static final Set<Map<RenderType, BufferBuilder>> ADOPTED = Collections.newSetFromMap(new IdentityHashMap<>());
+    // every type registerFixedBuffer was given and has not had taken back
+    private static final Set<RenderType> OWN = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    public static void adopt(MultiBufferSource src, RenderType rt) {
+        if (!(src instanceof MultiBufferSource.BufferSource source) || !BATCHING_SOURCE.get(src.getClass())) return;
+        Map<RenderType, BufferBuilder> fixed = source.fixedBuffers;
+        // Only this mod's own types. Vanilla's fixed buffers hold the item sheets too, and an item's own sheet moved
+        // into that source's fixed buffers is drawn without the GUI lighting it keeps for the others: dim icons.
+        if (!OWN.contains(rt) || fixed == fixedBufferRegistry || fixed.containsKey(rt)) return;
+        if (putBuilder(fixed, rt)) ADOPTED.add(fixed);
+    }
+
+    public static VertexConsumer glintBuffer(MultiBufferSource src, RenderType rt) {
+        adopt(src, rt);
+        return src.getBuffer(rt);
     }
 
     // Scroll direction → UV drift
@@ -1120,7 +1174,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  EntityGlintRender) rather than churning them all to {@code getBuffer}, and as the one place to re-introduce
      *  special handling if a chromatic surface ever needs it again. */
     public static VertexConsumer chromaticWorldBuffer(MultiBufferSource src, RenderType crt) {
-        return src.getBuffer(crt);
+        return glintBuffer(src, crt);
     }
 
     /** Flat item / 3D held-item chromatic glint (EQUAL depth, no polygon offset). isItem mirrors
