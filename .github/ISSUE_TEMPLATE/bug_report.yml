@@ -1,0 +1,74 @@
+name: Bug report
+description: Crash, visual glitch, or anything else that's broken
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Pull requests are turned off on this repo, so this is the place for bugs,
+        even if you already know the fix. If you've found the cause, put it in "Suspected cause" below.
+
+  - type: dropdown
+    id: mc-version
+    attributes:
+      label: Minecraft version
+      options:
+        - "1.20.1"
+        - "1.21.1"
+        - "26.1.2"
+        - "26.2"
+        - "26.3"
+    validations:
+      required: true
+
+  - type: input
+    id: mod-version
+    attributes:
+      label: Glint and Glamour version
+      placeholder: e.g. 1.9.0
+    validations:
+      required: true
+
+  - type: input
+    id: loader
+    attributes:
+      label: Mod loader and version
+      placeholder: e.g. NeoForge 21.1.265
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      placeholder: |
+        1. Put a Glint Tear in a crafting table
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: crash-log
+    attributes:
+      label: Crash report or log
+      description: Paste a link (mclo.gs or a gist) rather than the whole log. Required for crashes.
+
+  - type: textarea
+    id: mods
+    attributes:
+      label: Other mods installed
+      description: Especially rendering mods (Sodium, Iris + shader pack, ImmediatelyFast, Embeddium, Oculus) and recipe viewers (JEI, EMI, REI).
+
+  - type: textarea
+    id: cause
+    attributes:
+      label: Suspected cause (optional)
+      description: If you've dug into the code, tell me what you found. Diagnosis is hugely helpful, I'll handle the fix and testing.
