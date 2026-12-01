@@ -1,0 +1,28 @@
+package net.tunamods.customglint.module.guide;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.tunamods.customglint.module.item.ModItems;
+
+/** Hands every player the Glint Guide the first time they join a world. Server-safe. */
+public final class GlintGuide {
+    private GlintGuide() {}
+
+    private static final String GIVEN_KEY = "customglint_guide_given";
+
+    public static void giveOnFirstJoin(ServerPlayer player) {
+        // PERSISTED_NBT_TAG is the part of persistent data Forge carries over a death.
+        CompoundTag persisted = player.getPersistentData().getCompound(Player.PERSISTED_NBT_TAG);
+        if (persisted.getBoolean(GIVEN_KEY)) return;
+        persisted.putBoolean(GIVEN_KEY, true);
+        player.getPersistentData().put(Player.PERSISTED_NBT_TAG, persisted);
+        ItemStack book = create();
+        if (!player.getInventory().add(book)) player.drop(book, false);
+    }
+
+    public static ItemStack create() {
+        return new ItemStack(ModItems.GLINT_GUIDE.get());
+    }
+}

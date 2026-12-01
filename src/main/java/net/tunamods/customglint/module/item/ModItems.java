@@ -44,6 +44,9 @@ public final class ModItems {
     public static final RegistryObject<GlintBagItem> GLINT_BAG = ITEMS.register("glint_bag",
             () -> new GlintBagItem(new Item.Properties().stacksTo(1)));
 
+    public static final RegistryObject<GlintGuideItem> GLINT_GUIDE = ITEMS.register("glint_guide",
+            () -> new GlintGuideItem(new Item.Properties().stacksTo(1)));
+
     public static final RegistryObject<TrimPowderItem> TRIM_POWDER = ITEMS.register("trim_powder",
             () -> new TrimPowderItem(new Item.Properties()));
 

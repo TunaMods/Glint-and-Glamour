@@ -799,5 +799,8 @@ public class CustomGlintJeiPlugin implements IModPlugin {
             Component.literal("Recycled from unwanted trims: smelt a Glint or Glow Trim to get it. Craft 4 with 2 Glowstone Dust for a fresh random Glint Trim."));
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new TrimPowderDisplay(CustomGlint.res("jei_trim_powder"))));
+
+        registration.addIngredientInfo(new ItemStack(ModItems.GLINT_GUIDE.get()), VanillaTypes.ITEM_STACK,
+            Component.literal("Every player gets one the first time they join a world. Right-click to read it. Craft any Glint or Glow Trim with a Book for another."));
     }
 }

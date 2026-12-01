@@ -50,6 +50,7 @@ import net.tunamods.customglint.module.compat.geckolib.GeckoLibArmorCompat;
 import net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat;
 import net.tunamods.customglint.module.compat.immersivearmors.ImmersiveArmorsCompat;
 import net.tunamods.customglint.module.compat.mekanism.MekanismArmorCompat;
+import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
@@ -238,5 +239,6 @@ public class CustomGlintMod {
                 new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
         }
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintGuide.giveOnFirstJoin(player);
     }
 }

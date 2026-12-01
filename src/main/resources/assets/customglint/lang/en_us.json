@@ -205,5 +205,6 @@
   "screen.customglint.glint_editor.name_color": "Color",
   "screen.customglint.glint_editor.search_designs": "Search designs...",
   "screen.customglint.glint_editor.search_items": "Search items...",
-  "screen.customglint.glint_editor.search_glints": "Search glints..."
+  "screen.customglint.glint_editor.search_glints": "Search glints...",
+  "item.customglint.glint_guide": "Glint Guide"
 }
