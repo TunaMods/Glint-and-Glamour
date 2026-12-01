@@ -39,6 +39,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Client-only entity glint draw. Called from {@link
@@ -1438,7 +1439,11 @@ public final class EntityGlintRender {
 
     /** Identity cache for {@link #isEntitySurface}: RenderTypes are interned singletons drawn every frame,
      *  so the {@code toString()} + prefix scan is computed once per distinct RenderType, not per submit. */
-    private static final Map<RenderType, Boolean> SURFACE_CACHE = new IdentityHashMap<>();
+    // Weak: our own glint types pass through here too (their submits reach the same hooks), and a strong map
+    // would keep every evicted one alive until the next reload. RenderType keeps identity equality, so this still
+    // compares by identity.
+    private static final Map<RenderType, Byte> SURFACE_CACHE = new WeakHashMap<>();
+    private static final byte NOT_SURFACE = 0, OPAQUE_SURFACE = 1, TRANSLUCENT_SURFACE = 2;
 
     /** Drops the entity-surface identity cache on resource reload (called from {@code clearTextures}). */
     public static void clearSurfaceCache() { SURFACE_CACHE.clear(); }
@@ -1450,10 +1455,21 @@ public final class EntityGlintRender {
      * and per-layer outline tee ({@code ModelFeatureRendererMixin}) only augment real entity geometry.
      */
     public static boolean isEntitySurface(RenderType rt) {
-        Boolean cached = SURFACE_CACHE.get(rt);
+        return surfaceOf(rt) != NOT_SURFACE;
+    }
+
+    // A translucent entity surface (entity_translucent, the slime's outer shell). Read from the same cache, so
+    // the layer hook doesn't build the type's toString() for every glinted layer it sees.
+    public static boolean isTranslucentSurface(RenderType rt) {
+        return surfaceOf(rt) == TRANSLUCENT_SURFACE;
+    }
+
+    private static byte surfaceOf(RenderType rt) {
+        Byte cached = SURFACE_CACHE.get(rt);
         if (cached != null) return cached;
         String name = rt.toString();
-        boolean surface = name.startsWith("entity_") || name.startsWith("RenderType[entity_");
+        byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_SURFACE
+                : name.contains("translucent") ? TRANSLUCENT_SURFACE : OPAQUE_SURFACE;
         SURFACE_CACHE.put(rt, surface);
         return surface;
     }
