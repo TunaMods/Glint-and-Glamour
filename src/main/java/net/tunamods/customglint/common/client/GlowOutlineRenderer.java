@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Post-process glow outline backend (1.21.1). Captures glowing items' silhouettes into an offscreen
@@ -262,7 +263,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // RenderType it draws through. RenderType doesn't expose its texture, so it's read reflectively from the
     // composite state (state().textureState.texture): best-effort, cached per RenderType, with WHITE_TEXTURE
     // (full fill) as the fallback for non-composite / textureless RTs so behaviour degrades to the old hull.
-    private static final Map<RenderType, ResourceLocation> rtTextureCache = new IdentityHashMap<>();
+    // Weak (RenderType has identity equality): an evicted glint RenderType seen here doesn't stay pinned until reload.
+    private static final Map<RenderType, ResourceLocation> rtTextureCache = new WeakHashMap<>();
     private static Method stateMethod;
     private static Field textureStateField;
     private static Field textureField;

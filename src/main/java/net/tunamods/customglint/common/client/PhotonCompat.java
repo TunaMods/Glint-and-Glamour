@@ -159,6 +159,12 @@ public final class PhotonCompat {
         return tint.loc;
     }
 
+    /** Release the tinted texture of one evicted RenderType's color holder, so an evicted glint doesn't keep it. */
+    public static void release(float[] holder) {
+        Tint t = TINTS.remove(holder);
+        if (t != null) Minecraft.getInstance().getTextureManager().release(t.loc);
+    }
+
     /** Release every tinted texture. Called from {@link CustomGlintRenderer#clearTextures()}, which also evicts
      *  the RenderTypes (and so the colour holders) these are keyed by. */
     public static void clear() {

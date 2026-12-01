@@ -109,11 +109,13 @@ public class ItemRendererMixin {
      *  (creative menu, or a screen that armed the batch), else the normal inline buffer. See applyGlint for
      *  which screens defer and where each drains. */
     private static VertexConsumer cg_glintBuf(MultiBufferSource buffer, RenderType rt, boolean guiHud) {
-        return guiHud ? CustomGlintRenderer.guiGlintBuffer(rt) : buffer.getBuffer(rt);
+        return guiHud ? CustomGlintRenderer.guiGlintBuffer(rt) : CustomGlintRenderer.glintBuffer(buffer, rt);
     }
 
     /** Returns a VertexMultiConsumer combining all glint layers + base renderType, or null if no glint. */
     private static VertexConsumer applyGlint(MultiBufferSource buffer, RenderType renderType, boolean isItem) {
+        // a glint type asked for by another mod's model (a render pass of its own) comes through here as renderType
+        CustomGlintRenderer.adopt(buffer, renderType);
         // During our record-only glow-outline capture re-render, route all foil requests to the
         // bare base buffer. Otherwise vanilla's getFoilBuffer returns a VertexMultiConsumer of
         // (glint, base), and because the capturing buffer source redirects every RenderType to the

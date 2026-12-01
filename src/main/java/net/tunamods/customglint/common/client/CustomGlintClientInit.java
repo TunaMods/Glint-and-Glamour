@@ -33,7 +33,10 @@ public final class CustomGlintClientInit {
 
         // Reset the glow-outline per-frame capture queue + id counter. RenderFrameEvent.Pre fires once per
         // rendered frame regardless of shader pack or batched-render plumbing, which is what we need.
-        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> GlowOutlineRenderer.beginFrame());
+        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
+            CustomGlintRenderer.beginGlintFrame();
+            GlowOutlineRenderer.beginFrame();
+        });
 
         // JEI (and other overlays) draw their ingredient-list icons in ScreenEvent.Render.Post, AFTER the
         // container screen's own batched-glint drains (AbstractContainerScreenMixin, before its tooltip). Those
