@@ -704,19 +704,27 @@ public final class EntityGlintRender {
                 qi.setColor(chroma ? 0xFFFFFFFF : job.color);
                 // Resolve the cutout RT per quad from its OWN sprite atlas (mirrors accumulateItemGlowMask):
                 // a fixed atlas samples the wrong texels and the glint fills the whole quad or vanishes.
+                // An item's quads nearly always share one atlas, so its two buffers are looked up once per atlas
+                // change rather than per quad.
+                Identifier lastAtlas = null;
+                VertexConsumer depthVc = null, colorVc = null;
                 for (BakedQuad quad : job.quads) {
                     Identifier atlas = quad.materialInfo().sprite().atlasLocation();
-                    // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must hide its
-                    // own far faces. Iris draws the held item with a squashed hand depth, so the scene-depth test
-                    // can't, and the colour pass (wing pipeline, LEQUAL) keeps only the nearest face per pixel.
-                    RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
-                    bs.getBuffer(depthRt).putBakedQuad(job.pose, quad, qi);
-                    prepass.add(depthRt);
-                    RenderType rt = chroma
-                            ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas)
-                            : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas);
-                    if (rt == null) continue;
-                    bs.getBuffer(rt).putBakedQuad(job.pose, quad, qi);
+                    if (atlas != lastAtlas) {
+                        lastAtlas = atlas;
+                        // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must hide
+                        // its own far faces. Iris draws the held item with a squashed hand depth, so the scene-depth
+                        // test can't, and the colour pass (wing pipeline, LEQUAL) keeps only the nearest face per pixel.
+                        RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
+                        depthVc = bs.getBuffer(depthRt);
+                        prepass.add(depthRt);
+                        RenderType rt = chroma
+                                ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas)
+                                : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas);
+                        colorVc = rt == null ? null : bs.getBuffer(rt);
+                    }
+                    depthVc.putBakedQuad(job.pose, quad, qi);
+                    if (colorVc != null) colorVc.putBakedQuad(job.pose, quad, qi);
                 }
             }
             // Depth first (writes the nearest wing or item face into the isolated depth), then colour (wing and

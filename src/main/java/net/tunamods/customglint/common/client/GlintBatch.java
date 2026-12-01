@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.StagedVertexBuffer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import org.joml.Matrix4fc;
 
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,8 @@ public final class GlintBatch implements AutoCloseable {
 
     private final StagedVertexBuffer staged;
     private final Map<RenderType, StagedVertexBuffer.Draw> draws = new LinkedHashMap<>();
+    // One consumer per draw, handed out again on every getBuffer: the drains ask per quad.
+    private final Map<RenderType, DrawConsumer> consumers = new IdentityHashMap<>();
 
     public GlintBatch(String label) {
         this.staged = new StagedVertexBuffer(() -> label, INITIAL_CAPACITY);
@@ -35,9 +38,16 @@ public final class GlintBatch implements AutoCloseable {
 
     /** A consumer that appends to {@code rt}'s draw in this batch. Safe to hold alongside others. */
     public VertexConsumer getBuffer(RenderType rt) {
-        StagedVertexBuffer.Draw draw = draws.computeIfAbsent(rt, k -> staged.appendDraw(k.format(), k.primitiveTopology(),
-                k.sortOnUpload() ? RenderSystem.getProjectionType().vertexSorting() : null));
-        return new DrawConsumer(staged, draw);
+        // get first: computeIfAbsent's lambda captures this batch, a fresh object on every call, and this runs
+        // per glowing body, per item atlas and per overlay quad every frame.
+        DrawConsumer consumer = consumers.get(rt);
+        if (consumer != null) return consumer;
+        StagedVertexBuffer.Draw draw = staged.appendDraw(rt.format(), rt.primitiveTopology(),
+                rt.sortOnUpload() ? RenderSystem.getProjectionType().vertexSorting() : null);
+        draws.put(rt, draw);
+        consumer = new DrawConsumer(staged, draw);
+        consumers.put(rt, consumer);
+        return consumer;
     }
 
     public boolean isEmpty() {
@@ -55,6 +65,7 @@ public final class GlintBatch implements AutoCloseable {
         } finally {
             staged.endDraw();
             draws.clear();
+            consumers.clear();
         }
     }
 
@@ -73,6 +84,7 @@ public final class GlintBatch implements AutoCloseable {
         if (draws.isEmpty()) return;
         staged.endDraw();
         draws.clear();
+        consumers.clear();
     }
 
     /** Once per frame: recycles the GPU buffers this batch used once their frame has finished. */
@@ -84,6 +96,7 @@ public final class GlintBatch implements AutoCloseable {
     @Override
     public void close() {
         draws.clear();
+        consumers.clear();
         staged.close();
     }
 

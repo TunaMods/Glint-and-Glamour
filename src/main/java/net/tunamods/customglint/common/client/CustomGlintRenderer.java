@@ -543,6 +543,9 @@ public final class CustomGlintRenderer {
      *  {@link FullColorOverrideConsumer}; the pose is the camera-relative {@code ItemFeatureRenderer.Submit} pose, the same
      *  space the entity bodies drew in, so the silhouette lands at the right screen position. Runs inside the
      *  AfterWeather drain, sharing the mask + composite with entity outlines (one unioned ring). */
+    // Reused by accumulateItemGlowMask, one glowing item at a time, render thread only.
+    private static final Map<Identifier, VertexConsumer> ITEM_MASK_BY_ATLAS = new HashMap<>();
+
     public static void accumulateItemGlowMask(PoseStack.Pose pose, List<BakedQuad> quads, int packedLight,
             int color, int category) {
         if (quads == null || quads.isEmpty()) return;
@@ -556,7 +559,8 @@ public final class CustomGlintRenderer {
         // changes per atlas. Build one wrapper per distinct atlas instead of one per quad, a modeled item
         // (crossbow, banner) has dozens of quads but usually a single atlas, so this drops the per-frame
         // allocation from O(quads) to O(distinct atlases).
-        Map<Identifier, VertexConsumer> byAtlas = new HashMap<>();
+        Map<Identifier, VertexConsumer> byAtlas = ITEM_MASK_BY_ATLAS;
+        byAtlas.clear();
         for (BakedQuad quad : quads) {
             Identifier tex = quad.materialInfo().sprite().atlasLocation();
             VertexConsumer c = byAtlas.get(tex);
