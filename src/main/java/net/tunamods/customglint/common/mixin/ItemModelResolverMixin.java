@@ -59,24 +59,10 @@ public class ItemModelResolverMixin {
         // share one cached slot. Without this, giving a glinted item freezes the editor preview on
         // that config. Fold the glint config into the identity so each distinct look gets its own slot.
         if (glint != null || glowing) {
-            output.appendModelIdentityElement(cg_identity(glint, glowing, glowColors, state.glowSpeed(), state.glowInterp()));
+            // The state itself, a value-equal record: a String built from it every rebuild would cost a few hundred
+            // characters per glinted item per frame for the same equality.
+            output.appendModelIdentityElement(state);
         }
     }
 
-    @Unique
-    private static String cg_identity(CustomGlint.Data glint, boolean glowing, int[] glowColors,
-            float glowSpeed, boolean glowInterp) {
-        StringBuilder sb = new StringBuilder("customglint:");
-        if (glint != null) {
-            for (CustomGlint.Layer l : glint.layers()) {
-                sb.append(l.design()).append('@').append(l.speed()).append(',')
-                  .append(l.interpolate()).append(',').append(l.patternScale()).append(',')
-                  .append(l.simultaneous()).append(',').append(l.scrollDir()).append(',').append(l.scrollOffset())
-                  .append(Arrays.toString(l.colors())).append(';');
-            }
-        }
-        sb.append("glow=").append(glowing).append(Arrays.toString(glowColors))
-          .append(',').append(glowSpeed).append(',').append(glowInterp);
-        return sb.toString();
-    }
 }
