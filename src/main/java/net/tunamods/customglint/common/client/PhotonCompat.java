@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL11;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.Method;
 import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -71,11 +72,24 @@ public final class PhotonCompat {
         return verdict;
     }
 
+    // Asked on every glint flush under a pack, so the method is looked up once. Null after the lookup: Iris isn't
+    // there or moved.
+    private static boolean packNameLooked;
+    @Nullable private static Method packNameMethod;
+
     @Nullable
     private static String currentPackName() {
+        if (!packNameLooked) {
+            packNameLooked = true;
+            try {
+                packNameMethod = Class.forName("net.irisshaders.iris.Iris").getMethod("getCurrentPackName");
+            } catch (Throwable t) {
+                packNameMethod = null;
+            }
+        }
+        if (packNameMethod == null) return null;
         try {
-            return (String) Class.forName("net.irisshaders.iris.Iris")
-                    .getMethod("getCurrentPackName").invoke(null);
+            return (String) packNameMethod.invoke(null);
         } catch (Throwable t) {
             return null;
         }

@@ -666,6 +666,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     /** Called once per rendered frame from {@link CustomGlintClientInit}. */
     public static void beginGlintFrame() {
         glintFrame++;
+        shaderPackFrame = -1;
     }
 
     /** The current rendered frame, for a cache that must not drop an entry it handed out this frame. */
@@ -2313,7 +2314,22 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static volatile Method SHADER_GET_INSTANCE = null;
     private static volatile Method SHADER_IS_IN_USE = null;
 
+    // The answer for the frame shaderPackFrame, or -1 when it has to be asked again. Asked several times per
+    // glinted surface per frame, and each ask is two reflective calls; a pack only switches between frames.
+    private static int shaderPackFrame = -1;
+    private static boolean shaderPackCached;
+
     public static boolean isShaderPackActive() {
+        if (shaderPackFrame == glintFrame && RenderSystem.isOnRenderThread()) return shaderPackCached;
+        boolean active = queryShaderPackActive();
+        if (RenderSystem.isOnRenderThread()) {
+            shaderPackCached = active;
+            shaderPackFrame = glintFrame;
+        }
+        return active;
+    }
+
+    private static boolean queryShaderPackActive() {
         if (!SHADER_LOOKUP_DONE) {
             synchronized (CustomGlintRenderer.class) {
                 if (!SHADER_LOOKUP_DONE) {
