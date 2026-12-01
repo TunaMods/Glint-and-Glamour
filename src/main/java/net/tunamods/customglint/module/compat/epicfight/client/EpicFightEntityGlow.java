@@ -11,9 +11,11 @@ import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Client-only helper for the Epic Fight entity compat. Epic Fight cancels vanilla
@@ -122,7 +124,16 @@ public final class EpicFightEntityGlow {
 
     private static boolean isTriangleEntityRt(RenderType rt) {
         if (rt.mode() != VertexFormat.Mode.TRIANGLES) return false;
+        Boolean known = ENTITY_RT.get(rt);
+        if (known != null) return known;
         String n = rt.toString();
-        return n.startsWith("entity_") || n.startsWith("RenderType[entity_");
+        boolean entity = n.startsWith("entity_") || n.startsWith("RenderType[entity_");
+        ENTITY_RT.put(rt, entity);
+        return entity;
     }
+
+    // Worked out once per RenderType, since toString() builds the whole composite state's text on every call and
+    // this runs on every buffer a glowing patched entity asks for. Weak, so a type Epic Fight drops leaves with it;
+    // RenderType has identity equality.
+    private static final Map<RenderType, Boolean> ENTITY_RT = Collections.synchronizedMap(new WeakHashMap<>());
 }

@@ -490,12 +490,13 @@ public final class EntityGlintRender {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            if (!shouldApplyGlint(rt)) return delegate.getBuffer(rt);
+            byte surface = surfaceOf(rt);
+            if (surface == NOT_ENTITY) return delegate.getBuffer(rt);
             // Don't bleed entity glint onto the item the entity is holding. ItemRenderer.render
             // (mixin'd to set CURRENT_ITEM_STACK at HEAD, clear at RETURN) is invoked through
             // HeldItemLayer / ItemInHandLayer during the entity render; those item draws route
             // through entity_solid / entity_translucent RTs which would otherwise match
-            // shouldApplyGlint and fan-out the entity's glint onto the item's vertex stream.
+            // the entity_* check above and fan-out the entity's glint onto the item's vertex stream.
             // The item has its own per-item glint via ItemRendererMixin's getFoilBuffer, which
             // still fires correctly; we just want to skip the entity-glint overlay on it.
             if (CustomGlintRenderer.CURRENT_ITEM_STACK.get() != null) return delegate.getBuffer(rt);
@@ -515,7 +516,7 @@ public final class EntityGlintRender {
             // vanishes; the LEQUAL / OPAQUE_DECAL variant fixes that. Off-pack there is no reorder, so LEQUAL
             // alone would just drop the shell's self-occlusion (back faces show through); off-pack the shell
             // writes its own depth and the normal EQUAL path self-occludes correctly, so keep it.
-            boolean translucent = isTranslucent(rt) && CustomGlintRenderer.isShaderPackActive();
+            boolean translucent = surface == TRANSLUCENT_ENTITY && CustomGlintRenderer.isShaderPackActive();
             // Opaque base surface under a shader pack: route to the OPAQUE_DECAL-tagged cutout variant so the glint
             // flushes against stable opaque depth. In-phase forEntityGlint flushes too early under a pack and its
             // EQUAL depth-cutout leaks onto the body's transparent texels. Off-pack, translucent, and TRIANGLES
@@ -571,29 +572,29 @@ public final class EntityGlintRender {
             return VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
         }
 
-        // RenderType instances are stable singletons, so cache the (expensive) toString-based verdict
-        // by identity: getBuffer is called for every RT requested during a glinted entity's render,
-        // every frame, and rt.toString() allocated a fresh String each time.
-        private static final Map<RenderType, Boolean> GLINT_RT_VERDICT = new IdentityHashMap<>();
+        private static final byte NOT_ENTITY = 0, OPAQUE_ENTITY = 1, TRANSLUCENT_ENTITY = 2;
+
+        // Worked out once per RenderType: toString() spells out the whole composite state, a few hundred characters
+        // built on every call, and this runs on every buffer a glinted entity asks for, every frame. RenderType has
+        // identity equality, so a WeakHashMap keys it by identity, and an evicted glint RenderType asked for through
+        // this wrapper leaves with it instead of staying pinned until the next reload.
+        private static final Map<RenderType, Byte> GLINT_RT_VERDICT = new WeakHashMap<>();
 
         /** Dropped on resource reload (via {@link CustomGlintRenderer#clearTextures()}) so the verdict map
          *  doesn't pin RenderType singletons across reloads, matching the other reload-cleared caches. */
         public static void clearRtVerdictCache() { GLINT_RT_VERDICT.clear(); }
 
-        private static boolean shouldApplyGlint(RenderType rt) {
-            Boolean cached = GLINT_RT_VERDICT.get(rt);
-            if (cached != null) return cached;
+        // entity_* covers entity_cutout_no_cull / entity_solid / entity_translucent / etc. A translucent one (the
+        // slime's outer shell renders through entity_translucent_cull) routes its glint to the LEQUAL / OPAQUE_DECAL
+        // variant so it survives under a shader pack.
+        private static byte surfaceOf(RenderType rt) {
+            Byte known = GLINT_RT_VERDICT.get(rt);
+            if (known != null) return known;
             String name = rt.toString();
-            // Cover entity_cutout_no_cull / entity_solid / entity_translucent / etc.
-            boolean verdict = name.startsWith("entity_") || name.startsWith("RenderType[entity_");
-            GLINT_RT_VERDICT.put(rt, verdict);
-            return verdict;
-        }
-
-        /** A translucent base surface (e.g. the slime's outer shell renders through entity_translucent_cull).
-         *  Its glint routes to the LEQUAL / OPAQUE_DECAL variant so it survives under a shader pack. */
-        private static boolean isTranslucent(RenderType rt) {
-            return rt.toString().contains("translucent");
+            byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_ENTITY
+                    : name.contains("translucent") ? TRANSLUCENT_ENTITY : OPAQUE_ENTITY;
+            GLINT_RT_VERDICT.put(rt, surface);
+            return surface;
         }
     }
 
