@@ -374,7 +374,8 @@ public class ItemRendererMixin {
         PoseStack tp = new PoseStack();
         tp.last().pose().set(pose.last().pose());
         tp.last().normal().set(pose.last().normal());
-        GlowOutlineRenderer.CapturingBufferSource cap = new GlowOutlineRenderer.CapturingBufferSource(null);
+        // One per thread: IN_OUTLINE stops the re-render below from capturing again, and every queue path copies.
+        GlowOutlineRenderer.CapturingBufferSource cap = CG_SPECIAL_CAPTURE.get().reset(null);
         CustomGlintRenderer.IN_OUTLINE.set(true);
         try {
             mc.getItemRenderer().renderStatic(mc.player, stack, ctx, leftHand, tp, cap, mc.level,
@@ -406,9 +407,14 @@ public class ItemRendererMixin {
 
     /** Collects a model's item quads. If {@code onlyDir} is non-null, keeps only quads whose face is that
      *  direction (used to take a single flat sprite face); null keeps every quad. */
+    private static final ThreadLocal<GlowOutlineRenderer.CapturingBufferSource> CG_SPECIAL_CAPTURE =
+            ThreadLocal.withInitial(() -> new GlowOutlineRenderer.CapturingBufferSource(null));
+
+    private static final ThreadLocal<RandomSource> CG_QUAD_RANDOM = ThreadLocal.withInitial(RandomSource::create);
+
     private static List<BakedQuad> cg_collectQuads(BakedModel model, Direction onlyDir) {
         List<BakedQuad> out = new ArrayList<>();
-        RandomSource random = RandomSource.create();
+        RandomSource random = CG_QUAD_RANDOM.get(); // reseeded before every getQuads, so one per thread is enough
         for (Direction dir : Direction.values()) {
             // 42L is vanilla ItemRenderer's fixed getQuads seed. Reusing it means a model that varies its
             // quads by random (connected textures, weighted variants) hands back the same set it just drew.

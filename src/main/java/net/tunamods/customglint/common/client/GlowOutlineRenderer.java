@@ -726,6 +726,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
      *  the ring stays inside whatever the GUI was clipping to and never clobbers it. */
     public static void drainGui() { guarded("drainGui", GlowOutlineRenderer::drainGuiUnguarded); }
 
+    private static final int[] GUI_PREV_SCISSOR = new int[4];
+
     private static void drainGuiUnguarded() {
         if (guiJobs.isEmpty() && modelGuiJobs.isEmpty()) return;
         if (silhouetteShader == null || compositeShader == null) {
@@ -742,7 +744,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // and RESTORE it afterwards (our composite toggles the GL scissor per ring box and would otherwise
         // leave it disabled, unclipping the rest of the screen).
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-        int[] prevBox = new int[4];
+        int[] prevBox = GUI_PREV_SCISSOR; // this drain runs per GUI item, so the box is reused, not allocated
         if (prevScissor) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevBox);
 
         // Clear the mask ONCE per frame, not once per icon. GuiGraphics flushes (and so this drains) after
@@ -1543,20 +1545,36 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // re-pose, the animation already lives in the positions.
 
     public static final class CapturingBufferSource implements MultiBufferSource {
-        private final MultiBufferSource delegate; // null = record-only (the item already drew elsewhere)
-        // Per-texture vertex buckets ([x,y,z,u,v] each), so each is traced against its own texture's alpha.
-        private final Map<ResourceLocation, float[]> data = new LinkedHashMap<>();
-        private final Map<ResourceLocation, Integer> counts = new HashMap<>();
+        private MultiBufferSource delegate; // null = record-only (the item already drew elsewhere)
+        // Per-texture vertex buckets ([x,y,z,u,v] each), so each is traced against its own texture's alpha. A
+        // bucket carries its own count, so recording a vertex is no map lookup and no boxed Integer.
+        private final Map<ResourceLocation, Bucket> data = new LinkedHashMap<>();
+
+        private static final class Bucket {
+            // 1024 floats = ~204 vertices to start; record() doubles the bucket when a model overruns it.
+            float[] verts = new float[1024];
+            int count;
+        }
 
         public CapturingBufferSource(MultiBufferSource delegate) { this.delegate = delegate; }
+
+        // For reuse across captures: drop the recorded vertices (every queue path copies them) and take a new
+        // delegate. Buckets keep their grown arrays.
+        public CapturingBufferSource reset(@Nullable MultiBufferSource delegate) {
+            this.delegate = delegate;
+            // A capture that met many textures doesn't keep all their arrays for every later one.
+            if (data.size() > 16) data.clear();
+            for (Bucket b : data.values()) b.count = 0;
+            return this;
+        }
 
         /** Queue every captured bucket as a textured item silhouette (alpha-discard against its texture),
          *  routed to the world / FP / GUI drain by {@code ctx}. {@code anchor} is the GUI-space slot centre
          *  (used only for the GUI drain's slot clamp; null/ignored otherwise). */
         public void queueGroups(int color, ItemDisplayContext ctx, float[] anchor) {
             int key = nextGlowKey(itemCategory(ctx)); // one id for the whole item → no seam between textures
-            for (Map.Entry<ResourceLocation, float[]> e : data.entrySet()) {
-                addItemModelJob(e.getValue(), counts.get(e.getKey()), e.getKey(), color, ctx, key, anchor);
+            for (Map.Entry<ResourceLocation, Bucket> e : data.entrySet()) {
+                if (e.getValue().count > 0) addItemModelJob(e.getValue().verts, e.getValue().count, e.getKey(), color, ctx, key, anchor);
             }
         }
 
@@ -1570,11 +1588,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             CustomGlint.Layer[] layers = glint.layers();
             for (int li = 0; li < layers.length; li++) {
                 if (!CustomGlint.isChromatic(layers[li])) continue;
-                for (Map.Entry<ResourceLocation, float[]> e : data.entrySet()) {
+                for (Map.Entry<ResourceLocation, Bucket> e : data.entrySet()) {
+                    if (e.getValue().count == 0) continue;
                     // Special 3D items trace their OWN texture at the denser special-item scale, in whichever
                     // context (world / hand / GUI) so the icon matches the world/hand item.
                     int dest = gui ? DEST_GUI : (fp ? DEST_FP : DEST_WORLD);
-                    queueChromaticSpecial(e.getValue(), counts.get(e.getKey()), e.getKey(), glint, li, dest);
+                    queueChromaticSpecial(e.getValue().verts, e.getValue().count, e.getKey(), glint, li, dest);
                 }
             }
         }
@@ -1584,34 +1603,33 @@ public final class GlowOutlineRenderer extends RenderStateShard {
          *  ring. Drained with the world outlines at AFTER_WEATHER. */
         public void queueEntitySurface(int color, Object identity) {
             int key = glowKeyFor(identity, CAT_ENTITY);
-            for (Map.Entry<ResourceLocation, float[]> e : data.entrySet()) {
-                queueModelOutline(e.getValue(), counts.get(e.getKey()), e.getKey(), color, key, CAT_ENTITY, 0);
+            for (Map.Entry<ResourceLocation, Bucket> e : data.entrySet()) {
+                if (e.getValue().count > 0) queueModelOutline(e.getValue().verts, e.getValue().count, e.getKey(), color, key, CAT_ENTITY, 0);
             }
         }
 
         @Override public VertexConsumer getBuffer(RenderType renderType) {
             ResourceLocation tex = resolveRenderTypeTexture(renderType);
-            // 1024 floats = ~204 vertices to start; record() doubles the bucket when a model overruns it.
-            data.computeIfAbsent(tex, k -> new float[1024]);
-            counts.putIfAbsent(tex, 0);
-            return new RecordingConsumer(tex, delegate == null ? null : delegate.getBuffer(renderType));
+            Bucket bucket = data.get(tex);
+            if (bucket == null) { bucket = new Bucket(); data.put(tex, bucket); }
+            return new RecordingConsumer(bucket, delegate == null ? null : delegate.getBuffer(renderType));
         }
 
-        private void record(ResourceLocation tex, float x, float y, float z, float u, float v) {
-            float[] buf = data.get(tex);
-            int c = counts.get(tex);
-            if (c + 5 > buf.length) { buf = Arrays.copyOf(buf, buf.length * 2); data.put(tex, buf); }
+        private static void record(Bucket b, float x, float y, float z, float u, float v) {
+            float[] buf = b.verts;
+            int c = b.count;
+            if (c + 5 > buf.length) { buf = Arrays.copyOf(buf, buf.length * 2); b.verts = buf; }
             buf[c++] = x; buf[c++] = y; buf[c++] = z; buf[c++] = u; buf[c++] = v;
-            counts.put(tex, c);
+            b.count = c;
         }
 
-        private final class RecordingConsumer implements VertexConsumer {
-            private final ResourceLocation tex;
+        private static final class RecordingConsumer implements VertexConsumer {
+            private final Bucket bucket;
             private final VertexConsumer d; // null = no real draw, record only
             private float px, py, pz;       // stash position until setUv flushes the 5-tuple
-            RecordingConsumer(ResourceLocation tex, VertexConsumer d) { this.tex = tex; this.d = d; }
+            RecordingConsumer(Bucket bucket, VertexConsumer d) { this.bucket = bucket; this.d = d; }
             @Override public VertexConsumer addVertex(float x, float y, float z) { px = x; py = y; pz = z; if (d != null) d.addVertex(x, y, z); return this; }
-            @Override public VertexConsumer setUv(float u, float v) { record(tex, px, py, pz, u, v); if (d != null) d.setUv(u, v); return this; }
+            @Override public VertexConsumer setUv(float u, float v) { record(bucket, px, py, pz, u, v); if (d != null) d.setUv(u, v); return this; }
             @Override public VertexConsumer setColor(int red, int green, int blue, int alpha) { if (d != null) d.setColor(red, green, blue, alpha); return this; }
             @Override public VertexConsumer setUv1(int u, int v) { if (d != null) d.setUv1(u, v); return this; }
             @Override public VertexConsumer setUv2(int u, int v) { if (d != null) d.setUv2(u, v); return this; }
