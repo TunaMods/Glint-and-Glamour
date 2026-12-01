@@ -40,6 +40,9 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
 
     private static FeatureRendererType<Submit> TYPE;
 
+    // The one-color stand-in for a layer with no colors chosen. Shared, never written: callers only read it.
+    public static final int[] WHITE_ONLY = {0xFFFFFFFF};
+
     /** One renderer per feature dispatcher (the level/hand one, the GUI item atlas, picture-in-picture), all
      *  sharing one type. */
     public static void onRegister(RegisterFeatureRenderersEvent event) {
@@ -95,8 +98,7 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
                                        List<BakedQuad> quads, int light, int overlay, boolean translucent) {
         CustomGlint.Layer[] layers = glint.layers();
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            int[] colors = layers[layerIdx].colors();
-            if (colors.length == 0) colors = new int[]{0xFFFFFFFF}; // unchosen layer → white placeholder
+            int[] colors = EntityGlintRender.layerColors(layers[layerIdx]);
             // Chromatic composites every color in ONE draw (palette texture), so never loop per-color.
             if (layers[layerIdx].simultaneous() && !CustomGlint.isChromatic(layers[layerIdx])) {
                 for (int i = 0; i < colors.length; i++) {
