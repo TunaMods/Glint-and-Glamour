@@ -212,7 +212,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Procedural chromatic POST-IRIS overlay ───────────────────────────────────
+    // Procedural chromatic POST-IRIS overlay
     //
     // Under an active shader pack the chromatic glint can't draw in-phase: Iris replaces our procedural
     // program with one of its own (the glint goes flat white, the chromatic analog of the GLINT_COLOR
@@ -273,7 +273,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Normal-glint POST-IRIS overlay ───────────────────────────────────────────
+    // Normal-glint POST-IRIS overlay
     //
     // Under an active shader pack a NORMAL (non-chromatic) glint layer can't draw in-phase either: Iris
     // substitutes our GLINT_COLOR program for one of its own, and every gbuffer entity program it can pick
@@ -333,7 +333,7 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, false))
             .build();
 
-    // ── Wing depth pre-pass (folded-elytra spine-seam fix, shader path only) ──────────────────────
+    // Wing depth pre-pass (folded-elytra spine-seam fix, shader path only)
 
     /** Depth-only wing pre-pass shader (vertex + fragment): writes depth on the wing cutout shape and nothing
      *  to colour. Files at {@code assets/customglint/shaders/core/overlay_depth.{vsh,fsh}}. */
@@ -598,7 +598,7 @@ public final class GlintPipelines {
         return RenderType.create(name, setup);
     }
 
-    // ── Item-glint animation (forGlint variant) ─────────────────────────────────
+    // Item-glint animation (forGlint variant)
 
     /** Unit UV-drift vector for a {@link CustomGlint} {@code SCROLL_*} direction. The pattern *appears* to
      *  move opposite to the UV drift, so these are negated from the screen direction: e.g. East (pattern
@@ -678,7 +678,7 @@ public final class GlintPipelines {
         return new float[]{(f + f1) * dir[0], (f + f1) * dir[1]};
     }
 
-    // ── Isolated glow-outline pipeline (parallel framegraph outline target) ──────────────────────
+    // Isolated glow-outline pipeline (parallel framegraph outline target)
     //
     // Replaces the dead-end per-pixel-depth stencil band ring the 1.20.1/1.21.1 builds used (the stencil
     // two-pass outline, removed in 26.1). That ring flickered/dropped at silhouette edges because the

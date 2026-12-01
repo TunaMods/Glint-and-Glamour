@@ -77,7 +77,7 @@ public final class CustomGlintRenderer {
 
     private CustomGlintRenderer() {}
 
-    // ── Texture cache ─────────────────────────────────────────────────────────
+    // Texture cache
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<Identifier, Identifier> textureCache = new HashMap<>();
@@ -262,7 +262,7 @@ public final class CustomGlintRenderer {
         // angle without new evidence.
     }
 
-    // ── Isolated glow-outline (silhouette target + composite) ────────────────────────────────────
+    // Isolated glow-outline (silhouette target + composite)
     // The 26.1 replacement for the entity-body stencil ring the 1.20.1/1.21.1 builds used (confirmed
     // dead end, the dilated band's depth flickered at silhouette edges). Orchestrated by
     // EntityGlintRender.drainBodyOutlines at RenderLevelStageEvent.AfterWeather (off-shader) /
@@ -324,7 +324,7 @@ public final class CustomGlintRenderer {
         model.renderToBuffer(pose, c, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
     }
 
-    // ── In-phase entity-body glow capture (option A, vanilla-parity) ──────────────────────────────
+    // In-phase entity-body glow capture (option A, vanilla-parity)
     // Vanilla's glowing-entity outline tees a SECOND renderToBuffer into a shared OutlineBufferSource
     // right after the body draw, while the model is still posed + setupAnim'd (ModelFeatureRenderer.
     // renderModel). No second setupAnim, no per-entity pose alloc, no deferred re-walk. We mirror that:
@@ -687,7 +687,7 @@ public final class CustomGlintRenderer {
         return gray;
     }
 
-    // ── Vanilla's glint envelope (shader-pack brightness compat) ─────────────────────────────────
+    // Vanilla's glint envelope (shader-pack brightness compat)
     //
     // Mean luminance of vanilla's enchanted_glint_item.png. Its peak is 0.66, so it never goes near white.
     // Packs that treat the glint as emissive and amplify it are calibrated against that texture, which makes
@@ -712,7 +712,7 @@ public final class CustomGlintRenderer {
         return Math.min(1.0f, VANILLA_GLINT_MEAN / mean);
     }
 
-    // ── Photon compat ────────────────────────────────────────────────────────────────────────────
+    // Photon compat
     //
     // The one pack that drives our glint into the saturation described above. Its gbuffers_armor_glint runs
     // the texture through a raw power law and scales by ENCHANTMENT_GLINT_BRIGHTNESS:
@@ -789,7 +789,7 @@ public final class CustomGlintRenderer {
                 |  Math.round(( argb        & 0xFF) * d);
     }
 
-    // ── GUI design atlas (inventory glint-overlay batching) ──────────────────────────────────────
+    // GUI design atlas (inventory glint-overlay batching)
     // Each glinted inventory icon draws its scrolling glint as a live overlay GLYPH (GuiRendererMixin),
     // one per layer/colour. Those glyphs are NOT sorted by the GUI renderer (only blits are), and the GUI
     // mesher flushes a new draw on every texture change, so with a per-design Sampler1 each distinct design
@@ -914,7 +914,7 @@ public final class CustomGlintRenderer {
         return RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
     }
 
-    // ── Procedural chromatic ────────────────────────────────────────────────────
+    // Procedural chromatic
 
     /** Lazily builds the 1×1 opaque-white texture bound to the chromatic pipeline's unused Sampler0
      *  (the chromatic shader never samples it, but the inherited binding must point somewhere). */
@@ -1176,7 +1176,7 @@ public final class CustomGlintRenderer {
                 cachedAtlasW / 16.0f * CHROMATIC_FLAT_ITEM_MATCH, atlas, SCENE_DEPTH_ID, true);
     }
 
-    // ── Post-Iris NORMAL-glint overlay RenderTypes ───────────────────────────────────────────────
+    // Post-Iris NORMAL-glint overlay RenderTypes
     //
     // The {@code forXxxGlintOverlayNormal} family is the {@code forXxxGlint} counterpart on {@link
     // GlintPipelines#GLINT_OVERLAY} (ALWAYS depth + an in-shader scene-depth occlusion test + a cutout
@@ -1322,7 +1322,7 @@ public final class CustomGlintRenderer {
         }
     }
 
-    // ── Render types ──────────────────────────────────────────────────────────
+    // Render types
 
     /** Assigned by RenderBuffersMixin on RenderBuffers construction; null until then. */
     public static SequencedMap<RenderType, ByteBufferBuilder> fixedBufferRegistry;
@@ -1807,7 +1807,7 @@ public final class CustomGlintRenderer {
         @Override public VertexConsumer setNormal(float x, float y, float z) { return wrapped.setNormal(x, y, z); }
     }
 
-    // ── Shader-mod detection ──────────────────────────────────────────────────
+    // Shader-mod detection
     // Reflective (via IrisApi) so we don't need a compileOnly dep on Iris. The three Method handles are
     // resolved once and cached. Used as a timing switch: under an active pack the glow drain happens mid-framegraph
     // (where Iris hijacks our framebuffer into its gbuffer → black screen), so the drain is relocated to
