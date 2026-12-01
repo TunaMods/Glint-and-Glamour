@@ -83,6 +83,8 @@ public final class CustomGlintClientInit {
             EntityGlintRender.clearBodyOutlineQueue();
             // Recycle our vertex batches' GPU buffers from finished frames, dropping anything left unflushed.
             CustomGlintRenderer.endFrameBatches();
+            // A new frame for the RenderType caches, which never drop an entry used in the current one.
+            CustomGlintRenderer.beginGlintFrame();
             // Clear the item-render bridge thread-locals. A frame whose render threw skips the RETURN
             // injects that normally clear them, so reset here to keep stale glint/glow state from leaking
             // into the next frame.
