@@ -40,6 +40,11 @@ uniform int TargetId;
 // SQUARE (Chebyshev) so corners stay crisp, and the opening guard is skipped (the GUI silhouette is clean,
 // and the guard would erode a thin ring). Kept off the world path so 3D items are unaffected.
 uniform int GuiMode;
+// 1 when glow_rowscan has filled Sampler2 for this pass with each pixel's horizontal distance to the nearest
+// visible TargetId texel in its row (texels / 255, 255 for none in reach). A pixel with no source in reach then
+// discards after one column of taps. Set only for wide kernels.
+uniform int UseRowScan;
+uniform sampler2D Sampler2;
 
 in vec2 texCoord;
 
@@ -75,6 +80,26 @@ void main() {
     // kernel on the silhouette's interior. Placed before the ringDist sample so the discard costs one mask tap.
     if (keyP != 0 && (keyP & 31) == TargetId) { discard; }
 
+    // GUI: per-pass square reach = ThicknessScale * SearchRadius texels, so each icon rings to its OWN
+    // (possibly thinned) width even though all icons share the kernel bound. World ignores it (uses THICKNESS).
+    float guiReach = float(SearchRadius) * ThicknessScale;
+
+    // Exterior early-out. Any source the kernel below could accept at (dx, dy) leaves row y+dy a distance of
+    // at most |dx| in the row scan, so if no row in reach holds a distance inside the kernel's own bound (the
+    // disk for the world, the square for the GUI), no source is in reach and the pixel cannot ring.
+    if (UseRowScan != 0) {
+        bool inReach = false;
+        for (int dy = -SearchRadius; dy <= SearchRadius; dy++) {
+            int m = int(texture(Sampler2, ctr + vec2(0.0, float(dy) * step.y)).r * 255.0 + 0.5);
+            if (m > SearchRadius) continue;
+            if (gui ? float(max(m, abs(dy))) <= guiReach + 0.001 : m * m + dy * dy <= SearchRadius * SearchRadius) {
+                inReach = true;
+                break;
+            }
+        }
+        if (!inReach) { discard; }
+    }
+
     float ringDist = cg_eyeDist(texture(Sampler1, ctr).r); // this pixel's own silhouette depth (or far)
 
     // RETURN ON FIRST qualifying source (matches the 26.1.2 composite). The drain runs ONE pass per outline
@@ -90,9 +115,6 @@ void main() {
     // (skip the Euclidean cutoff, which would drop diagonal cells and notch corners) and SKIP the
     // morphological-opening guard (it would erode a thin ring at sword-tip-like single source cells).
     float maxR2 = float(SearchRadius * SearchRadius);
-    // GUI: per-pass square reach = ThicknessScale * SearchRadius texels, so each icon rings to its OWN
-    // (possibly thinned) width even though all icons share the kernel bound. World ignores it (uses THICKNESS).
-    float guiReach = float(SearchRadius) * ThicknessScale;
     for (int dx = -SearchRadius; dx <= SearchRadius; dx++) {
         for (int dy = -SearchRadius; dy <= SearchRadius; dy++) {
             float d2 = float(dx * dx + dy * dy);

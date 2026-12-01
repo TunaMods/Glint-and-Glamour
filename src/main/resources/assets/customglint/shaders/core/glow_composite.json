@@ -3,7 +3,8 @@
     "fragment": "customglint:glow_composite",
     "samplers": [
         { "name": "Sampler0" },
-        { "name": "Sampler1" }
+        { "name": "Sampler1" },
+        { "name": "Sampler2" }
     ],
     "_comment": "No ModelViewMat/ProjMat: the vsh writes NDC straight from the fullscreen quad and the fsh linearises depth with the ProjA/ProjB scalars, so declaring them only earns a 'could not find uniform' warning at load.",
     "uniforms": [
@@ -12,6 +13,7 @@
         { "name": "ProjA", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "ProjB", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "TargetId", "type": "int", "count": 1, "values": [ -1 ] },
-        { "name": "GuiMode", "type": "int", "count": 1, "values": [ 0 ] }
+        { "name": "GuiMode", "type": "int", "count": 1, "values": [ 0 ] },
+        { "name": "UseRowScan", "type": "int", "count": 1, "values": [ 0 ] }
     ]
 }

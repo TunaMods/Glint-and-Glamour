@@ -1,0 +1,11 @@
+{
+    "vertex": "customglint:glow_rowscan",
+    "fragment": "customglint:glow_rowscan",
+    "samplers": [
+        { "name": "Sampler0" }
+    ],
+    "uniforms": [
+        { "name": "SearchRadius", "type": "int", "count": 1, "values": [ 3 ] },
+        { "name": "TargetId", "type": "int", "count": 1, "values": [ -1 ] }
+    ]
+}
