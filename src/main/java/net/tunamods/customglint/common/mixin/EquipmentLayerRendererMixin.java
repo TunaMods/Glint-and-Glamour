@@ -146,7 +146,7 @@ public class EquipmentLayerRendererMixin {
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
             int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
             // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
-            // chromatic goes flat white and normal glint goes SOLID (opaque
+            // chromatic goes flat white (the reported elytra bug) and normal glint goes SOLID (opaque
             // gbuffer program). Queue BOTH for the post-Iris overlay drain, cut out against the equipment
             // texture. See EntityGlintRender.queueGlintOverlayModel / drainChromaticOverlays.
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
@@ -220,7 +220,8 @@ public class EquipmentLayerRendererMixin {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void cg_submit(SubmitNodeCollector collector, Model model, Object state, PoseStack poseStack,
             RenderType rt, int lightCoords, int argb) {
-        // Alpha as given, see ItemGlintFoil.flush. A one-pass layer reads its colors from its palette the same way.
+        // Alpha honoured verbatim, as on items and entities: every color source ORs in 0xFF, so a 0 alpha only
+        // comes from the editor's A slider. A one-pass layer reads its colors from its palette the same way.
         collector.submitModel(model, state, poseStack, rt, lightCoords, OverlayTexture.NO_OVERLAY,
                 argb, null, 0, null);
     }

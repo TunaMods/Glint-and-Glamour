@@ -56,7 +56,7 @@ public final class ItemGlintFoil {
     /**
      * Writes everything recorded since the last flush through {@code builders} (the group's
      * {@code getVertexBuilder}), one RenderType at a time. The layer colour is forced onto the vertices because
-     * the glint shader tints the grayscale design by the per-vertex Color. Alpha is used as given: every
+     * the glint shader tints the grayscale design by the per-vertex Color. Alpha is honoured verbatim: every
      * colour source ORs in 0xFF, so a 0 alpha only ever comes from the editor's A slider.
      */
     public static void flush(Function<RenderType, VertexConsumer> builders) {

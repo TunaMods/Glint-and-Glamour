@@ -209,7 +209,8 @@ public final class EntityGlintRender {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static void submitGlintNode(OrderedSubmitNodeCollector collector, EntityModel model, Object state,
                                         PoseStack pose, RenderType rt, int light, int argb) {
-        // Alpha as given, see ItemGlintFoil.flush.
+        // Alpha honoured verbatim (A=0 → invisible). Colour sources OR in 0xFF by default, so a 0 alpha
+        // byte is only ever a deliberate editor A value and must not be forced opaque.
         collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, argb, null, 0, null);
     }
 
@@ -1503,9 +1504,10 @@ public final class EntityGlintRender {
             int layerIdx, int colorIdx, int argb) {
         RenderType rt = CustomGlintRenderer.forBlockGlint(glint, layerIdx, colorIdx);
         if (rt == null) return;
+        final int color = argb; // alpha verbatim, as every glint path: a 0 alpha only comes from the editor
         collector.submitCustomGeometry(poseStack, rt, (pose, buffer) -> {
             QuadInstance qi = new QuadInstance();
-            qi.setColor(argb); // alpha as given, see ItemGlintFoil.flush
+            qi.setColor(color);
             qi.setLightCoords(light);
             qi.setOverlayCoords(overlay);
             for (BakedQuad q : quads) buffer.putBakedQuad(pose, q, qi);

@@ -131,7 +131,7 @@ public final class ArtifactGlint {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void submit(SubmitNodeCollector collector, Model model, Object state, PoseStack pose,
             RenderType rt, int light, int argb) {
-        // Alpha as given, see ItemGlintFoil.flush.
+        // Alpha verbatim, as every glint path: a 0 alpha only comes from the editor.
         collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, argb, null, 0, null);
     }
 }
