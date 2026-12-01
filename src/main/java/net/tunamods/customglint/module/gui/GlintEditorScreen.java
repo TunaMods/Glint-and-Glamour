@@ -42,6 +42,7 @@ import javax.annotation.Nullable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -167,6 +168,8 @@ public class GlintEditorScreen extends Screen {
     private boolean      showImportPicker = false;
     private final List<String> allGlints  = new ArrayList<>();
     private final Set<String>  localGlints = new HashSet<>();
+    // Read once per rebuild. Absent means the trim sets no name color.
+    private final Map<String, Integer> importNameColors = new HashMap<>();
     private List<String> availableGlints  = new ArrayList<>();
     private int          importScroll     = 0;
     private EditBox      importSearchBox;
@@ -816,6 +819,16 @@ public class GlintEditorScreen extends Screen {
         for (BuiltinTrims.Entry b : BuiltinTrims.all()) {
             if (!names.contains(b.name())) allGlints.add(b.name());
         }
+        // Same precedence loadGlintFromConfig reads with: a personal file, then the shared pool, then the jar.
+        importNameColors.clear();
+        for (String name : allGlints) {
+            int rgb;
+            BuiltinTrims.Entry builtin = builtinRow(name);
+            if (builtin != null) rgb = builtin.trim().nameRgb();
+            else if (localGlints.contains(name)) rgb = TrimJson.nameRgbOf(ModConfigPaths.trimFile(name));
+            else rgb = TrimJson.nameRgbOf(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(name));
+            if (rgb != TrimJson.NO_NAME_COLOR) importNameColors.put(name, rgb);
+        }
         lastListedCount = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.size();
         filterGlints(importSearchBox != null ? importSearchBox.getValue() : "");
     }
@@ -1234,12 +1247,9 @@ public class GlintEditorScreen extends Screen {
             int ry = listY + i * IMPORT_ROW_H;
             boolean hovered = mx >= ox && mx < sbX && my >= ry && my < ry + IMPORT_ROW_H;
             if (hovered) g.fill(ox, ry, sbX, ry + IMPORT_ROW_H, 0x40FFFFFF);
-            // A built-in row is drawn in its own name colour.
-            BuiltinTrims.Entry builtin = builtinRow(glint);
-            int nameRgb = builtin == null ? TrimJson.NO_NAME_COLOR : builtin.trim().nameRgb();
-            label(g, glint, ox + 4, ry + 2, nameRgb == TrimJson.NO_NAME_COLOR ? 0xDDDDDD : nameRgb);
+            label(g, glint, ox + 4, ry + 2, importNameColors.getOrDefault(glint, 0xDDDDDD));
             // Trash icon on the far right of a hovered row. Built-in rows can't be deleted.
-            if (hovered && builtin == null) {
+            if (hovered && builtinRow(glint) == null) {
                 boolean onTrash = mx >= sbX - IMP_TRASH_W && mx < sbX;
                 GlintGuiWidgets.drawTrashIcon(g, sbX - IMP_TRASH_W + 2, ry + 3, onTrash ? 0xFFFF5555 : 0xFFB05050);
             }
