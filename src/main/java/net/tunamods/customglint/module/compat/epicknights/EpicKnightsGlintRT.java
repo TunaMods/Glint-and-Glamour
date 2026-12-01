@@ -94,7 +94,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     }
 
     // A value key, since these are looked up per layer per color every frame. The whole layer is in it, so two
-    // layers that differ only in interpolation or simultaneity each get their own RenderType and color.
+    // layers that differ only in interpolation or simultaneity no longer share a RenderType and its color.
     // slot is -1 for the shader-pack cache, colorIdx -1 for chromatic.
     private record DecoKey(int slot, CustomGlint.Layer layer, int layerIdx, int colorIdx) {}
 

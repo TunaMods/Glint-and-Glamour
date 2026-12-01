@@ -1048,7 +1048,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
                                 // super's blur/mipmap binding is deliberately skipped.
                                 RenderSystem.setShaderTexture(0, ChromaticTextureBaker.textureId(bakeKey, layer, colors));
                                 // White on every path: the slick carries its own colour, so there is nothing to
-                                // tint.
+                                // tint. The shell path used to pre-boost here to fight the shell's overdraw. It
+                                // draws on top of the shell now, so there is no overdraw left to fight.
                                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
                             }
                             @Override public void clearRenderState() {
@@ -1057,8 +1058,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
                             }
                         })
                         // Translucent shell (slime) chromatic glint: no depth write, CULL, LEQUAL and the lift,
-                        // flushed late on top of the shell, the same as its texture twin. See forHorseArmorGlint
-                        // for why it needs all four and why the lift is only safe in that combination.
+                        // flushed late on top of the shell. Exactly its texture twin. See forHorseArmorGlint for
+                        // why all four are load-bearing and why the lift is only safe in that combination.
                         .setWriteMaskState(COLOR_WRITE)
                         .setCullState(lateForShaders ? CULL : NO_CULL)
                         .setDepthTestState(lateForShaders ? LEQUAL_DEPTH_TEST : EQUAL_DEPTH_TEST)
@@ -1344,16 +1345,21 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // the trim's colors again whatever glint went over them, and their depth is pulled a hair nearer. The trim
     // glint's EQUAL test, drawn with the same offset, then passes on the trim alone.
     //
-    // Not a depth-only mask under the trim before the armor glint: the armor glint still showed on the trim.
-    // Covering after the glint doesn't depend on the armor glint's depth at all.
+    // TRIED: a depth-only mask under the trim before the armor glint, so the armor glint's EQUAL test failed
+    // there. The armor glint still showed on the trim in game, and the mask only went down for a piece whose
+    // trim had a glint of its own. Covering after the glint doesn't depend on the armor glint's depth at all.
     //
-    // Not a bigger modelview scale than vanilla's 0.99975586: the inventory's player preview is orthographic and
-    // translated to z -11000 first, so a scale moves half the model away from the viewer. A polygon offset moves
-    // depth alone under any projection. It goes on top of vanilla's own scale, so the geometry lands exactly
-    // where the trim drew.
+    // TRIED: pulling nearer by scaling the modelview by 0.9995, past vanilla's 0.99975586. In the world that is
+    // a scale toward the camera, but the inventory's player preview is orthographic and its modelview is
+    // translated to z -11000 first, so the scale moved half the model away from the viewer and the trim glint
+    // only showed with the character turned one way. A polygon offset moves depth alone, under any projection.
+    // On top of vanilla's own scale, so the geometry lands exactly where the trim drew.
     //
-    // Units only, no slope factor: under the preview's orthographic projection the slope is huge on faces seen
-    // edge-on, and a -1 factor pulled the trim on the back of the armor through the body in front of it.
+    // TRIED: polygonOffset(-1, -10). The -1 factor scales with a face's depth slope, which under the
+    // inventory preview's orthographic projection is huge on faces seen edge-on, so the trim on the back of
+    // the armor came through the body in front of it. Units alone are a fixed step of the depth buffer's
+    // resolution: the cover and the trim glint are the trim's own triangles, so they still clear it, and
+    // nothing else moves.
     private static final float TRIM_OFFSET_UNITS = -10.0f;
     private static final float VANILLA_VIEW_OFFSET_SCALE = 0.99975586f;
     private static final RenderStateShard.LayeringStateShard TRIM_LIFT_LAYERING =
@@ -1484,7 +1490,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
             int phase = Math.max(ci, 0);
             // The shell glint writes NO depth, on any pack (COLOR_WRITE, set for every glint). Drawing late leaves it
             // nothing to prepass for, and writing nothing is what guarantees the shell renders exactly as it would
-            // with no glint on it. It is also half of why the lift below is safe.
+            // with no glint on it. It is also half of why the lift below is survivable now.
             //
             // CULL is what makes the lift below work, and the pair only works together. A lift was tried alone and
             // flickered: with NO_CULL the shell's near and far faces rasterise the same pixel and compete for the
@@ -1494,7 +1500,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
             // Opaque glint keeps NO_CULL.
             //
             // Translucent base surface (slime outer shell = entity_translucent), under a pack only. This flushes in
-            // the LINES bucket, AFTER the shell, so the shell can't paint over the glint and dim it. The cost
+            // the LINES bucket, AFTER the shell, so the shell can no longer paint over the glint and dim it. The cost
             // is the depth reference: the buffer now holds the shell's own depth at these pixels, and LEQUAL against
             // a coplanar surface lands at D+e and vanishes. That is exactly what the lift buys back. World occlusion
             // still comes free from this test, since terrain and bodies in front of the slime sit in the same
@@ -1505,10 +1511,11 @@ public final class CustomGlintRenderer extends RenderStateShard {
             // Complementary's FLICKERING_FIX gives the shell. See SHELL_GLINT_LIFT_SCALE for the pack's own code and
             // the arithmetic.
             //
-            // A lift is only safe because this RT writes no depth. With a depth write drawn in front of the shell,
-            // the shell fails its own LEQUAL against the lifted depth and disappears. Here the shell has already
-            // drawn and we write nothing, so the lift moves our own fragments and nothing else. Opaque glint keeps
-            // NO_LAYERING.
+            // A lift is only safe because this RT writes no depth. The shard version erased the shell precisely
+            // because it ran in OPAQUE_DECAL WITH a depth write, in FRONT of the shell, so the shell failed its own
+            // LEQUAL against our lifted depth. Here the shell has already drawn and we write nothing, so the lift
+            // moves our own fragments and nothing else. Never pair a lift with a depth write again. Opaque glint
+            // keeps NO_LAYERING.
             g = buildGlintRT(MOD_ID + ":custom_horse_armor_glint|" + key.hashCode(), key, layer, ci, mode,
                     lateForShaders ? CULL : NO_CULL,
                     lateForShaders ? LEQUAL_DEPTH_TEST : EQUAL_DEPTH_TEST,
@@ -1518,7 +1525,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
             BY_HORSE_ARMOR_GLINT.put(gk, g);
             // LINES is the last bucket the shader mod flushes, after the GENERAL_TRANSPARENT one the shell draws in,
             // so the glint lands on top of the shell rather than underneath it. That ordering is where the brightness
-            // comes from.
+            // comes from, and it replaces an OPAQUE_DECAL tag that bought a stable depth reference and paid in
+            // overdraw.
             if (lateForShaders) tagAsLateRenderForShaders(g.rt());
         }
         return g.use(frameColor);
