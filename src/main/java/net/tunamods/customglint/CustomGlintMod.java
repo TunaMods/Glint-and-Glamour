@@ -45,6 +45,7 @@ import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModComponents;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
+import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.loot.ModLootModifiers;
 import net.tunamods.customglint.module.menu.ModAttachments;
@@ -219,5 +220,6 @@ public class CustomGlintMod {
             PacketDistributor.sendToPlayer(player, new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
         }
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintGuide.giveOnFirstJoin(player);
     }
 }
