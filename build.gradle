@@ -136,6 +136,7 @@ minecraft {
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 repositories {
+    mavenCentral()
     maven {
         name = "Blamejared Maven"
         url = "https://maven.blamejared.com"
@@ -153,6 +154,10 @@ mixin {
     config 'custom_glint.mixins.json'
 }
 
+configurations {
+    mixinExtrasForge { transitive = false }
+}
+
 dependencies {
     // Specify the version of Minecraft to use.
     // Any artifact can be supplied so long as it has a "userdev" classifier artifact and is a compatible patcher artifact.
@@ -161,6 +166,12 @@ dependencies {
     // then special handling is done to allow a setup of a vanilla dependency without the use of an external repository.
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    // MixinExtras, for @WrapOperation: unlike @Redirect it chains with other mods hooking the same call.
+    // Forge 47 doesn't ship it, so the forge jar is nested into both jars below (FML keeps the newest copy).
+    compileOnly annotationProcessor("io.github.llamalad7:mixinextras-common:${mixinextras_version}")
+    runtimeOnly "io.github.llamalad7:mixinextras-forge:${mixinextras_version}"
+    mixinExtrasForge "io.github.llamalad7:mixinextras-forge:${mixinextras_version}"
 
     compileOnly fg.deobf("mezz.jei:jei-1.20.1-common-api:${jei_version}")
     compileOnly fg.deobf("mezz.jei:jei-1.20.1-forge-api:${jei_version}")
@@ -207,6 +218,35 @@ tasks.named('processResources', ProcessResources).configure {
 // --------------------------------------------------------------------------------------------
 
 def apiJarName = "glint-and-glamour-api-${mod_version}.jar"
+def mixinExtrasJarName = "mixinextras-forge-${mixinextras_version}.jar"
+
+// The jarjar entry for the nested MixinExtras, shared by both jars' metadata.json.
+def mixinExtrasJarJarEntry = """    {
+      "identifier": { "group": "io.github.llamalad7", "artifact": "mixinextras-forge" },
+      "version": { "range": "[${mixinextras_version},)", "artifactVersion": "${mixinextras_version}" },
+      "path": "META-INF/jarjar/${mixinExtrasJarName}",
+      "isObfuscated": false
+    }"""
+
+// Stage MixinExtras plus a metadata.json naming only it, for the api jar's META-INF/jarjar.
+tasks.register('stageMixinExtrasInApiJar') {
+    inputs.files(configurations.mixinExtrasForge)
+    def stageDir = file("${buildDir}/jarjar-stage-api/META-INF/jarjar")
+    outputs.dir stageDir
+    doLast {
+        stageDir.mkdirs()
+        copy {
+            from configurations.mixinExtrasForge
+            into stageDir
+            rename '.+', mixinExtrasJarName
+        }
+        new File(stageDir, 'metadata.json').text = """{
+  "jars": [
+${mixinExtrasJarJarEntry}
+  ]
+}"""
+    }
+}
 
 tasks.register('apiJar', Jar) {
     archiveBaseName = 'glint-and-glamour-api'
@@ -216,7 +256,8 @@ tasks.register('apiJar', Jar) {
     // coordinate stays the bare version.
     archiveVersion = "${mod_version}-${minecraft_version}"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    dependsOn 'classes', 'processResources'
+    dependsOn 'classes', 'processResources', 'stageMixinExtrasInApiJar'
+    from "${buildDir}/jarjar-stage-api"
 
     from(sourceSets.main.output) {
         include 'net/tunamods/customglint/common/**'
@@ -275,6 +316,7 @@ tasks.register('stageApiInFullJar') {
     // as the stage dir exists, meaning an api-source change rebuilds apiJar but the full jar keeps
     // bundling the PREVIOUS build's nested api jar (a NoSuchMethodError on any new api method).
     inputs.files(apiJar.archiveFile)
+    inputs.files(configurations.mixinExtrasForge)
     inputs.property('apiJarName', apiJarName)
     inputs.property('modVersion', mod_version)
     def jarjarDir = file("${buildDir}/jarjar-stage/META-INF/jarjar")
@@ -286,6 +328,11 @@ tasks.register('stageApiInFullJar') {
             into jarjarDir
             rename '.+', apiJarName
         }
+        copy {
+            from configurations.mixinExtrasForge
+            into jarjarDir
+            rename '.+', mixinExtrasJarName
+        }
         new File(jarjarDir, 'metadata.json').text = groovy.json.JsonOutput.prettyPrint("""{
   "jars": [
     {
@@ -293,7 +340,8 @@ tasks.register('stageApiInFullJar') {
       "version": { "range": "[${mod_version},${(mod_version.tokenize(".")[0] as int) + 1}.0)", "artifactVersion": "${mod_version}" },
       "path": "META-INF/jarjar/${apiJarName}",
       "isObfuscated": false
-    }
+    },
+${mixinExtrasJarJarEntry}
   ]
 }""")
     }
