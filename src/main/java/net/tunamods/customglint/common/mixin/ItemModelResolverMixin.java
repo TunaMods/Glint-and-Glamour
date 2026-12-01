@@ -9,12 +9,10 @@ import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CgGlintHolder;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.Arrays;
 
 /**
  * Attaches the top item's glint {@link CustomGlint.Data} to its {@link ItemStackRenderState} when the
@@ -59,24 +57,8 @@ public class ItemModelResolverMixin {
         // share one cached slot. Without this, giving a glinted item freezes the editor preview on
         // that config. Fold the glint config into the identity so each distinct look gets its own slot.
         if (glint != null || glowing) {
-            output.appendModelIdentityElement(cg_identity(glint, glowing, glowColors, state.glowSpeed(), state.glowInterp()));
+            // The state itself: an immutable record with value equality, so equal looks share a slot.
+            output.appendModelIdentityElement(state);
         }
-    }
-
-    @Unique
-    private static String cg_identity(CustomGlint.Data glint, boolean glowing, int[] glowColors,
-            float glowSpeed, boolean glowInterp) {
-        StringBuilder sb = new StringBuilder("customglint:");
-        if (glint != null) {
-            for (CustomGlint.Layer l : glint.layers()) {
-                sb.append(l.design()).append('@').append(l.speed()).append(',')
-                  .append(l.interpolate()).append(',').append(l.patternScale()).append(',')
-                  .append(l.simultaneous()).append(',').append(l.scrollDir()).append(',').append(l.scrollOffset())
-                  .append(Arrays.toString(l.colors())).append(';');
-            }
-        }
-        sb.append("glow=").append(glowing).append(Arrays.toString(glowColors))
-          .append(',').append(glowSpeed).append(',').append(glowInterp);
-        return sb.toString();
     }
 }
