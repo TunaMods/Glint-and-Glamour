@@ -132,7 +132,7 @@ public final class ArtifactGlint {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void submit(SubmitNodeCollector collector, Model model, Object state, PoseStack pose,
             RenderType rt, int light, int argb) {
-        int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb;
-        collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, color, null, 0, null);
+        // Alpha as given, see ItemGlintFoil.flush.
+        collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, argb, null, 0, null);
     }
 }
