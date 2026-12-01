@@ -813,6 +813,9 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         List<CraftingRecipe> trimPowderDisplays = new ArrayList<>();
         trimPowderDisplays.add(new TrimPowderDisplay());
         registration.addRecipes(RecipeTypes.CRAFTING, wrapCrafting(trimPowderDisplays));
+
+        registration.addIngredientInfo(new ItemStack(ModItems.GLINT_GUIDE.get()), VanillaTypes.ITEM_STACK,
+            Component.literal("Every player gets one the first time they join a world. Right-click to read it. Craft any Glint or Glow Trim with a Book for another."));
     }
 
     // JEI 19 takes RecipeHolder<T> rather than bare recipes. Our display recipes are synthetic

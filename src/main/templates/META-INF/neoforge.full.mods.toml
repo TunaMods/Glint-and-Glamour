@@ -31,6 +31,7 @@ displayName="${mod_name}"
 logoFile="customglint.png"
 logoBlur=false
 authors="${mod_authors}"
+credits="Glint Bag, Trim Powder and Glint Guide icons by Malcolm Riley (github.com/malcolmriley/unused-textures), CC BY 4.0. See CREDITS.txt."
 description='''${mod_description}'''
 
 # customglint_api is resolved at runtime from the nested jar in META-INF/jarjar/.

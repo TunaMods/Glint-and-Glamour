@@ -39,6 +39,7 @@ modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 authors="${mod_authors}"
+credits="Glint Bag, Trim Powder and Glint Guide icons by Malcolm Riley (github.com/malcolmriley/unused-textures), CC BY 4.0. See CREDITS.txt."
 description='''${mod_description}'''
 
 # --- Dependencies for the API mod ---

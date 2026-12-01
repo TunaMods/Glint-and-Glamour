@@ -40,6 +40,7 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.ModConfigPaths;
+import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.advancement.EightByEightTrimTrigger;
 import net.tunamods.customglint.module.advancement.ModTriggers;
@@ -231,5 +232,6 @@ public class CustomGlintMod {
             PacketDistributor.sendToPlayer(player, new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
         }
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintGuide.giveOnFirstJoin(player);
     }
 }

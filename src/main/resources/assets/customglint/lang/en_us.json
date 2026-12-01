@@ -211,5 +211,6 @@
   "customglint.configuration.entityGlowOutlines": "Entity glow outlines",
   "customglint.configuration.entityGlowOutlines.tooltip": "Show the glowing outline on mobs and players. Turn off for extra FPS on weak hardware. Glints and glow colors are unaffected.",
   "customglint.configuration.itemGlowOutlines": "Item glow outlines",
-  "customglint.configuration.itemGlowOutlines.tooltip": "Show the glowing outline on dropped and held items."
+  "customglint.configuration.itemGlowOutlines.tooltip": "Show the glowing outline on dropped and held items.",
+  "item.customglint.glint_guide": "Glint Guide"
 }
