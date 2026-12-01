@@ -298,11 +298,14 @@ public class ItemRendererMixin {
         return new float[]{ m.m30(), m.m31(), m.m32(), sx * 0.5f, texRes };
     }
 
+    // One per thread rather than one per glowing item per frame; each bucket reseeds it below anyway.
+    private static final ThreadLocal<RandomSource> CG_QUAD_RANDOM = ThreadLocal.withInitial(RandomSource::create);
+
     /** Every baked quad of {@code model} (all directions + the general bucket), so the silhouette traces
      *  the item's full real shape including the 1/16 extrusion rim. */
     private static List<BakedQuad> cg_collectQuads(BakedModel model) {
         List<BakedQuad> out = new ArrayList<>();
-        RandomSource random = RandomSource.create();
+        RandomSource random = CG_QUAD_RANDOM.get();
         // Fixed seed per bucket: vanilla getQuads seeds the same way, so quad selection stays deterministic.
         try {
             for (Direction dir : Direction.values()) {

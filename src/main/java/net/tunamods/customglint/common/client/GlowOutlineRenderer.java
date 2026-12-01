@@ -657,6 +657,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
      *  per-icon clip survives this drain running after the screen's scissor was popped. */
     public static void drainGui() { guarded("drainGui", GlowOutlineRenderer::drainGuiUnguarded); }
 
+    // The scissor drainGuiUnguarded found, restored in its finally. Not reentrant: GUI drains never nest.
+    private static final int[] PREV_SCISSOR = new int[4];
+
     private static void drainGuiUnguarded() {
         if (guiJobs.isEmpty() && modelGuiJobs.isEmpty()) return;
         if (silhouetteShader == null || compositeShader == null) { guiJobs.clear(); modelGuiJobs.clear(); return; }
@@ -669,7 +672,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // drew); the live scissor here is no longer the icon's clip, since this drain runs once per GUI
         // context after the screen popped its scissor. Read BEFORE the try so the finally can restore it.
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
-        int[] prevBox = new int[4];
+        int[] prevBox = PREV_SCISSOR;
         if (prevScissor) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevBox);
 
         snapshotAmbientState();
@@ -938,8 +941,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static void addWorldBox(RenderTarget main, int category, int id) {
         float d = computeDist();
         float scale = computeScale(d);
-        int[] box = computeScissor(main.width, main.height, ringRadius(CAT_THICKNESS[category], scale));
-        if (box != null) {
+        int[] box = SCISSOR_SCRATCH;
+        if (computeScissor(main.width, main.height, ringRadius(CAT_THICKNESS[category], scale), box)) {
             itemBoxes.add(new Box(box[0], box[1], box[2], box[3], scale, id, d, 0, 1.0f, CAT_THICKNESS[category]));
         }
     }
@@ -1071,17 +1074,21 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.defaultBlendFunc();
     }
 
-    /** Padded screen-space scissor box (GL bottom-left origin, px) from the per-vertex {@link #screenBox}.
-     *  Returns null when nothing projected in front of the camera. */
-    private static int[] computeScissor(int width, int height, int searchRadius) {
-        if (screenBox[0] > screenBox[2]) return null;
+    // Render thread only. computeScissor writes here; the Box copies it out at once.
+    private static final int[] SCISSOR_SCRATCH = new int[4];
+
+    /** Padded screen-space scissor box (GL bottom-left origin, px) from the per-vertex {@link #screenBox}, written
+     *  into {@code out} as x, y, w, h. False when nothing projected in front of the camera. */
+    private static boolean computeScissor(int width, int height, int searchRadius, int[] out) {
+        if (screenBox[0] > screenBox[2]) return false;
         int pad = searchRadius + SCISSOR_MARGIN;
         int x0 = Math.max(0,     (int) Math.floor(screenBox[0]) - pad);
         int y0 = Math.max(0,     (int) Math.floor(screenBox[1]) - pad);
         int x1 = Math.min(width, (int) Math.ceil(screenBox[2])  + pad);
         int y1 = Math.min(height,(int) Math.ceil(screenBox[3])  + pad);
-        if (x1 <= x0 || y1 <= y0) return null;
-        return new int[]{ x0, y0, x1 - x0, y1 - y0 };
+        if (x1 <= x0 || y1 <= y0) return false;
+        out[0] = x0; out[1] = y0; out[2] = x1 - x0; out[3] = y1 - y0;
+        return true;
     }
 
     /** GUI variant of {@link #computeScissor}. {@code anchor} (from {@code ItemRendererMixin#cg_guiAnchor})
