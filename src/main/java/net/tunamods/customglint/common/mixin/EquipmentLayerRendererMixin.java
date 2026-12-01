@@ -164,8 +164,8 @@ public class EquipmentLayerRendererMixin {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void cg_submit(SubmitNodeCollector collector, Model model, Object state, PoseStack poseStack,
             RenderType rt, int lightCoords, int argb) {
-        int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb;
+        // Alpha as given, as on every glint path: a color's alpha scales its brightness, so 0 is invisible.
         collector.submitModel(model, state, poseStack, rt, lightCoords, OverlayTexture.NO_OVERLAY,
-                color, null, 0, null);
+                argb, null, 0, null);
     }
 }

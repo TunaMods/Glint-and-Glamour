@@ -1590,7 +1590,8 @@ public final class EntityGlintRender {
             int layerIdx, int colorIdx, int argb) {
         RenderType rt = CustomGlintRenderer.forBlockGlint(glint, layerIdx, colorIdx);
         if (rt == null) return;
-        final int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb; // A=0 from a non-editor source → opaque
+        // Alpha as given, as on every glint path: a color's alpha scales its brightness, so 0 is invisible.
+        final int color = argb;
         collector.submitCustomGeometry(poseStack, rt, (pose, buffer) -> {
             QuadInstance qi = new QuadInstance();
             qi.setColor(color);
