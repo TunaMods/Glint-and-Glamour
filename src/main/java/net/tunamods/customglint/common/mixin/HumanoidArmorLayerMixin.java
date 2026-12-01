@@ -3,17 +3,22 @@ package net.tunamods.customglint.common.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.armortrim.ArmorTrim;
 import net.minecraftforge.client.ForgeHooksClient;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
@@ -24,6 +29,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -56,43 +62,47 @@ public class HumanoidArmorLayerMixin {
             PoseStack poseStack, MultiBufferSource buffer,
             LivingEntity entity, EquipmentSlot slot, int packedLight, HumanoidModel model) {
         ItemStack stack = entity.getItemBySlot(slot);
-        if (stack.isEmpty() || !(stack.getItem() instanceof ArmorItem)) return;
+        if (stack.isEmpty() || !(stack.getItem() instanceof ArmorItem armor)) return;
+        // Vanilla draws nothing for a piece outside its own slot (a chestplate /item-replaced onto the head), so
+        // there is no armor for a glint, trim cover or glow ring to sit on.
+        if (armor.getEquipmentSlot() != slot) return;
         CustomGlint.Data glint = CustomGlint.readCached(stack);
+        CustomGlint.Data trimGlint = CustomGlint.readTrimCached(stack);
         boolean glowing = CustomGlint.isGlowing(stack);
-        if (glint == null && !glowing) return;
+        if (glint == null && trimGlint == null && !glowing) return;
 
         Model rendererModel = ForgeHooksClient.getArmorModel(entity, stack, slot, model);
         // A modded IClientItemExtensions.getArmorModel override may return null; fall back to the vanilla
         // model rather than NPE on the render thread at renderToBuffer / captureModelSilhouette below.
         if (rendererModel == null) rendererModel = model;
-        if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
 
-            List<VertexConsumer> list = new ArrayList<>();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                    continue;
-                }
-                int[] colors = layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        CustomGlintRenderer.fillPremul(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                        if (rt != null) list.add(buffer.getBuffer(rt));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    CustomGlintRenderer.fillPremul(buf, color);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            }
-            if (!list.isEmpty()) {
-                VertexConsumer combined = list.size() == 1 ? list.get(0) : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-                rendererModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
+        // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a
+        // trim glint goes on that cover alone.
+        TextureAtlasSprite trimSprite = (glint != null || trimGlint != null) && !CustomGlintRenderer.isInShadowPass()
+                ? trimSprite(entity, stack, armor, slot) : null;
+        boolean late = trimSprite != null && CustomGlintRenderer.isShaderPackActive();
+        // Through the entity glint wrapper, so a wearer with a glint of its own still gets the flushes below. Our
+        // types and the trims sheet pass that wrapper straight through to this source.
+        MultiBufferSource.BufferSource batched =
+                EntityGlintRender.unwrap(buffer) instanceof MultiBufferSource.BufferSource bs ? bs : null;
+        if (glint != null) {
+            List<RenderType> drawn = drawGlint(glint, false, late, buffer, poseStack, packedLight, rendererModel);
+            // This glint waits in fixed buffers until the entity batch ends; it has to be down before the cover.
+            if (trimSprite != null && batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
+        }
+        if (trimSprite != null) {
+            RenderType cover = CustomGlintRenderer.forTrimCover();
+            // Vanilla's trim waits in its fixed buffer too; the cover has to land over it, not under it.
+            if (batched != null) batched.endBatch(Sheets.armorTrimsSheet());
+            rendererModel.renderToBuffer(poseStack, trimSprite.wrap(buffer.getBuffer(cover)), packedLight,
+                    OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
+            if (batched != null) batched.endBatch(cover);
+            if (trimGlint != null) {
+                List<RenderType> drawn = drawGlint(trimGlint, true, true, buffer, poseStack, packedLight, rendererModel);
+                // Drawn now, under the same state as the cover its EQUAL test matches. First Person Model draws the
+                // local player outside the entity loop (at a checkPoseStack call in renderLevel), and a trim glint
+                // left for the batch flush never showed on that player.
+                if (batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
             }
         }
 
@@ -111,6 +121,62 @@ public class HumanoidArmorLayerMixin {
                         CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
             }
         }
+    }
+
+    // Returns the render types it drew into, so a caller can flush them.
+    private static List<RenderType> drawGlint(CustomGlint.Data glint, boolean trim, boolean late, MultiBufferSource buffer,
+            PoseStack poseStack, int packedLight, Model rendererModel) {
+        CustomGlint.Layer[] layers = glint.layers();
+        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
+        List<RenderType> types = new ArrayList<>();
+        List<VertexConsumer> list = new ArrayList<>();
+        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+            if (CustomGlint.isChromatic(layers[layerIdx])) {
+                RenderType crt = trim ? CustomGlintRenderer.forChromaticTrimGlint(glint, layerIdx)
+                        : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx, late);
+                if (crt != null) {
+                    types.add(crt);
+                    list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
+                }
+                continue;
+            }
+            int[] colors = layers[layerIdx].colors();
+            if (layers[layerIdx].simultaneous()) {
+                for (int i = 0; i < colors.length; i++) {
+                    CustomGlintRenderer.fillPremul(buf, colors[i]);
+                    RenderType rt = trim ? CustomGlintRenderer.forTrimGlint(glint, layerIdx, buf, i)
+                            : CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i, late);
+                    if (rt != null) {
+                        types.add(rt);
+                        list.add(buffer.getBuffer(rt));
+                    }
+                }
+            } else {
+                CustomGlintRenderer.fillPremul(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
+                RenderType rt = trim ? CustomGlintRenderer.forTrimGlint(glint, layerIdx, buf, 0)
+                        : CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0, late);
+                if (rt != null) {
+                    types.add(rt);
+                    list.add(buffer.getBuffer(rt));
+                }
+            }
+        }
+        if (list.isEmpty()) return types;
+        VertexConsumer combined = list.size() == 1 ? list.get(0) : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+        rendererModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
+        return types;
+    }
+
+    // The sprite vanilla's renderTrim draws this piece's trim with, or null when it has no trim. Leggings use
+    // the inner texture, as in HumanoidArmorLayer.usesInnerModel. A missing sprite is fully opaque and would
+    // mask the whole piece, so it counts as no trim.
+    @Nullable
+    private static TextureAtlasSprite trimSprite(LivingEntity entity, ItemStack stack, ArmorItem armor, EquipmentSlot slot) {
+        ArmorTrim trim = ArmorTrim.getTrim(entity.level().registryAccess(), stack).orElse(null);
+        if (trim == null) return null;
+        ResourceLocation tex = slot == EquipmentSlot.LEGS ? trim.innerTexture(armor.getMaterial()) : trim.outerTexture(armor.getMaterial());
+        TextureAtlasSprite sprite = Minecraft.getInstance().getModelManager().getAtlas(Sheets.ARMOR_TRIMS_SHEET).getSprite(tex);
+        return MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name()) ? null : sprite;
     }
 
 }

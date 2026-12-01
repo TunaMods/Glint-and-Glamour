@@ -322,6 +322,9 @@ public final class CustomGlint {
     // NBT
 
     private static final String TAG              = MOD_ID;
+    // The glint on an armor piece's vanilla trim, apart from the piece's own glint. Same inner format as TAG,
+    // under its own root key so writing, removing or counting the piece's glint never touches it.
+    private static final String TRIM_TAG         = MOD_ID + "_trim";
     private static final String LAYERS_KEY       = "layers";
     private static final String GLOWING_KEY      = "glowing";
     private static final String GLOW_COLORS_KEY  = "glowColors";
@@ -362,16 +365,16 @@ public final class CustomGlint {
      *  glint is never written into NBT, copied by a recipe, or counted by the Glint Table. */
     @Nullable
     public static Data readCached(ItemStack stack) {
-        Data own = readCachedNbt(stack);
+        Data own = readCachedNbt(stack, TAG);
         return own != null ? own : getItemGlint(stack.getItem());
     }
 
     @Nullable
-    private static Data readCachedNbt(ItemStack stack) {
+    private static Data readCachedNbt(ItemStack stack, String key) {
         if (!stack.hasTag()) return null;
         CompoundTag root = stack.getTag();
-        if (!root.contains(TAG)) return null;
-        CompoundTag sub = root.getCompound(TAG); // existing nested instance, no allocation when present
+        if (!root.contains(key)) return null;
+        CompoundTag sub = root.getCompound(key); // existing nested instance, no allocation when present
         WeakHashMap<CompoundTag, Data> cache = DATA_CACHE.get();
         Data hit = cache.get(sub);
         if (hit != null) return hit;
@@ -498,6 +501,30 @@ public final class CustomGlint {
 
     public static void remove(ItemStack stack) {
         if (stack.hasTag()) stack.getTag().remove(TAG);
+    }
+
+    // Trim glint
+    // Drawn only on the texels of the piece's vanilla armor trim, and the piece's own glint stays off them.
+    // Does nothing on a piece with no trim.
+    @Nullable
+    public static Data readTrim(ItemStack stack) {
+        if (!stack.hasTag() || !stack.getTag().contains(TRIM_TAG)) return null;
+        return readInner(stack.getTag().getCompound(TRIM_TAG));
+    }
+    @Nullable
+    public static Data readTrimCached(ItemStack stack) {
+        return readCachedNbt(stack, TRIM_TAG);
+    }
+    public static boolean hasTrim(ItemStack stack) {
+        return stack.hasTag() && stack.getTag().contains(TRIM_TAG);
+    }
+    public static void writeTrim(ItemStack stack, Layer[] layers) {
+        if (layers == null || layers.length == 0) { removeTrim(stack); return; }
+        layers = carryChromaticSeeds(layers, readTrim(stack));
+        stack.getOrCreateTag().put(TRIM_TAG, toTag(layers));
+    }
+    public static void removeTrim(ItemStack stack) {
+        if (stack.hasTag()) stack.getTag().remove(TRIM_TAG);
     }
 
     /** The stack's {@code customglint} sub-tag if present, else null. Read side of the glow accessors. This does
