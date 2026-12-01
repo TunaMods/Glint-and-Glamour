@@ -134,11 +134,29 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                         uTargetId       = shader.getUniform("TargetId");
                         uGuiMode        = shader.getUniform("GuiMode");
                         uEdgeBleed      = shader.getUniform("EdgeBleed");
+                        uUseRowScan     = shader.getUniform("UseRowScan");
                     });
         } catch (Exception e) {
             LOGGER.error("[customglint] failed to register glow-outline shaders", e);
         }
+        // Its own try, since the composite runs without it, scanning its full kernel everywhere.
+        rowScanShader = null;
+        try {
+            event.registerShader(
+                    new ShaderInstance(event.getResourceProvider(), CustomGlint.res("glow_rowscan"),
+                            DefaultVertexFormat.POSITION_TEX),
+                    shader -> {
+                        rowScanShader = shader;
+                        uRowSearchRadius = shader.getUniform("SearchRadius");
+                        uRowTargetId     = shader.getUniform("TargetId");
+                    });
+        } catch (Exception e) {
+            LOGGER.error("[customglint] failed to register the glow row-scan shader", e);
+        }
     }
+
+    private static ShaderInstance rowScanShader;
+    private static Uniform uUseRowScan, uRowSearchRadius, uRowTargetId;
 
     // ── Offscreen mask target ──────────────────────────────────────────────────
 
@@ -173,9 +191,26 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return t;
     }
 
+    // glow_rowscan's output, read by the composite's early-out. Same size as the mask, so a texel offset means
+    // the same pixel in both.
+    private static TextureTarget rowTarget;
+
+    private static void ensureRowTarget(int width, int height) {
+        if (rowTarget != null && (rowTarget.width != width || rowTarget.height != height)) {
+            rowTarget.destroyBuffers();
+            rowTarget = null;
+        }
+        if (rowTarget == null) {
+            rowTarget = new TextureTarget(width, height, false, Minecraft.ON_OSX);
+            rowTarget.setClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+            rowTarget.setFilterMode(GL11.GL_NEAREST);
+        }
+    }
+
     /** Released on resource reload (registered via CustomGlintRenderer.additionalReloadCleanup). */
     public static void release() {
         if (maskTarget != null) { maskTarget.destroyBuffers(); maskTarget = null; }
+        if (rowTarget != null) { rowTarget.destroyBuffers(); rowTarget = null; }
         if (worldDeferredMask != null) { worldDeferredMask.destroyBuffers(); worldDeferredMask = null; }
         if (chromaticTarget != null) { chromaticTarget.destroyBuffers(); chromaticTarget = null; }
         texSilhouetteRTs.clear();
@@ -613,6 +648,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             // A half-built batch can't be flushed; the next frame starts a fresh one.
         }
         RenderSystem.setShaderTexture(1, 0);
+        if (compositeMain != null) { // a composite threw before compositeEnd handed unit 2 back
+            RenderSystem.setShaderTexture(2, savedUnit2);
+            compositeMain = null;
+        }
         RenderSystem.disableScissor();
         RenderSystem.colorMask(true, true, true, true);
         RenderSystem.depthMask(true);
@@ -1228,6 +1267,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
      *  linearises ring-occlusion depth with the world projection. Ignored when {@code ringOcclusion} is off. */
     private static void compositeBegin(RenderTarget main, boolean ringOcclusion, boolean guiMode,
                                        float projA, float projB, TextureTarget mask, int edgeBleed) {
+        // Before main is bound, because creating a target ends by binding framebuffer 0.
+        if (rowScanShader != null) ensureRowTarget(main.width, main.height);
+        compositeMain = main;
+        savedUnit2 = RenderSystem.getShaderTexture(2);
         main.bindWrite(true);
         RenderSystem.disableDepthTest();
         RenderSystem.depthMask(false);
@@ -1256,10 +1299,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     /** One scissored composite pass ringing a single outline id ({@code targetId}), scanning
      *  {@code searchRadius} texels. */
     private static void compositePass(Box box, float thicknessScale, int targetId, int searchRadius) {
+        boolean rowScan = box != null && rowScan(box, targetId, searchRadius);
         if (box != null) RenderSystem.enableScissor(box.x, box.y, box.w, box.h);
         if (uSearchRadius != null) uSearchRadius.set(searchRadius);
         if (uThicknessScale != null) uThicknessScale.set(thicknessScale);
         if (uTargetId != null) uTargetId.set(targetId);
+        if (uUseRowScan != null) uUseRowScan.set(rowScan ? 1 : 0);
         // Scale the inward edge-bleed by the SAME per-object distance factor as the rest of the ring, so the
         // gap-closing bleed thins out with distance instead of staying a fixed texel and reading as a fatter
         // ring on a small far object. (The hairline gap it closes is invisible at distance anyway.)
@@ -1281,8 +1326,41 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         BufferUploader.drawWithShader(bb.buildOrThrow());
     }
 
+    // Estimates, not measured. Below this radius an empty pixel's full kernel is about as cheap as the row scan,
+    // and below this area the scan's two framebuffer switches likely cost more than its saved taps.
+    private static final int ROW_SCAN_MIN_RADIUS = 3;
+    private static final int ROW_SCAN_MIN_AREA = 64 * 64;
+
+    // The composite pass's main target, and the texture unit 2 binding it found, handed back in compositeEnd.
+    private static RenderTarget compositeMain;
+    private static int savedUnit2;
+
+    // Covers the rows the composite's kernel reaches above and below the box too, and leaves Sampler0 (the mask)
+    // where compositeBegin bound it. False when skipped.
+    private static boolean rowScan(Box box, int targetId, int searchRadius) {
+        if (rowScanShader == null || rowTarget == null || compositeMain == null) return false;
+        if (searchRadius < ROW_SCAN_MIN_RADIUS || box.w * box.h < ROW_SCAN_MIN_AREA) return false;
+        int y0 = Math.max(0, box.y - searchRadius);
+        int y1 = Math.min(rowTarget.height, box.y + box.h + searchRadius);
+        if (y1 <= y0) return false;
+        rowTarget.bindWrite(false);
+        RenderSystem.setShader(() -> rowScanShader);
+        if (uRowSearchRadius != null) uRowSearchRadius.set(searchRadius);
+        if (uRowTargetId != null) uRowTargetId.set(targetId);
+        RenderSystem.enableScissor(box.x, y0, box.w, y1 - y0);
+        drawFullscreenQuad();
+        RenderSystem.disableScissor();
+        compositeMain.bindWrite(false);
+        RenderSystem.setShader(() -> compositeShader);
+        RenderSystem.setShaderTexture(2, rowTarget.getColorTextureId());
+        return true;
+    }
+
     /** Restore render state after a run of {@link #compositePass} calls. */
     private static void compositeEnd() {
+        RenderSystem.setShaderTexture(2, savedUnit2);
+        if (uUseRowScan != null) uUseRowScan.set(0);
+        compositeMain = null;
         RenderSystem.setShaderTexture(1, 0); // don't leak the mask depth binding to later rendering
         RenderSystem.depthMask(true);
         RenderSystem.enableDepthTest();
