@@ -24,6 +24,10 @@ in float viewDist;
 in vec4 screenPos;
 
 out vec4 fragColor;
+#ifdef TRIM_MASK
+uniform sampler2D TrimSampler; // the armor trim atlas, see glint_color.fsh
+in vec2 trimCoord;
+#endif
 
 // Occlusion tolerance in BLOCKS of linear view distance (distance-independent, unlike a window-depth
 // epsilon). This is the TIGHT variant, for OPAQUE entity-surface layers (sheep wool, saddle, clothing) and
@@ -42,6 +46,14 @@ const float MIN_BIAS = 0.015;
 const float SLOPE_BIAS = 0.6;
 
 void main() {
+#ifdef TRIM_MASK
+    bool onTrim = texture(TrimSampler, trimCoord).a >= 0.1;
+#if TRIM_MASK == 1
+    if (onTrim) discard;
+#else
+    if (!onTrim) discard;
+#endif
+#endif
     // Cutout: the in-phase glint got its silhouette from the EQUAL depth test (the surface only wrote depth
     // on opaque texels). The post-Iris re-render must alpha-test the model/atlas texture itself, so a
     // rectangular mesh (elytra wing, item sprite quad) rings only its real shape. White dummy => alpha 1.

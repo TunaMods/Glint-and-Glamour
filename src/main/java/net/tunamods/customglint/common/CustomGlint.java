@@ -394,6 +394,24 @@ public final class CustomGlint {
         else stack.set(CustomGlintComponents.GLINT.get(), state);
     }
 
+    // Trim glint
+    // Drawn only on the texels of the piece's vanilla armor trim, and the piece's own glint stays off them.
+    // Does nothing on a piece with no trim. Never filled in from a type-wide glint.
+    @Nullable
+    public static Data readTrim(ItemStack stack) {
+        return stack.isEmpty() ? null : stack.get(CustomGlintComponents.TRIM_GLINT.get());
+    }
+    public static boolean hasTrim(ItemStack stack) {
+        return readTrim(stack) != null;
+    }
+    public static void writeTrim(ItemStack stack, Layer[] layers) {
+        if (layers == null || layers.length == 0) { removeTrim(stack); return; }
+        stack.set(CustomGlintComponents.TRIM_GLINT.get(), new Data(layers.clone()));
+    }
+    public static void removeTrim(ItemStack stack) {
+        stack.remove(CustomGlintComponents.TRIM_GLINT.get());
+    }
+
     /** The stack's full glint state (never null; {@link GlintState#EMPTY} when none). This is the
      *  component-era transfer primitive: {@code GlintState} is an immutable value, so copying it to
      *  another holder ({@link #writeState} / {@link #writeEntityState}) needs no serialization. Prefer

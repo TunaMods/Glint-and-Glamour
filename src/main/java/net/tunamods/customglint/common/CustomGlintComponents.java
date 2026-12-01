@@ -2,6 +2,7 @@ package net.tunamods.customglint.common;
 
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -33,6 +34,13 @@ public final class CustomGlintComponents {
             DATA_COMPONENTS.registerComponentType("glint", b -> b
                     .persistent(GlintState.CODEC)
                     .networkSynchronized(GlintState.STREAM_CODEC));
+
+    // The glint on an armor piece's vanilla trim, apart from the piece's own glint, so writing, removing or
+    // counting the piece's glint never touches it.
+    public static final Supplier<DataComponentType<CustomGlint.Data>> TRIM_GLINT =
+            DATA_COMPONENTS.registerComponentType("trim_glint", b -> b
+                    .persistent(CustomGlint.Data.CODEC)
+                    .networkSynchronized(ByteBufCodecs.fromCodec(CustomGlint.Data.CODEC)));
 
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
             DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, MOD_ID);

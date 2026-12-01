@@ -18,6 +18,11 @@ out float sphericalVertexDistance;
 out float cylindricalVertexDistance;
 out vec2 texCoord0;
 out vec4 vertexColor;
+#ifdef TRIM_MASK
+// This vertex on the trim atlas: the model UV mapped into the trim sprite's rect, as TextureAtlasSprite.wrap
+// maps it (rect = {u0, v0, u1 - u0, v1 - v0} in TextureMat m03/m13/m22/m32, see GlintPipelines.withTrimRect).
+out vec2 trimCoord;
+#endif
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
@@ -26,4 +31,7 @@ void main() {
     cylindricalVertexDistance = fog_cylindrical_distance(Position);
     texCoord0 = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
     vertexColor = Color;
+#ifdef TRIM_MASK
+    trimCoord = vec2(TextureMat[0][3], TextureMat[1][3]) + UV0 * vec2(TextureMat[2][2], TextureMat[3][2]);
+#endif
 }

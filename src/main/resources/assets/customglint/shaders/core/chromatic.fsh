@@ -22,6 +22,10 @@ in float vMorph;
 in float vCount;
 
 out vec4 fragColor;
+#ifdef TRIM_MASK
+uniform sampler2D TrimSampler; // the armor trim atlas, see glint_color.fsh
+in vec2 trimCoord;
+#endif
 
 const float DENSITY = 14.0; // noise cells across one UV unit — global chromatic fineness knob (keep in sync
                             // with chromatic_overlay/chromatic_block/gui_chromatic so armor/item/GUI match)
@@ -76,6 +80,14 @@ vec3 cgChroma(int n, float n1, float n2, float t) {
 }
 
 void main() {
+#ifdef TRIM_MASK
+    bool onTrim = texture(TrimSampler, trimCoord).a >= 0.1;
+#if TRIM_MASK == 1
+    if (onTrim) discard;
+#else
+    if (!onTrim) discard;
+#endif
+#endif
     float t = GameTime * 5000.0 * max(0.05, vMorph); // GameTime wraps 0..1 over a MC day; scale to a flow rate (× speed)
     vec2 uv = noiseCoord * DENSITY;
     vec2 so = vec2(vSeed * 3.1, vSeed * 6.7);        // seed decorrelates the whole pattern per trim

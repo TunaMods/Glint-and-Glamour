@@ -26,6 +26,9 @@ out float vMorph;
 out float vCount;
 out float viewDist;
 out vec4 screenPos;
+#ifdef TRIM_MASK
+out vec2 trimCoord; // see glint_color.vsh
+#endif
 
 void main() {
     vec4 viewPos = ModelViewMat * vec4(Position, 1.0);
@@ -41,4 +44,7 @@ void main() {
     vCount = TextureMat[2][1];
     viewDist = -viewPos.z;
     screenPos = gl_Position;
+#ifdef TRIM_MASK
+    trimCoord = vec2(TextureMat[0][3], TextureMat[1][3]) + UV0 * vec2(TextureMat[2][2], TextureMat[3][2]);
+#endif
 }

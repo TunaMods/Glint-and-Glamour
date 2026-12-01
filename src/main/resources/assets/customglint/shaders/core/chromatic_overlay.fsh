@@ -30,6 +30,10 @@ in float viewDist;
 in vec4 screenPos;
 
 out vec4 fragColor;
+#ifdef TRIM_MASK
+uniform sampler2D TrimSampler; // the armor trim atlas, see glint_color.fsh
+in vec2 trimCoord;
+#endif
 
 const float DENSITY = 14.0; // noise cells across one UV unit — global chromatic fineness knob (keep in sync
                             // with chromatic/chromatic_block/gui_chromatic so armor/item/GUI match)
@@ -92,6 +96,14 @@ vec3 cgChroma(int n, float n1, float n2, float t) {
 }
 
 void main() {
+#ifdef TRIM_MASK
+    bool onTrim = texture(TrimSampler, trimCoord).a >= 0.1;
+#if TRIM_MASK == 1
+    if (onTrim) discard;
+#else
+    if (!onTrim) discard;
+#endif
+#endif
     // Cutout: the model mesh (elytra wing, armor) is rectangular. Its real silhouette is the texture's
     // alpha. The in-phase glint gets this for free (the cutout draw only wrote depth on opaque texels);
     // the post-Iris re-render must alpha-test the model texture itself, exactly like core/glow_silhouette.
