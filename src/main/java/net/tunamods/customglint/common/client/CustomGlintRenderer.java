@@ -847,7 +847,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     /** 1px-tall palette strips (one RGBA texel per colour) bound to Sampler1, keyed by colour set. Counted by the
      *  cached RenderTypes that bind one: a strip is released when the last of them is evicted, so it stays bounded
-     *  by the RenderType caches and is never released under a RenderType still drawing with it. */
+     *  by the RenderType caches and is never released under a RenderType still drawing with it (an LRU of its own
+     *  used to free strips past 256 sets while a cached chromatic RenderType still bound them). */
     private static final Map<String, ResourceLocation> PALETTE_CACHE = new HashMap<>();
     private static final Map<String, Integer> PALETTE_REFS = new HashMap<>();
 
@@ -1096,7 +1097,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                         .setWriteMaskState(COLOR_WRITE)
                         .setCullState(lateForShaders ? CULL : NO_CULL)
                         .setDepthTestState(lateForShaders ? LEQUAL_DEPTH_TEST : EQUAL_DEPTH_TEST)
-                        // NO_LAYERING on the shell: VIEW_OFFSET_Z_LAYERING's punch is pack-dependent,
+                        // NO_LAYERING on the shell: the old VIEW_OFFSET_Z_LAYERING punch is pack-dependent,
                         // so some packs let the shell overdraw its glint. Opaque chromatic keeps its layering.
                         .setLayeringState(lateForShaders ? NO_LAYERING : layering)
                         .setTransparencyState(GLINT_TRANSPARENCY)
@@ -2027,16 +2028,18 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // the trim's colors again whatever glint went over them, and their depth is pulled a hair nearer. The trim
     // glint's EQUAL test, drawn with the same offset, then passes on the trim alone.
     //
-    // Not a depth-only mask under the trim before the armor glint: the armor glint still showed on the trim.
-    // Covering after the glint doesn't depend on the armor glint's depth at all.
+    // TRIED (1.20.1): a depth-only mask under the trim before the armor glint, so the armor glint's EQUAL test
+    // failed there. The armor glint still showed on the trim in game. Covering after the glint doesn't depend on
+    // the armor glint's depth at all.
     //
-    // Not a bigger modelview scale than vanilla's 0.99975586: the inventory's player preview is orthographic and
-    // translated far down z first, so a scale moves half the model away from the viewer. A polygon offset moves
-    // depth alone under any projection. It goes on top of vanilla's own scale, so the geometry lands exactly
-    // where the trim drew.
+    // TRIED (1.20.1): pulling nearer by scaling the modelview past vanilla's 0.99975586. The inventory's player
+    // preview is orthographic and its modelview is translated far down z first, so the scale moved half the model
+    // away from the viewer. A polygon offset moves depth alone, under any projection. On top of vanilla's own
+    // scale, so the geometry lands exactly where the trim drew.
     //
-    // Units only, no slope factor: under the preview's orthographic projection the slope is huge on faces seen
-    // edge-on, and a -1 factor pulled the trim on the back of the armor through the body in front of it.
+    // TRIED (1.20.1): polygonOffset(-1, -10). The -1 factor scales with a face's depth slope, which under the
+    // inventory preview's orthographic projection is huge on faces seen edge-on, so the trim on the back of the
+    // armor came through the body in front of it. Units alone are a fixed step of the depth buffer's resolution.
     //
     // The trim glint is the armor glint's POSITION_TEX through rendertype_glint, matched to the cover the way the
     // armor glint is matched to the armor, so a shader pack draws it with its own glint program.
@@ -2288,7 +2291,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return resolveGlow(stack, true, 0.0f);
     }
 
-    // Glint render-state support
+    // Glint render-state support (glow outline moved to GlowOutlineRenderer)
 
     /** Guards re-entrance during glint passes that re-enter the item/model render. Kept as a
      *  recursion guard for the glint paths (e.g. item foil). */
