@@ -5,7 +5,8 @@ import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 /**
  * Soft-compat with ImmediatelyFast's {@code enhanced_batching}. IF's {@code BatchableBufferSource.getBuffer}
@@ -16,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * {@code GlCommandEncoder.trySetup} fires {@code GL_INVALID_OPERATION: No active program} once per batched
  * draw, nonstop spam whenever glint/glow is on screen. (Confirmed via the GlDebugProbe stack trace.)
  *
- * <p>The fix is to disable batching for OUR render types only: we redirect IF's
+ * <p>The fix is to disable batching for OUR render types only: we wrap IF's
  * {@code canConsolidateConsecutiveGeometry()} check to return {@code false} for any render type we own, so IF
  * routes ours through its direct (sequential, non-batched) path, exactly as if IF weren't installed, while
  * every other mod's render types keep full {@code enhanced_batching}. {@code @Pseudo} + a soft string target
@@ -26,13 +27,13 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(targets = "net.raphimc.immediatelyfast.feature.core.BatchableBufferSource", remap = false)
 public class BatchableBufferSourceMixin {
 
-    @Redirect(
+    @WrapOperation(
             method = "getBuffer",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/client/renderer/rendertype/RenderType;canConsolidateConsecutiveGeometry()Z"),
             require = 0)
-    private boolean customglint$dontBatchOurRenderTypes(RenderType rt) {
+    private boolean customglint$dontBatchOurRenderTypes(RenderType rt, Operation<Boolean> original) {
         if (CustomGlintRenderer.isOwnedRenderType(rt)) return false; // → IF's direct path, no program-cache desync
-        return rt.canConsolidateConsecutiveGeometry();
+        return original.call(rt);
     }
 }
