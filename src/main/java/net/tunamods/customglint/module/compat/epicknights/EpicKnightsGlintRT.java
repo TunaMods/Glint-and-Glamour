@@ -82,24 +82,29 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      *  this frame. */
     private static final int EK_CACHE_CAP = 512;
 
-    /** Access-order LRU mirroring {@link CustomGlintRenderer}'s RtCache: past {@link #EK_CACHE_CAP} it evicts the
-     *  eldest RT (closing its native fixed buffer via {@link CustomGlintRenderer#evictRt}) and drops its colour
-     *  holder so the two maps stay in lockstep. */
-    private static final class EkRtCache extends LinkedHashMap<String, RenderType> {
-        private final Map<String, float[]> colors;
-        EkRtCache(Map<String, float[]> colors) { super(64, 0.75f, true); this.colors = colors; }
-        @Override protected boolean removeEldestEntry(Map.Entry<String, RenderType> e) {
-            if (size() > EK_CACHE_CAP) {
-                CustomGlintRenderer.evictRt(e.getValue());
-                if (colors != null) colors.remove(e.getKey());
-                return true;
-            }
-            return false;
-        }
+    // A RenderType, the color its texture shard reads, and the last frame it was handed out in.
+    private static final class DecoRT {
+        final RenderType rt;
+        final float[] holder;
+        int frame;
+        DecoRT(RenderType rt, float[] holder) { this.rt = rt; this.holder = holder; }
     }
 
-    private static final Map<String, float[]> DECO_CUTOUT_COLORS = new HashMap<>();
-    private static final Map<String, RenderType> DECO_CUTOUT_CACHE = new EkRtCache(DECO_CUTOUT_COLORS);
+    // A value key: the whole layer (so two layers that differ only in scroll or timing never share a RenderType,
+    // whose texturing shard bakes the layer in), its index, its color, and the two mask textures.
+    private record DecoKey(CustomGlint.Layer layer, int layerIdx, int colorIdx, ResourceLocation baseTex,
+                           ResourceLocation mask2) {}
+
+    /** Access-order LRU mirroring {@link CustomGlintRenderer}'s glint caches: past {@link #EK_CACHE_CAP} it evicts
+     *  the eldest RT (closing its native fixed buffer via {@link CustomGlintRenderer#evictRt}), unless that RT was
+     *  handed out this frame, when its vertices are still waiting for the flush. */
+    private static final Map<DecoKey, DecoRT> DECO_CUTOUT_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<DecoKey, DecoRT> e) {
+            if (size() <= EK_CACHE_CAP || e.getValue().frame == CustomGlintRenderer.glintFrame()) return false;
+            CustomGlintRenderer.evictRt(e.getValue().rt);
+            return true;
+        }
+    };
 
     /**
      * Off-pack decoration cutout glint RT. Sampler0 is the scrolled design; Sampler1 / Sampler2 are the decoration
@@ -113,16 +118,18 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         if (CustomGlintRenderer.glintCutoutDecoShader() == null) return null;
         CustomGlint.Layer layer = glint.layers()[layerIdx];
         final ResourceLocation design = layer.design();
-        if (CustomGlintRenderer.getTexture(design) == null) return null;
         // Sampler2 = the overlay for dyeable decorations, else the base itself (union collapses to base).
         final ResourceLocation mask2 = overlayTex != null ? overlayTex : baseTex;
         // Key MUST include layerIdx: two visually identical layers would otherwise resolve to one cached RT and,
         // added twice to the same VertexMultiConsumer, trip Mixin's "Duplicate delegates" guard.
-        String key = "ek-deco-cut|" + design + "|" + Arrays.toString(layer.colors()) + "|" + layer.speed()
-                + "|" + layer.patternScale() + "|" + layerIdx + "|" + colorIdx + "|" + baseTex + "|" + mask2;
-        float[] holder = DECO_CUTOUT_COLORS.computeIfAbsent(key, k -> new float[4]);
-        System.arraycopy(frameColor, 0, holder, 0, 4);
-        RenderType cached = DECO_CUTOUT_CACHE.computeIfAbsent(key, k -> {
+        DecoKey dk = new DecoKey(layer, layerIdx, colorIdx, baseTex, mask2);
+        DecoRT entry = DECO_CUTOUT_CACHE.get(dk);
+        if (entry == null) {
+            if (CustomGlintRenderer.getTexture(design) == null) return null;
+            String k = "ek-deco-cut|" + design + "|" + Arrays.toString(layer.colors()) + "|" + layer.speed()
+                    + "|" + layer.patternScale() + "|" + layer.scrollDir() + "|" + layer.scrollOffset() + "|"
+                    + layerIdx + "|" + colorIdx + "|" + baseTex + "|" + mask2;
+            float[] holder = new float[4];
             RenderType rt = RenderType.create(
                     "customglint:ek_deco_glint_cutout|" + k.hashCode(),
                     DefaultVertexFormat.NEW_ENTITY,
@@ -159,10 +166,13 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
                                     RenderSystem::resetTextureMatrix))
                             .createCompositeState(false));
             CustomGlintRenderer.putCapturedFixedBuffer(rt);
-            return rt;
-        });
-        CustomGlintRenderer.registerLiveFixedBuffer(cached);
-        return cached;
+            entry = new DecoRT(rt, holder);
+            DECO_CUTOUT_CACHE.put(dk, entry);
+        }
+        entry.frame = CustomGlintRenderer.glintFrame();
+        System.arraycopy(frameColor, 0, entry.holder, 0, 4);
+        CustomGlintRenderer.registerLiveFixedBuffer(entry.rt);
+        return entry.rt;
     }
 
     /**
@@ -339,9 +349,8 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      * of its own; it queues into the shared overlay drain.)
      */
     public static void releaseCaches() {
-        for (RenderType rt : DECO_CUTOUT_CACHE.values()) CustomGlintRenderer.evictRt(rt);
+        for (DecoRT e : DECO_CUTOUT_CACHE.values()) CustomGlintRenderer.evictRt(e.rt);
         DECO_CUTOUT_CACHE.clear();
-        DECO_CUTOUT_COLORS.clear();
     }
 
     /** Unpack an ARGB colour into the shader-colour buffer, RGB premultiplied by alpha (the cutout RT
