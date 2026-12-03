@@ -20,6 +20,7 @@ import net.minecraft.world.level.Level;
 import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -83,15 +84,40 @@ public class GlintTrimItem extends Item {
         return colors.length > 0 ? colors : new int[]{EMPTY_FILL};
     }
 
-    /** Re-emit the single-layer preview glint from the current config (no-op for a multi-layer trim, whose
-     *  glint Data is authoritative and carries its own per-layer scroll). */
+    // A multi-layer trim's Data is authoritative; its flat tags hold only the layer being edited at print. Nothing
+    // rebuilds that Data from them, and recipes that change one flat property refuse such a trim.
+    public static boolean isMultiLayer(ItemStack stack) {
+        CustomGlint.Data data = CustomGlint.read(stack);
+        return data != null && data.layers().length > 1;
+    }
+
     private static void rewritePreview(ItemStack stack) {
         CustomGlint.Data preview = CustomGlint.read(stack);
         if (preview != null && preview.layers().length > 1) return;
         ResourceLocation pattern = getPattern(stack);
         if (pattern == null) return;
-        CustomGlint.write(stack, pattern, writeColors(pattern, getColors(stack)), getSpeed(stack), true,
-                getScale(stack), false, getScrollDir(stack), getScrollOffset(stack), getSeed(stack));
+        writePreview(stack, pattern, preview);
+    }
+
+    // The one-layer preview from the flat tags. Smooth or stepped, and simultaneous or sequential, are not flat
+    // tags: they live on the layer alone, so they are taken from the layer being replaced. Writing the
+    // defaults here turned a simultaneous or stepped table-printed trim back into a smooth sequential one the
+    // first time a crafting recipe touched it.
+    private static void writePreview(ItemStack stack, ResourceLocation pattern, @Nullable CustomGlint.Data existing) {
+        boolean interpolate = true, simultaneous = false;
+        if (existing != null && existing.layers().length == 1) {
+            interpolate = existing.layers()[0].interpolate();
+            simultaneous = existing.layers()[0].simultaneous();
+        }
+        CustomGlint.write(stack, pattern, writeColors(pattern, getColors(stack)), getSpeed(stack), interpolate,
+                getScale(stack), simultaneous, getScrollDir(stack), getScrollOffset(stack), getSeed(stack));
+    }
+
+    // CustomModelData picks the trim's icon: glowing variants sit in the +1000 band; +1 keeps 0 meaning
+    // "no override". Left alone for a design that is not in PATTERNS.
+    private static void putModelData(ItemStack stack, ResourceLocation pattern, boolean glowing) {
+        int idx = PATTERNS.indexOf(CustomGlint.designName(pattern));
+        if (idx >= 0) stack.getOrCreateTag().putInt("CustomModelData", (glowing ? 1000 : 0) + idx + 1);
     }
 
     public static void setPattern(ItemStack stack, ResourceLocation pattern) {
@@ -100,29 +126,43 @@ public class GlintTrimItem extends Item {
         // oil-slick pattern doesn't reshuffle every time the player dyes / re-speeds the trim.
         if (CustomGlint.isChromatic(pattern) && getSeed(stack) == 0)
             stack.getOrCreateTag().putInt(SEED_TAG, CustomGlint.randomChromaticSeed());
-        String name = pattern.equals(CustomGlint.VANILLA) ? "vanilla" : extractPatternName(pattern);
-        int idx = PATTERNS.indexOf(name);
-        // CustomModelData: glowing variants sit in the +1000 band; +1 keeps 0 meaning "no override".
-        if (idx >= 0) stack.getOrCreateTag().putInt("CustomModelData", (isGlowing(stack) ? 1000 : 0) + idx + 1);
-        CustomGlint.write(stack, pattern, writeColors(pattern, getColors(stack)), getSpeed(stack), true,
-                getScale(stack), false, getScrollDir(stack), getScrollOffset(stack), getSeed(stack));
+        putModelData(stack, pattern, isGlowing(stack));
+        writePreview(stack, pattern, CustomGlint.read(stack));
     }
 
-    /** Replaces the whole color set (Glint Table build / dye recipe), re-emitting the preview glint. */
+    // Sets every flat build tag at once and leaves the glint alone, for a caller that writes the glint itself
+    // straight after. The Glint Table's live preview does that every frame, and going through the six setters
+    // meant six parses and six rewrites of a glint the next line replaced.
+    public static void setBuild(ItemStack stack, int[] colors, float speed, float scale, int scrollDir,
+                                float scrollOffset, boolean glowing) {
+        if (colors.length > CustomGlint.MAX_COLORS_PER_LAYER)
+            colors = Arrays.copyOf(colors, CustomGlint.MAX_COLORS_PER_LAYER);
+        CompoundTag tag = stack.getOrCreateTag();
+        tag.put(COLORS_TAG, new IntArrayTag(colors));
+        tag.putFloat(SPEED_TAG, speed);
+        tag.putFloat(SCALE_TAG, scale);
+        tag.putInt(SCROLL_TAG, scrollDir);
+        tag.putFloat(OFFSET_TAG, scrollOffset);
+        tag.putBoolean(GLOWING_TAG, glowing);
+        ResourceLocation pattern = getPattern(stack);
+        if (pattern != null) putModelData(stack, pattern, glowing);
+    }
+
     public static void setColors(ItemStack stack, int[] colors) {
-        // addColor/mergeColors already cap on their own paths.
         if (colors.length > CustomGlint.MAX_COLORS_PER_LAYER)
             colors = Arrays.copyOf(colors, CustomGlint.MAX_COLORS_PER_LAYER);
         stack.getOrCreateTag().put(COLORS_TAG, new IntArrayTag(colors));
         rewritePreview(stack);
     }
 
-    /** A preview/display trim with the given pattern and colors: for recipe {@code getResultItem}/{@code
-     *  getIngredients} and JEI sample stacks. Not a gameplay item. */
     public static ItemStack example(ResourceLocation pattern, int... colors) {
         ItemStack stack = new ItemStack(ModItems.GLINT_TRIM.get());
+        // Colors in place first, so setPattern writes the preview once with all of them.
+        if (colors.length > 0) {
+            stack.getOrCreateTag().put(COLORS_TAG, new IntArrayTag(
+                    colors.length > CustomGlint.MAX_COLORS_PER_LAYER ? Arrays.copyOf(colors, CustomGlint.MAX_COLORS_PER_LAYER) : colors));
+        }
         setPattern(stack, pattern);
-        for (int c : colors) addColor(stack, c);
         return stack;
     }
 
@@ -130,12 +170,6 @@ public class GlintTrimItem extends Item {
     public static int getSeed(ItemStack stack) {
         if (!stack.hasTag() || !stack.getTag().contains(SEED_TAG)) return 0;
         return stack.getTag().getInt(SEED_TAG);
-    }
-
-    /** Forces the trim's stored seed (keeps the trim NBT in sync with a glint Data written separately, e.g.
-     *  the give-trim packet / Glint Table print that overwrite the Data with seeded layers). */
-    public static void setSeed(ItemStack stack, int seed) {
-        stack.getOrCreateTag().putInt(SEED_TAG, seed);
     }
 
     public static int getScrollDir(ItemStack stack) {
@@ -184,12 +218,9 @@ public class GlintTrimItem extends Item {
         return stack.getTag().getIntArray(COLORS_TAG);
     }
 
-    /** Colours of the first glint layer (layer 1 in the editor's 1-indexed terms), read from the
-     *  authoritative multi-layer preview Data. The flat {@link #getColors} array tracks whichever layer is
-     *  focused in the editor, so the auto-glow tint must not use it: the glow always follows layer 1.
-     *  Falls back to the flat colours for a bare trim that has no preview Data yet. */
-    public static int[] getBaseLayerColors(ItemStack stack) {
-        CustomGlint.Data data = CustomGlint.read(stack);
+    // Render thread. The item tint handler asks once per tinted quad, and the plain read allocates each time.
+    public static int[] getBaseLayerColorsCached(ItemStack stack) {
+        CustomGlint.Data data = CustomGlint.readCached(stack);
         if (data != null && data.layers().length > 0) return data.layers()[0].colors();
         return getColors(stack);
     }
@@ -200,23 +231,27 @@ public class GlintTrimItem extends Item {
                                          String name, int nameRgb) {
         ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
         if (layers.length > 0) {
+            GlintProfiler.count(GlintProfiler.Stat.TRIM_BUILD);
             CustomGlint.Layer[] seeded = CustomGlint.ensureChromaticSeeds(layers);
             CustomGlint.Layer l0 = seeded[0];
-            // These setters fill the trim NBT from layer 0, and each rewrites the preview as one sequential
-            // layer. The full write below replaces that preview with every layer.
-            for (int c : l0.colors()) addColor(trim, c);
-            setSpeed(trim, l0.speed());
-            setScale(trim, l0.patternScale());
-            setScrollDir(trim, l0.scrollDir());
-            setScrollOffset(trim, l0.scrollOffset());
-            setPattern(trim, l0.design());
-            setGlowing(trim, glowing);
+            // The flat tags mirror layer 0. They go straight into the tag: each setter parses the stack's glint
+            // and writes it back, and one trim took about a dozen of those before the write below replaced
+            // every one of them.
+            CompoundTag tag = trim.getOrCreateTag();
+            int[] colors = l0.colors();
+            if (colors.length > CustomGlint.MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, CustomGlint.MAX_COLORS_PER_LAYER);
+            if (colors.length > 0) tag.put(COLORS_TAG, new IntArrayTag(colors));
+            tag.putFloat(SPEED_TAG, l0.speed());
+            tag.putFloat(SCALE_TAG, l0.patternScale());
+            tag.putInt(SCROLL_TAG, l0.scrollDir());
+            tag.putFloat(OFFSET_TAG, l0.scrollOffset());
+            tag.putString(PATTERN_TAG, l0.design().toString());
+            tag.putInt(SEED_TAG, l0.seed());
+            tag.putBoolean(GLOWING_TAG, glowing);
+            putModelData(trim, l0.design(), glowing);
+            CustomGlint.write(trim, seeded);
             CustomGlint.setGlowing(trim, glowing);
             if (glowColors.length > 0) CustomGlint.setGlowColors(trim, glowColors);
-            // write() keeps the glow flag and glow colours set above.
-            CustomGlint.write(trim, seeded);
-            // setPattern rolled its own seed for a chromatic layer 0; match it to the one just written.
-            setSeed(trim, l0.seed());
         }
         if (!name.isEmpty()) trim.setHoverName(coloredName(name, nameRgb));
         return trim;
@@ -275,9 +310,7 @@ public class GlintTrimItem extends Item {
         // multi-layer trims only refresh the CustomModelData glow offset and leave the Data intact.
         CustomGlint.Data data = CustomGlint.read(stack);
         if (data != null && data.layers().length > 1) {
-            String name = pattern.equals(CustomGlint.VANILLA) ? "vanilla" : extractPatternName(pattern);
-            int idx = PATTERNS.indexOf(name);
-            if (idx >= 0) stack.getOrCreateTag().putInt("CustomModelData", (glowing ? 1000 : 0) + idx + 1);
+            putModelData(stack, pattern, glowing);
         } else {
             setPattern(stack, pattern);
         }
@@ -297,48 +330,47 @@ public class GlintTrimItem extends Item {
     public Component getName(ItemStack pStack) {
         ResourceLocation pattern = getPattern(pStack);
         if (pattern == null) return super.getName(pStack);
-        String name = pattern.equals(CustomGlint.VANILLA) ? "Vanilla" : capitalize(extractPatternName(pattern));
-        String prefix = isGlowing(pStack) ? "Glowing " : "";
-        return Component.literal(prefix + name + " Glint Trim");
+        return Component.translatable(isGlowing(pStack) ? "item.customglint.glint_trim.named_glowing"
+                : "item.customglint.glint_trim.named", designLabel(pattern));
     }
 
     @Override
     public void appendHoverText(ItemStack pStack, @Nullable Level pLevel, List<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
         int[] colors = getColors(pStack);
         if (isGlowing(pStack)) {
-            pTooltipComponents.add(Component.literal("Glowing. Wear full set for player outline; held items glow").withStyle(ChatFormatting.YELLOW));
+            pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.glowing").withStyle(ChatFormatting.YELLOW));
         }
         if (colors.length == 0) {
-            pTooltipComponents.add(Component.literal("No color. Craft with a dye to add one"));
+            pTooltipComponents.add(Component.translatable("item.customglint.trim.no_color"));
             return;
         }
         CustomGlint.Data data = CustomGlint.read(pStack);
         if (data != null && data.layers().length > 1) {
             int n = data.layers().length;
-            pTooltipComponents.add(Component.literal("Apply with Glowstone Dust at a smithing table"));
+            pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.apply"));
             if (!Screen.hasShiftDown()) {
-                pTooltipComponents.add(Component.literal(n + " layers").withStyle(ChatFormatting.DARK_AQUA));
-                pTooltipComponents.add(Component.literal("Hold Shift").withStyle(ChatFormatting.GOLD));
+                pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.layers", n).withStyle(ChatFormatting.DARK_AQUA));
+                pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.hold_shift").withStyle(ChatFormatting.GOLD));
             } else {
                 for (int i = 0; i < n; i++) {
                     CustomGlint.Layer layer = data.layers()[i];
-                    String dname = layer.design().equals(CustomGlint.VANILLA) ? "Vanilla" : capitalize(extractPatternName(layer.design()));
-                    pTooltipComponents.add(Component.literal("Layer " + (i + 1)).withStyle(ChatFormatting.WHITE));
-                    pTooltipComponents.add(Component.literal("  " + dname).withStyle(ChatFormatting.GRAY));
+                    pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.layer", i + 1).withStyle(ChatFormatting.WHITE));
+                    pTooltipComponents.add(Component.literal("  ").append(designLabel(layer.design())).withStyle(ChatFormatting.GRAY));
                     if (layer.colors().length > 0)
-                        pTooltipComponents.add(colorLine("  Colors: ", layer.colors()));
+                        pTooltipComponents.add(colorLine("  ", layer.colors()));
                 }
             }
         } else {
-            pTooltipComponents.add(Component.literal(colors.length + " color" + (colors.length > 1 ? "s" : "") + ", apply with Glowstone Dust at a smithing table"));
+            pTooltipComponents.add(colors.length == 1 ? Component.translatable("item.customglint.glint_trim.one_color")
+                    : Component.translatable("item.customglint.glint_trim.colors_count", colors.length));
             float speed = getSpeed(pStack);
             float scale = getScale(pStack);
-            if (speed != 1.0f) pTooltipComponents.add(Component.literal("Speed: " + (int) speed + "×").withStyle(ChatFormatting.AQUA));
-            if (scale != 1.0f) pTooltipComponents.add(Component.literal("Scale: " + scale + "×").withStyle(ChatFormatting.AQUA));
+            if (speed != 1.0f) pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.speed", multiple(speed)).withStyle(ChatFormatting.AQUA));
+            if (scale != 1.0f) pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.scale", multiple(scale)).withStyle(ChatFormatting.AQUA));
             int scroll = getScrollDir(pStack);
             if (scroll != CustomGlint.SCROLL_E)
-                pTooltipComponents.add(Component.literal("Scroll: ").append(scrollLabel(scroll)).withStyle(ChatFormatting.AQUA));
-            pTooltipComponents.add(colorLine("Colors: ", colors));
+                pTooltipComponents.add(Component.translatable("item.customglint.glint_trim.scroll", scrollLabel(scroll)).withStyle(ChatFormatting.AQUA));
+            pTooltipComponents.add(colorLine("", colors));
         }
     }
 
@@ -361,24 +393,34 @@ public class GlintTrimItem extends Item {
         return Component.literal(name).withStyle(s -> s.withColor(TextColor.fromRgb(rgb)));
     }
 
-    /** Tooltip line "prefix c1, c2, ..." with each color name tinted to its own RGB.
-     *  Shared by the single-layer, per-layer, and Glow Trim tooltips. */
-    public static MutableComponent colorLine(String prefix, int[] colors) {
-        MutableComponent line = Component.literal(prefix).withStyle(ChatFormatting.GRAY);
+    public static MutableComponent colorLine(String indent, int[] colors) {
+        MutableComponent names = Component.empty();
         for (int i = 0; i < colors.length; i++) {
             int rgb = colors[i] & 0xFFFFFF;
-            if (i > 0) line = line.append(Component.literal(", ").withStyle(ChatFormatting.GRAY));
-            line = line.append(Component.literal(dyeName(rgb)).withStyle(Style.EMPTY.withColor(TextColor.fromRgb(rgb))));
+            if (i > 0) names.append(Component.literal(", ").withStyle(ChatFormatting.GRAY));
+            names.append(colorName(rgb).withStyle(Style.EMPTY.withColor(TextColor.fromRgb(rgb))));
         }
-        return line;
+        return Component.literal(indent).append(Component.translatable("item.customglint.trim.colors", names))
+                .withStyle(ChatFormatting.GRAY);
     }
 
-    /** Display name for a color: the matching vanilla dye name (capitalized), else "#RRGGBB". */
-    public static String dyeName(int argb) {
+    public static MutableComponent colorName(int argb) {
         int rgb = argb & 0xFFFFFF;
         for (int j = 0; j < DYE_COLORS.length; j++) {
-            if ((DYE_COLORS[j] & 0xFFFFFF) == rgb) return capitalize(DyeColor.values()[j].getName().replace("_", " "));
+            if ((DYE_COLORS[j] & 0xFFFFFF) == rgb) return Component.translatable("color.minecraft." + DyeColor.values()[j].getName());
         }
-        return "#" + String.format("%06X", rgb);
+        return Component.literal("#" + String.format("%06X", rgb));
+    }
+
+    private static Component designLabel(ResourceLocation design) {
+        return design.equals(CustomGlint.VANILLA) ? Component.translatable("item.customglint.glint_trim.design.vanilla")
+                : Component.literal(capitalize(extractPatternName(design)));
+    }
+
+    // A speed or scale as the table steps it: 1.5 stays 1.5, 2.0 reads 2.
+    private static String multiple(float v) {
+        String s = String.format(Locale.ROOT, "%.2f", v);
+        s = s.replaceAll("0+$", "");
+        return s.endsWith(".") ? s.substring(0, s.length() - 1) : s;
     }
 }

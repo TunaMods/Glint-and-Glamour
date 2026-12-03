@@ -13,28 +13,21 @@ import net.minecraftforge.items.ItemStackHandler;
 import net.minecraftforge.items.SlotItemHandler;
 import net.tunamods.customglint.module.item.GlintBagItem;
 
-/**
- * Container for the {@link GlintBagItem}, built on both sides (the client gets the hand through the open
- * packet). The first {@link GlintBagItem#SIZE} slots are the bag's item handler and take storable Glint items
- * only; the rest are the player inventory. The slot the open bag occupies is locked so it can't be moved or
- * swapped out from under the menu.
- */
+/** Built on both sides (the client gets the hand through the open packet). The slot holding the open bag is locked,
+ *  so it can't be moved out from under the menu. */
 public class GlintBagMenu extends AbstractContainerMenu {
 
-    private final Player player;
     private final ItemStack bag;
-    private final IItemHandler handler;
 
-    /** Client constructor. The hand is sent as a boolean in the open packet. */
+    // Client side: the open packet carries the hand as a boolean.
     public GlintBagMenu(int containerId, Inventory inventory, FriendlyByteBuf extraData) {
         this(containerId, inventory, extraData.readBoolean() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
     }
 
     public GlintBagMenu(int containerId, Inventory inventory, InteractionHand hand) {
         super(ModMenuTypes.GLINT_BAG_MENU.get(), containerId);
-        this.player = inventory.player;
-        this.bag = player.getItemInHand(hand);
-        this.handler = bag.getCapability(ForgeCapabilities.ITEM_HANDLER)
+        this.bag = inventory.player.getItemInHand(hand);
+        IItemHandler handler = bag.getCapability(ForgeCapabilities.ITEM_HANDLER)
                 .orElseGet(() -> new ItemStackHandler(GlintBagItem.SIZE));
 
         // The player-inventory slot the bag lives in. Off-hand (index 40) isn't shown in this menu, so it

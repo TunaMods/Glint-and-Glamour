@@ -69,10 +69,10 @@ public class GlowTrimItem extends Item {
     public void appendHoverText(ItemStack pStack, @Nullable Level pLevel, List<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
         int[] colors = getColors(pStack);
         if (colors.length == 0) {
-            pTooltipComponents.add(Component.literal("No color. Craft with a dye to add one"));
+            pTooltipComponents.add(Component.translatable("item.customglint.trim.no_color"));
             return;
         }
-        pTooltipComponents.add(Component.literal("Applies a colored outline glow. Apply at a smithing table with Glowstone Dust").withStyle(ChatFormatting.YELLOW));
-        pTooltipComponents.add(GlintTrimItem.colorLine("Colors: ", colors));
+        pTooltipComponents.add(Component.translatable("item.customglint.glow_trim.desc").withStyle(ChatFormatting.YELLOW));
+        pTooltipComponents.add(GlintTrimItem.colorLine("", colors));
     }
 }

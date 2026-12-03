@@ -53,8 +53,10 @@ import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.loot.ModLootModifiers;
+import net.tunamods.customglint.module.menu.GlintTableMenu;
 import net.tunamods.customglint.module.menu.ModMenuTypes;
 import net.tunamods.customglint.module.network.GlintDesignSyncPacket;
 import net.tunamods.customglint.module.network.ModNetworking;
@@ -143,7 +145,9 @@ public class CustomGlintMod {
         if (player.level().isClientSide) return;
         ItemEntity itemEntity = event.getItem();
         ItemStack picked = itemEntity.getItem();
-        if (picked.isEmpty() || !GlintBagItem.canStore(picked)) return;
+        // The mod's own loot only. Table materials (dyes, redstone, glass and the rest) go into a bag by
+        // hand: a bag that took those off the ground left its owner unable to pick up building blocks.
+        if (picked.isEmpty() || !GlintBagItem.isGlintLoot(picked)) return;
 
         int before = picked.getCount();
         ItemStack remaining = picked;
@@ -166,18 +170,18 @@ public class CustomGlintMod {
             itemEntity.discard();
             event.setCanceled(true);
         } else {
-            itemEntity.setItem(remaining); // vanilla picks up whatever the bags couldn't hold
+            // Vanilla picks up whatever the bags couldn't hold. It read this same stack instance before firing
+            // the event and adds it to the inventory afterwards, so the instance itself has to shrink: handing
+            // the entity a new stack left vanilla adding the full original count on top of what the bags took.
+            picked.setCount(remaining.getCount());
         }
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
-        // Custom advancement triggers register straight into the vanilla registry (no DeferredRegister on
-        // 1.20.1). enqueueWork keeps it on the main thread, off the parallel mod-loading threads.
         event.enqueueWork(() -> {
             ModTriggers.register();
-            // Rename the pre-1.7.0 config/customglint/ folder to config/glint-and-glamour/ before anything
-            // reads it (blueprint scans, gui.properties). No-op after the first migrated launch.
             ModConfigPaths.migrateLegacy();
+            ModItemGlints.register();
         });
     }
 

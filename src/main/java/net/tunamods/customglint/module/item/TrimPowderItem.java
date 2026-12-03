@@ -21,6 +21,6 @@ public class TrimPowderItem extends Item {
 
     @Override
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
-        tooltip.add(Component.literal("Craft 4 + 2 Glowstone Dust for a random Glint Trim").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("item.customglint.trim_powder.desc").withStyle(ChatFormatting.GRAY));
     }
 }
