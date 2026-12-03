@@ -13,7 +13,10 @@ import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
@@ -32,13 +35,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
-/** Intercepts renderArmorPiece at RETURN to draw custom glint and (if glowing) stencil outline on vanilla + modded armor. Dual SRG/named targets, require=0 on both. */
 @Mixin(HumanoidArmorLayer.class)
 public class HumanoidArmorLayerMixin {
 
-    /** SRG target: injects at RETURN of renderArmorPiece in obfuscated environments. */
+    @Inject(method = "m_117118_", at = @At("HEAD"), require = 0)
+    private void cg_pieceStart_srg(PoseStack pPoseStack, MultiBufferSource pBuffer,
+            LivingEntity pLivingEntity, EquipmentSlot pSlot, int pPackedLight,
+            HumanoidModel pModel, CallbackInfo ci) {
+        GlintProfiler.enter(GlintProfiler.Stat.ARMOR_PIECE);
+    }
+
+    @Inject(
+        method = "renderArmorPiece(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/EquipmentSlot;ILnet/minecraft/client/model/HumanoidModel;)V",
+        at = @At("HEAD"), require = 0, remap = false
+    )
+    private void cg_pieceStart_named(PoseStack pPoseStack, MultiBufferSource pBuffer,
+            LivingEntity pLivingEntity, EquipmentSlot pSlot, int pPackedLight,
+            HumanoidModel pModel, CallbackInfo ci) {
+        GlintProfiler.enter(GlintProfiler.Stat.ARMOR_PIECE);
+    }
+
     @Inject(method = "m_117118_", at = @At("RETURN"), require = 0)
     private void cg_armorGlint_srg(PoseStack pPoseStack, MultiBufferSource pBuffer,
             LivingEntity pLivingEntity, EquipmentSlot pSlot, int pPackedLight,
@@ -68,6 +90,8 @@ public class HumanoidArmorLayerMixin {
         // Vanilla draws nothing for a piece outside its own slot (a chestplate /item-replaced onto the head), so
         // there is no armor for a glint, trim cover or glow ring to sit on.
         if (armor.getEquipmentSlot() != slot) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        if (CustomGlintRenderer.armorGlintedElsewhere(stack)) return;
         CustomGlint.Data glint = CustomGlint.readCached(stack);
         CustomGlint.Data trimGlint = CustomGlint.readTrimCached(stack);
         boolean glowing = CustomGlint.isGlowing(stack);
@@ -80,17 +104,16 @@ public class HumanoidArmorLayerMixin {
 
         // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a
         // trim glint goes on that cover alone.
-        TextureAtlasSprite trimSprite = (glint != null || trimGlint != null) && !CustomGlintRenderer.isInShadowPass()
-                ? trimSprite(entity, stack, armor, slot) : null;
-        boolean late = trimSprite != null && CustomGlintRenderer.isShaderPackActive();
+        TextureAtlasSprite trimSprite = glint != null || trimGlint != null ? trimSprite(entity, stack, armor, slot) : null;
         // Through the entity glint wrapper, so a wearer with a glint of its own still gets the flushes below. Our
-        // types and the trims sheet pass that wrapper straight through to this source.
-        MultiBufferSource.BufferSource batched =
-                EntityGlintRender.unwrap(buffer) instanceof MultiBufferSource.BufferSource bs ? bs : null;
+        // types and the trims sheet pass that wrapper straight through to this source. The shader mod's batching
+        // source ignores these flushes and orders by bucket instead: glint, then cover, then trim glint (see
+        // CustomGlintRenderer.forTrimCover).
+        MultiBufferSource.BufferSource batched = EntityGlintRender.batchedSource(buffer);
         if (glint != null) {
-            List<RenderType> drawn = drawGlint(glint, false, late, buffer, poseStack, packedLight, rendererModel);
+            EntityGlintRender.renderGlint(rendererModel, poseStack, packedLight, buffer, glint, CustomGlintRenderer.ARMOR);
             // This glint waits in fixed buffers until the entity batch ends; it has to be down before the cover.
-            if (trimSprite != null && batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
+            if (trimSprite != null) CustomGlintRenderer.endGlintBatches(batched);
         }
         if (trimSprite != null) {
             RenderType cover = CustomGlintRenderer.forTrimCover();
@@ -100,11 +123,11 @@ public class HumanoidArmorLayerMixin {
                     OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
             if (batched != null) batched.endBatch(cover);
             if (trimGlint != null) {
-                List<RenderType> drawn = drawGlint(trimGlint, true, true, buffer, poseStack, packedLight, rendererModel);
+                EntityGlintRender.renderGlint(rendererModel, poseStack, packedLight, buffer, trimGlint, CustomGlintRenderer.TRIM);
                 // Drawn now, under the same state as the cover its EQUAL test matches. First Person Model draws the
                 // local player outside the entity loop (at a checkPoseStack call in renderLevel), and a trim glint
                 // left for the batch flush never showed on that player.
-                if (batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
+                CustomGlintRenderer.endGlintBatches(batched);
             }
         }
 
@@ -123,50 +146,7 @@ public class HumanoidArmorLayerMixin {
                         CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
             }
         }
-    }
-
-    // Returns the render types it drew into, so a caller can flush them.
-    private static List<RenderType> drawGlint(CustomGlint.Data glint, boolean trim, boolean late, MultiBufferSource buffer,
-            PoseStack poseStack, int packedLight, Model rendererModel) {
-        CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<RenderType> types = new ArrayList<>();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            if (CustomGlint.isChromatic(layers[layerIdx])) {
-                RenderType crt = trim ? CustomGlintRenderer.forChromaticTrimGlint(glint, layerIdx)
-                        : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx, late);
-                if (crt != null) {
-                    types.add(crt);
-                    list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                }
-                continue;
-            }
-            int[] colors = layers[layerIdx].colors();
-            if (layers[layerIdx].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = trim ? CustomGlintRenderer.forTrimGlint(glint, layerIdx, buf, i)
-                            : CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i, late);
-                    if (rt != null) {
-                        types.add(rt);
-                        list.add(buffer.getBuffer(rt));
-                    }
-                }
-            } else {
-                CustomGlintRenderer.fillPremul(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
-                RenderType rt = trim ? CustomGlintRenderer.forTrimGlint(glint, layerIdx, buf, 0)
-                        : CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0, late);
-                if (rt != null) {
-                    types.add(rt);
-                    list.add(buffer.getBuffer(rt));
-                }
-            }
-        }
-        if (list.isEmpty()) return types;
-        VertexConsumer combined = list.size() == 1 ? list.get(0) : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        rendererModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-        return types;
+        GlintProfiler.end(GlintProfiler.Stat.ARMOR_GLINT, started);
     }
 
     // The sprite vanilla's renderTrim draws this piece's trim with, or null when it has no trim. Leggings use
@@ -174,11 +154,37 @@ public class HumanoidArmorLayerMixin {
     // mask the whole piece, so it counts as no trim.
     @Nullable
     private static TextureAtlasSprite trimSprite(LivingEntity entity, ItemStack stack, ArmorItem armor, EquipmentSlot slot) {
-        ArmorTrim trim = ArmorTrim.getTrim(entity.level().registryAccess(), stack).orElse(null);
+        ArmorTrim trim = cachedTrim(entity.level().registryAccess(), stack);
         if (trim == null) return null;
         ResourceLocation tex = slot == EquipmentSlot.LEGS ? trim.innerTexture(armor.getMaterial()) : trim.outerTexture(armor.getMaterial());
         TextureAtlasSprite sprite = Minecraft.getInstance().getModelManager().getAtlas(Sheets.ARMOR_TRIMS_SHEET).getSprite(tex);
         return MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name()) ? null : sprite;
+    }
+
+    // ArmorTrim.getTrim runs the codec over the Trim tag on every call and builds a new ArmorTrim, whose
+    // Util.memoize texture maps then start empty, so the texture name was concatenated again too: about 4 KB a
+    // piece a frame. Parsed once per tag value instead (CompoundTag compares by content, so an edited trim misses),
+    // and the ArmorTrim kept, so its memoized texture names last. Holders belong to one registry access, so a new
+    // one (another world or server) empties it. Render thread only.
+    private static final Map<CompoundTag, ArmorTrim> TRIMS = new WeakHashMap<>();
+    private static final Set<CompoundTag> UNPARSEABLE = Collections.newSetFromMap(new WeakHashMap<>());
+    @Nullable private static RegistryAccess trimsAccess;
+
+    @Nullable
+    private static ArmorTrim cachedTrim(RegistryAccess access, ItemStack stack) {
+        if (!stack.is(ItemTags.TRIMMABLE_ARMOR) || !(stack.getTag() != null
+                && stack.getTag().get(ArmorTrim.TAG_TRIM_ID) instanceof CompoundTag tag)) return null;
+        if (access != trimsAccess) {
+            TRIMS.clear();
+            UNPARSEABLE.clear();
+            trimsAccess = access;
+        }
+        ArmorTrim trim = TRIMS.get(tag);
+        if (trim != null || UNPARSEABLE.contains(tag)) return trim;
+        trim = ArmorTrim.getTrim(access, stack).orElse(null);
+        if (trim == null) UNPARSEABLE.add(tag);
+        else TRIMS.put(tag, trim);
+        return trim;
     }
 
 }
