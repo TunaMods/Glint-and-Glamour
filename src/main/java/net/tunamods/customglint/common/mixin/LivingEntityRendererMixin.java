@@ -10,7 +10,9 @@ import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -55,11 +57,22 @@ public class LivingEntityRendererMixin {
         return EntityGlintRender.wrapForEntity(entity, original);
     }
 
-    // Body draw: tee the single walk into the glow silhouette (no second model render)
+    @Inject(method = "m_7392_", at = @At("RETURN"), require = 0)
+    private void cg_endRender_srg(LivingEntity entity, float yaw, float partialTicks, PoseStack pose,
+                                  MultiBufferSource buffer, int light, CallbackInfo ci) {
+        GlintProfiler.exit(GlintProfiler.Stat.ENTITY_RENDER);
+    }
 
-    // remap=false on BOTH variants so the SRG-named one stays literal (matches the SRG runtime in
-    // production) and the named one stays literal (matches the deobf dev runtime). Exactly one resolves per
-    // environment. Mirrors the dual SRG/named pattern in LayerDragonArmorMixin.
+    @Inject(
+        method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+        at = @At("RETURN"), require = 0, remap = false
+    )
+    private void cg_endRender_named(LivingEntity entity, float yaw, float partialTicks, PoseStack pose,
+                                    MultiBufferSource buffer, int light, CallbackInfo ci) {
+        GlintProfiler.exit(GlintProfiler.Stat.ENTITY_RENDER);
+    }
+
+    // remap=false on both, so the SRG name stays literal for production and the named one for dev.
     @WrapOperation(
         method = "m_7392_",
         at = @At(value = "INVOKE",
@@ -70,8 +83,7 @@ public class LivingEntityRendererMixin {
     private void cg_teeBodyOutline_srg(EntityModel model, PoseStack pose, VertexConsumer consumer,
                                        int light, int overlay, float red, float green, float blue, float alpha,
                                        Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
-        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, consumer,
-                vc -> original.call(model, pose, vc, light, overlay, red, green, blue, alpha));
+        cg_teeBody(model, pose, consumer, light, overlay, red, green, blue, alpha, original, entity);
     }
 
     @WrapOperation(
@@ -84,7 +96,15 @@ public class LivingEntityRendererMixin {
     private void cg_teeBodyOutline_named(EntityModel model, PoseStack pose, VertexConsumer consumer,
                                          int light, int overlay, float red, float green, float blue, float alpha,
                                          Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
-        EntityGlintRender.renderBodyTee((LivingEntityRenderer) (Object) this, entity, consumer,
-                vc -> original.call(model, pose, vc, light, overlay, red, green, blue, alpha));
+        cg_teeBody(model, pose, consumer, light, overlay, red, green, blue, alpha, original, entity);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private void cg_teeBody(EntityModel model, PoseStack pose, VertexConsumer consumer, int light, int overlay,
+                            float red, float green, float blue, float alpha, Operation<Void> original, LivingEntity entity) {
+        LivingEntityRenderer self = (LivingEntityRenderer) (Object) this;
+        VertexConsumer teed = EntityGlintRender.beginBodyTee(self, entity, consumer);
+        original.call(model, pose, teed, light, overlay, red, green, blue, alpha);
+        EntityGlintRender.endBodyTee(self, entity, teed);
     }
 }

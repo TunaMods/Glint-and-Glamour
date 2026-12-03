@@ -23,10 +23,12 @@ public final class EntityGlintCache {
         @Nullable public final CustomGlint.Data data;
         public final boolean glowing;
         public final int[] glowColors;
+        public final EntityGlintRender.Resolution resolution;
         public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
             this.data = data;
             this.glowing = glowing;
             this.glowColors = glowColors;
+            this.resolution = new EntityGlintRender.Resolution(data, glowing, glowColors);
         }
     }
 

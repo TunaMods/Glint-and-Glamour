@@ -43,8 +43,7 @@ public class RenderLayerMixin {
     private static void cg_teeSurfaceOutline_srg(EntityModel drawModel, PoseStack pose, VertexConsumer vc,
             int light, int overlay, float r, float g, float b, float a, Operation<Void> original,
             @Local(argsOnly = true) ResourceLocation texture, @Local(argsOnly = true) LivingEntity entity) {
-        EntityGlintRender.OutlineSpec spec = EntityGlintRender.surfaceOutlineSpec(entity, texture);
-        EntityGlintRender.teeOutline(vc, spec, c -> original.call(drawModel, pose, c, light, overlay, r, g, b, a));
+        cg_teeSurface(drawModel, pose, vc, light, overlay, r, g, b, a, original, texture, entity);
     }
 
     @WrapOperation(
@@ -56,7 +55,14 @@ public class RenderLayerMixin {
     private static void cg_teeSurfaceOutline_named(EntityModel drawModel, PoseStack pose, VertexConsumer vc,
             int light, int overlay, float r, float g, float b, float a, Operation<Void> original,
             @Local(argsOnly = true) ResourceLocation texture, @Local(argsOnly = true) LivingEntity entity) {
+        cg_teeSurface(drawModel, pose, vc, light, overlay, r, g, b, a, original, texture, entity);
+    }
+
+    private static void cg_teeSurface(EntityModel drawModel, PoseStack pose, VertexConsumer vc, int light, int overlay,
+            float r, float g, float b, float a, Operation<Void> original, ResourceLocation texture, LivingEntity entity) {
         EntityGlintRender.OutlineSpec spec = EntityGlintRender.surfaceOutlineSpec(entity, texture);
-        EntityGlintRender.teeOutline(vc, spec, c -> original.call(drawModel, pose, c, light, overlay, r, g, b, a));
+        VertexConsumer teed = EntityGlintRender.beginTee(vc, spec);
+        original.call(drawModel, pose, teed, light, overlay, r, g, b, a);
+        EntityGlintRender.endTee(teed, spec);
     }
 }

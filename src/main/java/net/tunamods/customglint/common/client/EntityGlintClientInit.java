@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.client;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -29,16 +30,25 @@ public final class EntityGlintClientInit {
         EntityGlintRender.instanceResolver = entity -> {
             UUID id = entity.getUUID();
             EntityGlintCache.Entry e = EntityGlintCache.get(id);
-            if (e != null) return new EntityGlintRender.Resolution(e.data, e.glowing, e.glowColors);
+            if (e != null) return e.resolution;
             if (!CustomGlint.hasEntity(entity)) return null;
             CompoundTag tag = CustomGlint.entityGlintTag(entity);
             if (tag.isEmpty()) return null;
             EntityGlintCache.put(id, tag);
             e = EntityGlintCache.get(id);
-            if (e == null) return null;
-            return new EntityGlintRender.Resolution(e.data, e.glowing, e.glowColors);
+            return e == null ? null : e.resolution;
         };
         MinecraftForge.EVENT_BUS.register(EntityGlintClientInit.class);
+    }
+
+    // Client half of GlintEntitySyncPacket. Here, not in the packet class, so that class has no client import
+    // and loads on a dedicated server.
+    public static void applySync(int entityId, CompoundTag glintTag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        if (!(mc.level.getEntity(entityId) instanceof LivingEntity le)) return;
+        CustomGlint.writeEntityTag(le, glintTag);
+        EntityGlintCache.put(le.getUUID(), glintTag);
     }
 
     @SubscribeEvent
