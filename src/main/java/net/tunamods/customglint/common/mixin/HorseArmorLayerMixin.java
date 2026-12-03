@@ -21,6 +21,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
@@ -32,7 +33,21 @@ public class HorseArmorLayerMixin {
 
     @Shadow(aliases = {"f_117017_"}) private HorseModel<Horse> model;
 
-    /** SRG target: injects at RETURN of render in obfuscated environments. */
+    // The barding is an entityCutoutNoCull draw, which the wrapped buffer LivingEntityRendererMixin hands every layer
+    // would glint with the horse's own glint.
+    @ModifyVariable(method = "m_6494_", at = @At("HEAD"), argsOnly = true, require = 0)
+    private MultiBufferSource cg_unwrapBuf_srg(MultiBufferSource original) {
+        return EntityGlintRender.unwrap(original);
+    }
+
+    @ModifyVariable(
+        method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/animal/horse/Horse;FFFFFF)V",
+        at = @At("HEAD"), argsOnly = true, require = 0, remap = false
+    )
+    private MultiBufferSource cg_unwrapBuf_named(MultiBufferSource original) {
+        return EntityGlintRender.unwrap(original);
+    }
+
     @Inject(method = "m_6494_", at = @At("RETURN"), require = 0)
     private void cg_horseArmorGlint_srg(PoseStack poseStack, MultiBufferSource buffer,
             int packedLight, Horse entity, float limbSwing, float limbSwingAmount,
@@ -62,58 +77,23 @@ public class HorseArmorLayerMixin {
         if (glint == null && !glowing) return;
         if (!(stack.getItem() instanceof HorseArmorItem ha)) return;
         ResourceLocation tex = ha.getTexture();
-        if (tex == null) return; // a modded HorseArmorItem could return null; skip rather than NPE the stencil/glow path
+        if (tex == null) return; // a modded HorseArmorItem can return null
 
         if (glint != null) {
-            // Stencil mask pass
-            // HorseArmorLayer draws the whole horse model with the barding texture, so the armor mesh
-            // is also the body, legs and saddle mesh; only the barding texture's alpha says which faces
-            // are armor. A glint RT samples its design, not that texture, so unmasked it would cover the
-            // entire horse. Stencil-mask bit 0x80 through the barding texture's alpha cutoff, then
-            // constrain the glint test to that bit. Same pattern as IaF mount armor.
+            // HorseArmorLayer draws the whole horse model with the barding texture, so only that texture's alpha
+            // says which faces are armor. A glint samples its design instead and would cover the whole horse, so
+            // the barding's alpha is stenciled first (see forMountArmorStencilMask). The mask and glint flush here,
+            // or every horse's mask lands before any glint and each mask clears the last one's bit.
+            MultiBufferSource.BufferSource batched = EntityGlintRender.batchedSource(buffer);
             RenderType maskType = CustomGlintRenderer.forMountArmorStencilMask(tex);
             model.renderToBuffer(poseStack, buffer.getBuffer(maskType), packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            if (buffer instanceof MultiBufferSource.BufferSource bs0) bs0.endBatch(maskType);
+            if (batched != null) batched.endBatch(maskType);
 
-            CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-
-            List<VertexConsumer> list = new ArrayList<>();
-            List<RenderType> glintTypes = new ArrayList<>();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    // chromaticWorldBuffer is a straight getBuffer; kept as the seam every chromatic fan-out
-                    // routes through (see CustomGlintRenderer.chromaticWorldBuffer).
-                    RenderType crt = CustomGlintRenderer.forChromaticMountArmorGlint(glint, layerIdx, tex);
-                    if (crt != null) { list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt)); glintTypes.add(crt); }
-                    continue;
-                }
-                int[] colors = layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        CustomGlintRenderer.fillPremul(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forMountArmorGlint(glint, layerIdx, buf, i);
-                        if (rt != null) { list.add(buffer.getBuffer(rt)); glintTypes.add(rt); }
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    CustomGlintRenderer.fillPremul(buf, color);
-                    RenderType rt = CustomGlintRenderer.forMountArmorGlint(glint, layerIdx, buf, 0);
-                    if (rt != null) { list.add(buffer.getBuffer(rt)); glintTypes.add(rt); }
-                }
-            }
-            if (!list.isEmpty()) {
-                VertexConsumer combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-                model.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            }
-            if (buffer instanceof MultiBufferSource.BufferSource bs2) {
-                for (RenderType rt : glintTypes) bs2.endBatch(rt);
-            }
+            EntityGlintRender.renderGlint(model, poseStack, packedLight, buffer, glint, CustomGlintRenderer.MOUNT_ARMOR);
+            CustomGlintRenderer.endGlintBatches(batched);
         }
 
-        // Glow outline: re-render the barding model into the glow mask, traced against the armor texture.
-        // Shares the horse's outline id so barding + body compose as ONE ring. CAT_ARMOR ring thickness.
+        // Keyed on the horse, so the barding and the body form one ring.
         if (glowing) {
             EntityGlintRender.captureModelSilhouette(entity, (Model) model, tex, poseStack, packedLight,
                     CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
