@@ -28,18 +28,27 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.core.Vec3i;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraftforge.client.event.RegisterShadersEvent;
+import net.minecraftforge.client.model.IQuadTransformer;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
 
+import com.google.common.collect.MapMaker;
+
+import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,25 +58,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import javax.annotation.Nullable;
+
 /**
- * Post-process glow-outline backend (1.20.1). Captures glowing items' silhouettes into an offscreen
- * mask target, then runs one fullscreen id-aware dilation composite that paints a ring over the scene.
- * Client-only; reached from {@link CustomGlintClientInit}. Built on 1.20.1 Blaze3D primitives
- * ({@link ShaderInstance} core shaders, a {@link TextureTarget} mask, a manual {@link Tesselator}
- * fullscreen blit).
- *
- * <p>Coverage is full across the render surfaces: world items (third-person held, dropped, item
- * frames, other players) drained at {@code RenderLevelStageEvent.AFTER_WEATHER} where the live world
- * projection / modelview match what the items were drawn with ({@link #drainWorld}); the shader-pack
- * path captures a projection snapshot and drains separately ({@link #drainWorldShaderPack}); the GUI /
- * inventory / HUD path renders under the live ortho matrices ({@link #drainGui}, {@link #queueGuiItem});
- * the first-person hand ({@link #drainHeldFp}, {@link #queueHeldFpItem}); special BEWLR models via the
- * recording {@code CapturingBufferSource}; and armor / entity model silhouettes ({@link #queueModelOutline},
- * driven from {@code EntityGlintRender}).
- *
- * <p><b>Occlusion</b>: the silhouette pass occludes against the scene: it binds the main depth texture
- * to sampler unit 1 (safe, because that pass writes the offscreen MASK, not the main target) and
- * discards silhouette fragments behind world geometry, so a world item behind a wall doesn't ring.
+ * Glowing objects' silhouettes go into an offscreen mask, then a composite draws a ring per object over the scene.
+ * The silhouette pass discards fragments behind the scene's depth, so nothing rings through a wall.
  */
 public final class GlowOutlineRenderer extends RenderStateShard {
 
@@ -85,26 +80,28 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // distance scale it gives that object's composite kernel radius and scissor pad.
     private static final int[] CAT_THICKNESS = { 4, 4, 3, 7 };
 
-    private static int glowIdCounter = 0;
+    // Every glowing object gets a key for the frame, 1 and up: one per item job, and one per figure (an entity
+    // instance) shared by its body, surface layers and worn armor so they compose as one ring. The key never
+    // reaches the mask. The mask holds 5 bits of id, so each drain maps its objects onto ids 1..31
+    // (assignMaskIds), and the category rides the job, not the key. Reset each frame in beginFrame().
+    private static int glowKeyCounter = 0;
 
-    private static int nextGlowId() { glowIdCounter = (glowIdCounter % 31) + 1; return glowIdCounter; }
+    private static int nextObjectKey() { return ++glowKeyCounter; }
 
-    public static int nextGlowKey(int category) { return (category << 5) | nextGlowId(); }
+    // category is unused here: it travels with the job the key is queued with.
+    public static int nextGlowKey(int category) { return nextObjectKey(); }
 
-    // Per-identity outline id
-    // One id per logical figure (an entity instance), SHARED by its body and all its surface layers / worn
-    // armor so they compose as ONE ring. The composite compares only the low-5-bit id (key & 31) for "same
-    // object → no internal seam" and reads the per-category thickness from the high bits, so body
-    // (CAT_ENTITY) and armor (CAT_ARMOR) of one figure merge into one ring while staying distinct from other
-    // figures. Reset each frame in beginFrame().
-    private static final Map<Object, Integer> glowIdByIdentity = new IdentityHashMap<>();
+    private static final Map<Object, Integer> glowKeyByIdentity = new IdentityHashMap<>();
 
     public static int glowKeyFor(Object identity, int category) {
-        int id = glowIdByIdentity.computeIfAbsent(identity, k -> nextGlowId());
-        return (category << 5) | id;
+        return glowKeyByIdentity.computeIfAbsent(identity, k -> nextObjectKey());
     }
 
-    // Shaders
+    // A key nextGlowKey or glowKeyFor did not hand out this frame (another mod building its own) is an object of
+    // its own, so it still gets an id and stays inside the drain's tables.
+    private static int ownKey(int key) {
+        return key >= 1 && key <= glowKeyCounter ? key : nextObjectKey();
+    }
 
     private static ShaderInstance silhouetteShader;
     private static ShaderInstance compositeShader;
@@ -116,54 +113,35 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static Uniform uSilBiasScale;
     private static Uniform uRowSearchRadius, uRowTargetId;
 
-    /** Mod-event-bus listener; registered from {@link CustomGlintClientInit#run}. The
-     *  {@code "vertex"}/{@code "fragment"} program names inside each core-shader JSON must be namespaced
-     *  ({@code "customglint:glow_silhouette"}); a bare name defaults to {@code minecraft}. */
+    // The "vertex" and "fragment" names inside each core-shader JSON must be namespaced
+    // ("customglint:glow_silhouette"); a bare name defaults to minecraft.
     public static void registerShaders(RegisterShadersEvent event) {
-        try {
-            event.registerShader(
-                    new ShaderInstance(event.getResourceProvider(),
-                            CustomGlint.res("glow_silhouette"),
-                            DefaultVertexFormat.NEW_ENTITY),
-                    shader -> {
-                        silhouetteShader = shader;
-                        uSilBiasScale = shader.getUniform("OcclusionBiasScale");
-                    });
-            event.registerShader(
-                    new ShaderInstance(event.getResourceProvider(),
-                            CustomGlint.res("glow_composite"),
-                            DefaultVertexFormat.POSITION_TEX),
-                    shader -> {
-                        compositeShader = shader;
-                        uSearchRadius   = shader.getUniform("SearchRadius");
-                        uThicknessScale = shader.getUniform("ThicknessScale");
-                        uProjA          = shader.getUniform("ProjA");
-                        uProjB          = shader.getUniform("ProjB");
-                        uTargetId       = shader.getUniform("TargetId");
-                        uGuiMode        = shader.getUniform("GuiMode");
-                        uUseRowScan     = shader.getUniform("UseRowScan");
-                    });
-        } catch (Exception e) {
-            LOGGER.error("[{}] failed to register glow-outline shaders", MOD_ID, e);
-        }
-        // Its own try, since the composite runs without it, scanning its full kernel everywhere.
+        // Cleared first, so a program that fails to load on a reload doesn't leave the closed one in use. The
+        // drains skip without the first two. The row scan is registered on its own, since the composite runs
+        // without it, scanning its full kernel everywhere.
+        silhouetteShader = null;
+        compositeShader = null;
         rowScanShader = null;
-        try {
-            event.registerShader(
-                    new ShaderInstance(event.getResourceProvider(),
-                            CustomGlint.res("glow_rowscan"),
-                            DefaultVertexFormat.POSITION_TEX),
-                    shader -> {
-                        rowScanShader = shader;
-                        uRowSearchRadius = shader.getUniform("SearchRadius");
-                        uRowTargetId     = shader.getUniform("TargetId");
-                    });
-        } catch (Exception e) {
-            LOGGER.error("[{}] failed to register the glow row-scan shader", MOD_ID, e);
-        }
+        CustomGlintRenderer.registerShader(event, "glow_silhouette", DefaultVertexFormat.NEW_ENTITY, shader -> {
+            silhouetteShader = shader;
+            uSilBiasScale = shader.getUniform("OcclusionBiasScale");
+        });
+        CustomGlintRenderer.registerShader(event, "glow_composite", DefaultVertexFormat.POSITION_TEX, shader -> {
+            compositeShader = shader;
+            uSearchRadius   = shader.getUniform("SearchRadius");
+            uThicknessScale = shader.getUniform("ThicknessScale");
+            uProjA          = shader.getUniform("ProjA");
+            uProjB          = shader.getUniform("ProjB");
+            uTargetId       = shader.getUniform("TargetId");
+            uGuiMode        = shader.getUniform("GuiMode");
+            uUseRowScan     = shader.getUniform("UseRowScan");
+        });
+        CustomGlintRenderer.registerShader(event, "glow_rowscan", DefaultVertexFormat.POSITION_TEX, shader -> {
+            rowScanShader = shader;
+            uRowSearchRadius = shader.getUniform("SearchRadius");
+            uRowTargetId     = shader.getUniform("TargetId");
+        });
     }
-
-    // Offscreen mask target
 
     private static TextureTarget maskTarget;
 
@@ -209,7 +187,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.colorMask(true, true, true, true);
     }
 
-    /** Released on resource reload (registered via {@code CustomGlintRenderer.additionalReloadCleanup}). */
+    static void registerGauges() {
+        GlintProfiler.gauge("glow.silhouetteTypes", () -> texSilhouetteRTs.size() + texSilhouetteTriRTs.size());
+        GlintProfiler.gauge("glow.vertexArenaKB", () -> arena.length * 4L >> 10);
+        GlintProfiler.gauge("glow.maskTarget", () -> maskTarget == null ? 0 : (long) maskTarget.width * maskTarget.height);
+    }
+
     public static void release() {
         if (maskTarget != null) { maskTarget.destroyBuffers(); maskTarget = null; }
         if (rowTarget != null) { rowTarget.destroyBuffers(); rowTarget = null; }
@@ -258,33 +241,37 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return silhouetteRT;
     }
 
-    // Fallback for a special-item RenderType whose own texture couldn't be resolved: opaque vanilla white
-    // (alpha test always passes) → the whole model hull fills.
+    // Fallback for a special-item RenderType whose own texture couldn't be resolved: opaque vanilla white, so the
+    // alpha test always passes and the whole model hull fills.
     private static final ResourceLocation WHITE_TEXTURE = new ResourceLocation("minecraft", "textures/misc/white.png");
 
-    // Per-texture silhouette RTs for special / 3D BEWLR items, whose ring must follow the REAL shape via
-    // the item texture's alpha. Cached by texture; cleared on resource reload.
-    private static final Map<ResourceLocation, RenderType> texSilhouetteRTs = new HashMap<>();
+    // Mods that mint a texture per entity (skins, generated armor textures) would otherwise grow the two maps
+    // below for the whole session.
+    private static final int SILHOUETTE_CACHE_CAP = 256;
+
+    // A special item's ring follows its own texture's alpha, so its silhouette type is per texture.
+    private static final Map<ResourceLocation, RenderType> texSilhouetteRTs =
+            CustomGlintRenderer.boundedTypeCache(SILHOUETTE_CACHE_CAP);
 
     private static RenderType silhouetteTexRT(ResourceLocation tex) {
         return texSilhouetteRTs.computeIfAbsent(tex,
                 t -> buildSilhouetteRT("customglint:glow_silhouette_tex_" + t, t));
     }
 
-    // TRIANGLES-mode counterpart of {@link #silhouetteTexRT}, for triangle-list silhouette captures
-    // (Epic Fight patched entity meshes). Cached separately; cleared on resource reload.
-    private static final Map<ResourceLocation, RenderType> texSilhouetteTriRTs = new HashMap<>();
+    private static final Map<ResourceLocation, RenderType> texSilhouetteTriRTs =
+            CustomGlintRenderer.boundedTypeCache(SILHOUETTE_CACHE_CAP);
 
     private static RenderType silhouetteTexTriangleRT(ResourceLocation tex) {
         return texSilhouetteTriRTs.computeIfAbsent(tex,
                 t -> buildSilhouetteRT("customglint:glow_silhouette_tri_" + t, t, VertexFormat.Mode.TRIANGLES));
     }
 
-    // RenderType → texture resolution (for special-item silhouettes)
     // A BEWLR (trident, shield, modded custom renderers) draws its model through RenderTypes bound to the
-    // item's OWN texture, whose alpha is the real shape. Read that texture off the composite state via the
+    // item's own texture, whose alpha is the real shape. Read that texture off the composite state via the
     // accessor mixins; WHITE_TEXTURE (full fill) for non-composite / textureless RTs. Cached per RenderType.
-    private static final Map<RenderType, ResourceLocation> rtTextureCache = new IdentityHashMap<>();
+    // Weak (identity) keys: a mod that makes a RenderType per draw would otherwise pin every one it ever made here
+    // until the next resource reload.
+    private static final Map<RenderType, ResourceLocation> rtTextureCache = new MapMaker().weakKeys().makeMap();
 
     public static ResourceLocation resolveRenderTypeTexture(RenderType rt) {
         ResourceLocation r = rtTextureCache.get(rt);
@@ -334,7 +321,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // steps and the ring matches the pixel-art icon instead of a screen-pixel-smooth edge.
     // {@code thickness} = the widest category thickness among the box's silhouettes (world only, 0 in the
     // GUI, which derives its reach from snap). Times scale it bounds the ring, so it sets the pass radius.
-    private record Box(int x, int y, int w, int h, float scale, int id, float dist, int prio, float snap,
+    private record Box(int x, int y, int w, int h, float scale, int id, float dist, float snap,
                        int thickness) {}
     private static final List<Box> itemBoxes = new ArrayList<>();
 
@@ -379,14 +366,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // {@code anchor} = the GUI-space slot centre + size (the {@code cg_guiAnchor} tuple); null for
     // world / first-person jobs (they scissor by silhouette bounds, not a slot).
     private record ItemJob(List<BakedQuad> quads, PoseStack.Pose pose, Matrix4f modelView,
-                           int light, int color, int category, float[] anchor, int[] scissor) {}
+                           int color, int category, float[] anchor, int[] scissor, int key) {}
 
-    // Special / 3D BEWLR items: camera-relative {@code [x,y,z,u,v]} per vertex (QUADS order) captured by
-    // re-rendering the item into a record-only buffer, traced against {@code tex}. All buckets of one item
-    // share a {@code key} so the multi-texture item composes as ONE ring.
-    // {@code triangles}: replay the captured stream through a TRIANGLES-mode silhouette RT rather than
-    // the default QUADS (set for Epic Fight patched-entity meshes, whose draw is a triangle list).
-    private record ModelJob(float[] data, int len, ResourceLocation tex, Matrix4f modelView,
+    // Camera-relative [x,y,z,u,v] per vertex, traced against tex. data is the frame's vertex arena as it stood when the
+    // job was queued, offset where this job's vertices start in it. triangles replays through a TRIANGLES-mode type
+    // (Epic Fight's triangle lists).
+    private record ModelJob(float[] data, int offset, int len, ResourceLocation tex, Matrix4f modelView,
                             int color, int key, int category, float[] anchor, int[] scissor, boolean triangles) {}
 
     private static final List<ItemJob> worldJobs = new ArrayList<>();
@@ -396,134 +381,111 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final List<ModelJob> modelFpJobs = new ArrayList<>();
     private static final List<ModelJob> modelGuiJobs = new ArrayList<>();
 
-    /** Snapshot the live GL scissor (lower-left, framebuffer pixels) at queue time so a GUI icon's ring can be
-     *  clipped to whatever clip was active when the icon drew (wand-preview recess, scroll viewport). The GUI
-     *  drain now runs once per context (after the screen's scissor has been popped), so it can no longer read
-     *  the icon's clip live. Returns null when no scissor is active (normal slots). */
+    // Snapshot the live GL scissor (lower-left, framebuffer pixels) at queue time so a GUI icon's ring can be
+    // clipped to whatever clip was active when the icon drew (wand-preview recess, scroll viewport). The GUI
+    // drain runs once per context, after the screen's scissor has been popped, so it can't read the icon's
+    // clip live. Returns null when no scissor is active (normal slots).
     private static int[] captureScissor() {
-        if (!GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)) return null;
-        int[] box = new int[4];
-        GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
-        return box;
+        // Timed, not just counted: a GL read can stall on the driver.
+        long started = GlintProfiler.begin();
+        try {
+            if (!GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)) return null;
+            int[] box = new int[4];
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
+            return box;
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.GL_QUERY, started);
+        }
     }
 
-    /** Queue a world-space glowing item (third-person held / dropped / frame / other player). {@code pose}
-     *  is the item's camera-relative pose at its {@code ItemRenderer.render} RETURN; {@code modelView} is a
-     *  COPY of the live {@code RenderSystem} modelview at that draw point. The silhouette is replayed under
-     *  that same modelview at drain. The AFTER_WEATHER live modelview differs (it would otherwise double
-     *  the camera transform and offset the ring). */
+    // pose is the item's camera-relative pose at its render RETURN, modelView a copy of the live modelview there.
+    // The drain replays that modelview: the AFTER_WEATHER one would apply the camera twice and offset the ring.
     public static void queueWorldItem(List<BakedQuad> quads, PoseStack.Pose pose, Matrix4f modelView,
                                       int light, int color) {
         if (!pose.pose().isFinite()) return;
-        if (CustomGlintRenderer.isInShadowPass()) return; // don't capture the Iris shadow-map pass
-        worldJobs.add(new ItemJob(quads, pose, modelView, light, color, CAT_ITEM, null, null));
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
+        worldJobs.add(new ItemJob(quads, pose, modelView, color, CAT_ITEM, null, null, nextObjectKey()));
     }
 
-    /** Queue a glowing item rendered into a GUI / inventory / HUD slot ({@code ItemDisplayContext.GUI}).
-     *  {@code pose} is the reproduced GUI transform, so the silhouette vertices are in GUI screen space; it
-     *  is drained once per GUI context (see {@link #drainGui()}) while the GUI ortho ProjMat / ModelView are
-     *  still live, projecting the silhouette exactly onto the drawn icon. {@code anchor} is the icon's
-     *  GUI-space slot centre + size so the drain can size + clamp the ring to the real icon; the live GL
-     *  scissor is captured here so the ring clips to whatever clip was active when the icon drew. */
+    // pose is the reproduced GUI transform, so the vertices are in GUI screen space. anchor is the slot's centre
+    // and size, which the drain sizes the ring to; the live scissor is captured so the ring clips as the icon did.
     public static void queueGuiItem(List<BakedQuad> quads, PoseStack.Pose pose, int light, int color,
                                     float[] anchor) {
         if (!pose.pose().isFinite()) return;
-        guiJobs.add(new ItemJob(quads, pose, null, light, color, CAT_ITEM, anchor, captureScissor()));
+        GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
+        guiJobs.add(new ItemJob(quads, pose, null, color, CAT_ITEM, anchor, captureScissor(), nextObjectKey()));
     }
 
-    // First-person hand pass flag
     // Set across GameRenderer.renderItemInHand (the vanilla first-person hand pass, which nothing cancels).
-    // Any item captured while this is true belongs to the FP held queue REGARDLESS of its display context:
-    // FP-replacing mods (Punchy, First-Person Model) render the held item with a THIRD_PERSON_*_HAND display
-    // context (their 3D arm shows the item third-person-style), so the ctx alone misroutes it to the world
-    // queue and the world drain then replays it under the wrong (world) projection → the ring lands off-screen.
-    private static final ThreadLocal<Boolean> IN_FP_HAND = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    public static void setFpHandPass(boolean v) { if (v) IN_FP_HAND.set(Boolean.TRUE); else IN_FP_HAND.remove(); }
-    public static boolean inFpHandPass() { return IN_FP_HAND.get(); }
+    // Anything captured while it is set goes to the FP held queue whatever its display context: Punchy and
+    // First-Person Model draw the held item with a THIRD_PERSON_*_HAND context, which would send it to the world
+    // queue and its ring off-screen. Lowered at every frame start, so a hand render that was cancelled or threw
+    // can't route the next frame's world items here.
+    private static boolean inFpHand;
+    public static void setFpHandPass(boolean v) { inFpHand = v; }
+    public static boolean inFpHandPass() { return inFpHand; }
 
-    /** True when the item currently being drawn belongs to the first-person hand: either our own hand-pass flag
-     *  is armed (vanilla / Punchy / FPM off-pack), or Iris is in its HAND phase (the hand is drawn there under a
-     *  shader pack, outside renderItemInHand/renderHandsWithItems, so the flag never arms). */
+    // Our hand-pass flag (vanilla, Punchy, FPM off-pack), or Iris's HAND phase: under a pack the hand is drawn
+    // there, outside renderItemInHand and renderHandsWithItems, so the flag never arms.
     public static boolean isFpHand() { return inFpHandPass() || CustomGlintRenderer.isShaderHandPass(); }
 
-    /** Queue a first-person held item. {@code pose} is the item's pose at its render RETURN inside
-     *  {@code renderHandsWithItems}; {@code modelView} is a copy of the live modelview there. Drained at
-     *  the RETURN of {@code renderHandsWithItems} (see {@link #drainHeldFp()}) under the live hand-FOV
-     *  projection, so it composites over the already-flushed hand items. CAT_HELD_FP → a thicker ring. */
+    // Drained at the end of the hand pass under the hand-FOV projection, over the already flushed hand items.
     public static void queueHeldFpItem(List<BakedQuad> quads, PoseStack.Pose pose, Matrix4f modelView,
                                        int light, int color) {
         if (!pose.pose().isFinite()) return;
         if (CustomGlintRenderer.isInShadowPass()) return;
         snapshotHeldFpProjection();
-        heldFpJobs.add(new ItemJob(quads, pose, modelView, light, color, CAT_HELD_FP, null, null));
+        GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
+        heldFpJobs.add(new ItemJob(quads, pose, modelView, color, CAT_HELD_FP, null, null, nextObjectKey()));
     }
 
-    /** CAT_HELD_FP for a first-person hand item, else CAT_ITEM. */
-    static int itemCategory(ItemDisplayContext ctx) {
-        boolean fp = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
-                || ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
-        return fp ? CAT_HELD_FP : CAT_ITEM;
-    }
-
-    /** Queue one textured special-item silhouette bucket under an explicit outline {@code key}. A
-     *  multi-texture item (shield base + banner patterns) passes the SAME key for every bucket so they
-     *  compose as one ring with no internal seam. Routed to the world / FP / GUI drain by {@code ctx}.
-     *  {@code modelView} is the captured draw-time modelview (replayed by the deferred world/FP drain;
-     *  ignored by the immediate GUI drain, which uses the live matrices). */
+    // A multi-texture item (shield base and banner patterns) passes the same key for every bucket, so they form
+    // one ring. modelView is replayed by the world and first-person drains; the GUI drain uses the live matrices.
     static void addItemModelJob(float[] data, int len, ResourceLocation tex, Matrix4f modelView,
                                 int color, ItemDisplayContext ctx, int key, float[] anchor) {
         if (CustomGlintRenderer.isInShadowPass()) return;
-        if (len < 20 || tex == null) return; // need at least one quad (4 verts * 5 floats)
-        if (!allFinite(data, len)) return;
-        float[] copy = new float[len];
-        System.arraycopy(data, 0, copy, 0, len);
+        key = ownKey(key);
+        if (len < 4 * VERTEX_FLOATS || tex == null) return;
+        int offset = stash(data, len);
+        if (offset < 0) return;
         boolean gui = ctx == ItemDisplayContext.GUI;
         boolean fp = !gui && (isFpHand()
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
                 || ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND);
-        ModelJob job = new ModelJob(copy, len, tex, modelView, color, key, fp ? CAT_HELD_FP : CAT_ITEM,
+        ModelJob job = new ModelJob(arena, offset, len, tex, modelView, color, key, fp ? CAT_HELD_FP : CAT_ITEM,
                 gui ? anchor : null, gui ? captureScissor() : null, false);
         if (gui) modelGuiJobs.add(job);
         else if (fp) { snapshotHeldFpProjection(); modelFpJobs.add(job); }
         else modelWorldJobs.add(job);
     }
 
-    /** Queue a posed model silhouette (entity body, entity-surface layer, worn armor piece) traced against
-     *  {@code tex}. {@code data} is camera-relative {@code [x,y,z,u,v]} per vertex (QUADS order) captured by
-     *  re-rendering / teeing the posed model into a record-only buffer; {@code modelView} is a COPY of the
-     *  live RenderSystem modelview at that draw (replayed at drain, matching the world-item path). {@code key}
-     *  comes from {@link #glowKeyFor} so a figure's body + surface layers + armor share one id → ONE unified
-     *  ring. Drained with the world items at {@code AFTER_WEATHER}. */
+    // data is camera-relative [x,y,z,u,v] per vertex in QUADS order. key comes from glowKeyFor, so a figure's body,
+    // surface layers and armor form one ring.
     public static void queueModelOutline(float[] data, int len, ResourceLocation tex, Matrix4f modelView,
                                          int color, int key, int category) {
-        if (CustomGlintRenderer.isInShadowPass()) return; // don't capture the Iris shadow-map pass
-        if (len < 20 || tex == null) return;              // need at least one quad (4 verts * 5 floats)
-        if (!allFinite(data, len)) return;
-        float[] copy = new float[len];
-        System.arraycopy(data, 0, copy, 0, len);
-        modelWorldJobs.add(new ModelJob(copy, len, tex, modelView, color, key, category, null, null, false));
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        key = ownKey(key);
+        if (len < 4 * VERTEX_FLOATS || tex == null) return;
+        int offset = stash(data, len);
+        if (offset < 0) return;
+        modelWorldJobs.add(new ModelJob(arena, offset, len, tex, modelView, color, key, category, null, null, false));
     }
 
-    /** TRIANGLES-mode counterpart of {@link #queueModelOutline}, for a silhouette captured from a
-     *  triangle-list draw (Epic Fight patched-entity meshes route through a TRIANGLES-mode RenderType).
-     *  {@code data} is camera-relative {@code [x,y,z,u,v]} per vertex in triangle-list order; the vertex
-     *  count is trimmed to a multiple of 3 so the deferred TRIANGLES draw never leaves a partial primitive.
-     *  Same {@code key} scheme as {@link #queueModelOutline}: the body mesh + every worn/patched layer of
-     *  one figure share a key and compose as ONE ring. Drained with the world items at {@code AFTER_WEATHER}. */
     public static void queueModelOutlineTriangles(float[] data, int len, ResourceLocation tex, Matrix4f modelView,
                                                   int color, int key, int category) {
-        if (CustomGlintRenderer.isInShadowPass()) return; // don't capture the Iris shadow-map pass
-        if (tex == null || !allFinite(data, len)) return;
-        int verts = len / 5;
-        verts -= verts % 3;               // TRIANGLES: whole primitives only
-        int usable = verts * 5;
-        if (usable < 15) return;          // need at least one triangle (3 verts * 5 floats)
-        float[] copy = new float[usable];
-        System.arraycopy(data, 0, copy, 0, usable);
-        modelWorldJobs.add(new ModelJob(copy, usable, tex, modelView, color, key, category, null, null, true));
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        key = ownKey(key);
+        if (tex == null) return;
+        int verts = len / VERTEX_FLOATS;
+        verts -= verts % 3; // TRIANGLES: whole primitives only
+        int usable = verts * VERTEX_FLOATS;
+        if (usable < 3 * VERTEX_FLOATS) return;
+        int offset = stash(data, usable);
+        if (offset < 0) return;
+        modelWorldJobs.add(new ModelJob(arena, offset, usable, tex, modelView, color, key, category, null, null, true));
     }
 
-    /** Per-frame reset; called from the RenderTickEvent.START listener. */
     public static void beginFrame() {
         worldJobs.clear();
         heldFpJobs.clear();
@@ -531,9 +493,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         modelWorldJobs.clear();
         modelFpJobs.clear();
         modelGuiJobs.clear();
-        glowIdByIdentity.clear();
-        glowIdCounter = 0;
+        glowKeyByIdentity.clear();
+        glowKeyCounter = 0;
         heldFpProjValid = false;
+        inFpHand = false;
+        arenaUsed = 0;
+        liveModelView = null;
     }
 
     // A broken pose from another mod (a NaN arm swing from extreme haste, a zero-scale render) or any other
@@ -570,21 +535,51 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
     }
 
-    // Captured vertices are replayed and projected later; a non-finite one would poison the screen box.
-    private static boolean allFinite(float[] data, int len) {
-        for (int i = 0; i < len; i++) {
-            if (!Float.isFinite(data[i])) return false;
+    // Every captured silhouette is copied out of its recorder, which is reused for the next capture. One array
+    // for the frame rather than one per job: a scene of glowing mobs queued a few dozen arrays a frame, each
+    // garbage by the next. It is rewound at frame start and replaced when it fills; jobs queued before that keep
+    // the array they were queued against, so they are untouched.
+    private static float[] arena = new float[1 << 15];
+    // A silhouette vertex: camera-relative x, y, z, then u, v.
+    static final int VERTEX_FLOATS = 5;
+    private static int arenaUsed;
+
+    // -1 when a value isn't finite: the vertices are projected later, and one bad value would poison the screen box.
+    private static int stash(float[] data, int len) {
+        if (arenaUsed + len > arena.length) {
+            arena = new float[Math.max(arena.length * 2, len * 2)];
+            arenaUsed = 0;
         }
-        return true;
+        int offset = arenaUsed;
+        float[] to = arena;
+        for (int i = 0; i < len; i++) {
+            float v = data[i];
+            if (!Float.isFinite(v)) return -1;
+            to[offset + i] = v;
+        }
+        arenaUsed = offset + len;
+        GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
+        return offset;
     }
 
-    // Drain
+    // A capture keeps the modelview it was drawn under for the deferred replay. Within one pass every capture
+    // sees the same live matrix, so they share one copy instead of each making its own, and the drain groups
+    // jobs by that instance.
+    private static Matrix4f liveModelView;
 
-    /** Drain world-space item outlines at {@code RenderLevelStageEvent.AFTER_WEATHER}, where the live
-     *  projection is the world one the items were drawn with. Used off-pack only; under a shader pack the
-     *  drain is deferred to {@link #drainWorldShaderPack()} (see that method). */
-    public static void drainWorld() {
-        guarded("drainWorld", () -> drain(worldJobs, modelWorldJobs, RenderSystem.getProjectionMatrix()));
+    // Never modified once handed out.
+    public static Matrix4f liveModelView() {
+        Matrix4f live = RenderSystem.getModelViewMatrix();
+        if (liveModelView == null || !liveModelView.equals(live)) liveModelView = new Matrix4f(live);
+        return liveModelView;
+    }
+
+    // Off-pack only, at AFTER_WEATHER, where the live projection is the one the items were drawn with. Under a pack
+    // see drainWorldShaderPack.
+    public static void drainWorld() { guarded("drainWorld", GlowOutlineRenderer::drainWorldUnguarded); }
+
+    private static void drainWorldUnguarded() {
+        drain(worldJobs, modelWorldJobs, RenderSystem.getProjectionMatrix());
     }
 
     // Snapshot of the hand-FOV projection taken when a first-person held item is captured (inside the hand
@@ -639,35 +634,28 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         drain(worldJobs, modelWorldJobs, WORLD_PROJ);
     }
 
-    /** Drain GUI / inventory / HUD item outlines. Called ONCE per GUI context (container foreground, screen
-     *  post, HUD render post; see {@code CustomGlintClientInit}) rather than once per item flush, so all of a
-     *  frame's glowing icons composite in a single mask pass instead of N framebuffer ping-pongs. By the time
-     *  any of those hooks fire the icons (and their slot backgrounds) have already flushed to the main target,
-     *  and the GUI ortho projection / modelview they were drawn under are still the live RenderSystem matrices
-     *  (the per-icon slot position lives in the captured pose, not RS state, so the live base matrices are the
-     *  same at any point in the GUI render). So each captured GUI-space silhouette projects exactly onto its
-     *  drawn icon and the ring composites into the margin around it. Differs from {@link #drain}: (1) no captured-modelview
-     *  replay: the live matrices ARE the draw matrices, so accumulate directly; (2) the scene-depth occlusion
-     *  sampler is left UNBOUND (stale world depth would wrongly occlude every flat icon); (3) ring thickness is
-     *  driven by the icon's on-screen size (GUI_RING_ITEM_PIXELS) not camera distance; (4) each ring box is
-     *  clipped to the GL scissor captured when that icon drew (wand-preview box, scroll viewport), so the
-     *  per-icon clip survives this drain running after the screen's scissor was popped. */
-    public static void drainGui() { guarded("drainGui", GlowOutlineRenderer::drainGuiUnguarded); }
+    // Drain GUI / inventory / HUD item outlines, once per GUI context (container foreground, screen post, HUD
+    // post; see CustomGlintClientInit) so a frame's glowing icons share one mask pass. By then the icons
+    // have flushed, and the GUI matrices they drew under are still live (the slot position lives in the captured
+    // pose). Differs from drain: no modelview replay; no scene-depth occlusion (stale world depth would
+    // hide every icon); ring thickness follows the icon's on-screen size (GUI_RING_ITEM_PIXELS), not distance;
+    // each box is clipped to the scissor captured when its icon drew, since the screen's is popped by now.
+    public static void drainGui() { drainGui(Minecraft.getInstance().getMainRenderTarget()); }
+
+    // Into target, for GUI drawn to a target of its own (the guide's page export); it is left bound.
+    public static void drainGui(RenderTarget target) {
+        guarded("drainGui", () -> drainGuiUnguarded(target));
+    }
 
     // The scissor drainGuiUnguarded found, restored in its finally. Not reentrant: GUI drains never nest.
     private static final int[] PREV_SCISSOR = new int[4];
 
-    private static void drainGuiUnguarded() {
+    private static void drainGuiUnguarded(RenderTarget main) {
         if (guiJobs.isEmpty() && modelGuiJobs.isEmpty()) return;
         if (silhouetteShader == null || compositeShader == null) { guiJobs.clear(); modelGuiJobs.clear(); return; }
 
-        Minecraft mc = Minecraft.getInstance();
-        RenderTarget main = mc.getMainRenderTarget();
-
-        // Save/restore the live GL scissor for hygiene only. The composite toggles it per box and would
-        // otherwise leave it disabled. Per-icon clipping uses each job's OWN scissor (captured when the icon
-        // drew); the live scissor here is no longer the icon's clip, since this drain runs once per GUI
-        // context after the screen popped its scissor. Read BEFORE the try so the finally can restore it.
+        // The composite toggles the scissor per box, so the live one is handed back after. It isn't any icon's
+        // clip; those come from each job's captured scissor.
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         int[] prevBox = PREV_SCISSOR;
         if (prevScissor) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevBox);
@@ -688,30 +676,30 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             RenderSystem.colorMask(true, true, true, true);
             maskTarget.clear(Minecraft.ON_OSX);
             maskTarget.bindWrite(true);
-            RenderSystem.setShaderTexture(1, 0); // GUI: no scene-depth occlusion (stale world depth would erase icons)
+            RenderSystem.setShaderTexture(1, 0);
             itemBoxes.clear();
+            assignMaskIds(guiJobs, modelGuiJobs, main, null);
 
             VertexConsumer base = MASK_BUFFERS.getBuffer(silhouetteRT());
             for (ItemJob job : guiJobs) {
                 resetCamBox();
-                int key = nextGlowKey(job.category);
+                int id = maskIdOf(job.key);
                 int r = (job.color >> 16) & 0xFF, g = (job.color >> 8) & 0xFF, b = job.color & 0xFF;
-                SilhouetteConsumer sc = new SilhouetteConsumer(base, r, g, b, key);
-                for (BakedQuad quad : job.quads) {
-                    sc.putBulkData(job.pose, quad, 1.0f, 1.0f, 1.0f, job.light, OverlayTexture.NO_OVERLAY);
-                }
-                Box box = computeGuiBox(main.width, main.height, key & 31, false, job.anchor);
-                if (box != null && job.scissor() != null) box = intersectBox(box, job.scissor());
+                SilhouetteConsumer sc = new SilhouetteConsumer(base, r, g, b, (job.category << 5) | id);
+                emitItem(sc, job);
+                Box box = computeGuiBox(main.width, main.height, id, false, job.anchor);
+                box = clipToScissor(box, job.scissor());
                 if (box != null) itemBoxes.add(box);
             }
             for (ModelJob job : modelGuiJobs) {
                 resetCamBox();
                 VertexConsumer tc = MASK_BUFFERS.getBuffer(silhouetteTexRT(job.tex));
                 int r = (job.color >> 16) & 0xFF, g = (job.color >> 8) & 0xFF, b = job.color & 0xFF;
-                SilhouetteConsumer sc = new SilhouetteConsumer(tc, r, g, b, job.key);
+                int id = maskIdOf(job.key);
+                SilhouetteConsumer sc = new SilhouetteConsumer(tc, r, g, b, (job.category << 5) | id);
                 emitModel(sc, job);
-                Box box = computeGuiBox(main.width, main.height, job.key & 31, true, job.anchor);
-                if (box != null && job.scissor() != null) box = intersectBox(box, job.scissor());
+                Box box = computeGuiBox(main.width, main.height, id, true, job.anchor);
+                box = clipToScissor(box, job.scissor());
                 if (box != null) itemBoxes.add(box);
             }
             MASK_BUFFERS.endBatch();
@@ -729,9 +717,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 }
                 compositeEnd();
             }
-        } catch (Throwable t) {
-            // Log, but let the finally restore state. See bindMainAndResetState for why that's load-bearing.
-            LOGGER.error("[{}] glow GUI drain failed", MOD_ID, t);
         } finally {
             bindMainAndResetState(main, true);
             if (prevScissor) RenderSystem.enableScissor(prevBox[0], prevBox[1], prevBox[2], prevBox[3]);
@@ -813,9 +798,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         try {
             accumulate(jobs, models, main, proj, sceneOcclusion);
             composite(main, itemBoxes, proj.m22(), proj.m32());
-        } catch (Throwable t) {
-            // Log, but let the finally restore state. See bindMainAndResetState for why that's load-bearing.
-            LOGGER.error("[{}] glow world drain failed", MOD_ID, t);
         } finally {
             bindMainAndResetState(main, false);
             jobs.clear();
@@ -845,6 +827,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.setShaderTexture(1, sceneOcclusion ? main.getDepthTextureId() : 0);
         if (uSilBiasScale != null) uSilBiasScale.set(0.0f);
         itemBoxes.clear();
+        assignMaskIds(jobs, models, main, proj);
 
         // One emit pass per distinct captured modelview, all into the same already-cleared mask, so the
         // composite below still sees every object in one image and runs once.
@@ -907,29 +890,26 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         for (ItemJob job : jobs) {
             if (!modelView.equals(job.modelView)) continue;
             resetCamBox();
-            int key = nextGlowKey(job.category);
+            int id = maskIdOf(job.key);
             int r = (job.color >> 16) & 0xFF, g = (job.color >> 8) & 0xFF, b = job.color & 0xFF;
-            SilhouetteConsumer sc = new SilhouetteConsumer(base, r, g, b, key);
-            for (BakedQuad quad : job.quads) {
-                sc.putBulkData(job.pose, quad, 1.0f, 1.0f, 1.0f, job.light, OverlayTexture.NO_OVERLAY);
-            }
-            addWorldBox(main, job.category, key & 31);
+            emitItem(new SilhouetteConsumer(base, r, g, b, (job.category << 5) | id), job);
+            Box box = worldBox(main, job.category, id);
+            if (box != null) itemBoxes.add(box);
         }
-        // Special items: each bucket traces its own texture, so switch the bound silhouette RT per texture
-        // (the immediate buffer flushes the prior batch on each switch). The per-job key makes a
-        // multi-texture item's buckets share one id → one unified ring.
+        // The immediate buffer flushes the previous batch whenever the texture's type changes.
         for (ModelJob job : models) {
             if (!modelView.equals(job.modelView)) continue;
             resetCamBox();
             VertexConsumer tc = MASK_BUFFERS.getBuffer(
                     job.triangles ? silhouetteTexTriangleRT(job.tex) : silhouetteTexRT(job.tex));
             int r = (job.color >> 16) & 0xFF, g = (job.color >> 8) & 0xFF, b = job.color & 0xFF;
-            SilhouetteConsumer sc = new SilhouetteConsumer(tc, r, g, b, job.key);
-            emitModel(sc, job);
-            addWorldBox(main, job.category, job.key & 31);
+            int id = maskIdOf(job.key);
+            emitModel(new SilhouetteConsumer(tc, r, g, b, (job.category << 5) | id), job);
+            Box box = worldBox(main, job.category, id);
+            if (box != null) itemBoxes.add(box);
         }
         // Flush before restoring the matrices: the buffered vertices only draw at endBatch, and that draw reads
-        // the LIVE matrices. Anything still buffered would draw under the next group's.
+        // the live matrices. Anything still buffered would draw under the next group's.
         MASK_BUFFERS.endBatch();
 
         RenderSystem.setProjectionMatrix(prevProj, prevSorting);
@@ -937,15 +917,15 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.applyModelViewMatrix();
     }
 
-    /** Boxes the silhouette just accumulated, padded for the ring it can actually draw (see
-     *  {@link #ringRadius}) rather than the widest category in the drain. */
-    private static void addWorldBox(RenderTarget main, int category, int id) {
+    // Padded for the ring this object can draw (ringRadius), not the widest category in the drain. null when off
+    // screen.
+    @Nullable
+    private static Box worldBox(RenderTarget main, int category, int id) {
         float d = computeDist();
         float scale = computeScale(d);
         int[] box = SCISSOR_SCRATCH;
-        if (computeScissor(main.width, main.height, ringRadius(CAT_THICKNESS[category], scale), box)) {
-            itemBoxes.add(new Box(box[0], box[1], box[2], box[3], scale, id, d, 0, 1.0f, CAT_THICKNESS[category]));
-        }
+        if (!computeScissor(main.width, main.height, ringRadius(CAT_THICKNESS[category], scale), box)) return null;
+        return new Box(box[0], box[1], box[2], box[3], scale, id, d, 1.0f, CAT_THICKNESS[category]);
     }
 
     // The composite rings a source out to r = THICKNESS * ThicknessScale, so ceil(r) texels covers every tap.
@@ -953,12 +933,29 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return Math.max(1, (int) Math.ceil(thickness * scale));
     }
 
-    /** Replay a captured special item's {@code [x,y,z,u,v]} vertices (camera-relative, QUADS order) into
-     *  the texture-bound silhouette buffer. The real UVs drive the shader's alpha-discard against the item
-     *  texture, so the silhouette follows the real shape (not a square model hull). */
+    // A flat item's quads as [x,y,z,u,v] under its pose, for the bulk write. Render thread only.
+    private static float[] itemScratch = new float[64 * 4 * VERTEX_FLOATS];
+
+    private static void emitItem(SilhouetteConsumer sc, ItemJob job) {
+        int floats = 0;
+        for (BakedQuad quad : job.quads) floats += quadFloats(quad);
+        if (itemScratch.length < floats) itemScratch = new float[Math.max(floats, itemScratch.length * 2)];
+        int at = 0;
+        for (BakedQuad quad : job.quads) {
+            recordQuad(job.pose, quad, itemScratch, at);
+            at += quadFloats(quad);
+        }
+        writeVertices(sc, itemScratch, 0, at / VERTEX_FLOATS);
+    }
+
+    // The real UVs drive the alpha-discard against the item texture, so the silhouette follows the real shape.
     private static void emitModel(SilhouetteConsumer sc, ModelJob job) {
-        float[] d = job.data;
-        for (int i = 0; i + 4 < job.len; i += 5) {
+        writeVertices(sc, job.data, job.offset, job.len / VERTEX_FLOATS);
+    }
+
+    private static void writeVertices(SilhouetteConsumer sc, float[] d, int offset, int count) {
+        for (int v = sc.push(d, offset, count); v < count; v++) {
+            int i = offset + v * VERTEX_FLOATS;
             sc.vertex(d[i], d[i + 1], d[i + 2]);
             sc.color(255, 255, 255, 255);   // overridden to glow colour + key by SilhouetteConsumer
             sc.uv(d[i + 3], d[i + 4]);
@@ -1143,54 +1140,183 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         x1 = Math.min(x1, (int) Math.ceil(cx + halfFb));
         y1 = Math.min(y1, (int) Math.ceil(cy + halfFb));
         if (x1 <= x0 || y1 <= y0) return null;
-        // snap carries the per-icon ring reach (texels); drainGui sets ThicknessScale = reach / SearchRadius
-        // so each icon rings to its OWN reach (the shader limits the GUI kernel per pass).
-        return new Box(x0, y0, x1 - x0, y1 - y0, 1.0f, id, 0.0f, 0, reach, 0);
+        return new Box(x0, y0, x1 - x0, y1 - y0, 1.0f, id, 0.0f, reach, 0);
     }
 
-    /** Intersects a ring box with a saved GL scissor box ({@code [x,y,w,h]}, bottom-left); null if empty.
-     *  Honours the GUI's own active scissor (wand-editor preview box, scroll panel) so the ring can't draw
-     *  past it onto the surrounding GUI. */
+    @Nullable
     private static Box intersectBox(Box b, int[] s) {
         int x0 = Math.max(b.x, s[0]);
         int y0 = Math.max(b.y, s[1]);
         int x1 = Math.min(b.x + b.w, s[0] + s[2]);
         int y1 = Math.min(b.y + b.h, s[1] + s[3]);
         if (x1 <= x0 || y1 <= y0) return null;
-        return new Box(x0, y0, x1 - x0, y1 - y0, b.scale, b.id, b.dist, b.prio, b.snap, b.thickness);
+        return new Box(x0, y0, x1 - x0, y1 - y0, b.scale, b.id, b.dist, b.snap, b.thickness);
     }
 
-    /** Groups boxes by outline id in-place: same-id boxes union into one (MAX scale, MIN dist); distinct
-     *  ids stay separate for the per-id far→near passes. O(n^2), n small. */
-    private static void groupById(List<Box> boxes) {
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            outer:
-            for (int i = 0; i < boxes.size(); i++) {
-                for (int j = i + 1; j < boxes.size(); j++) {
-                    if (boxes.get(i).id == boxes.get(j).id) {
-                        boxes.set(i, unionBox(boxes.get(i), boxes.get(j)));
-                        boxes.remove(j);
-                        changed = true;
-                        break outer;
-                    }
+    // The mask carries 5 bits of id, so a drain with more than 31 glowing objects has to reuse ids, and two
+    // objects that share one read as the same object to the composite: no ring where they meet. A drain with 31
+    // objects or fewer numbers them in order, and past that each object takes the lowest id no object touching its
+    // ring box already has. Only that case measures the boxes, with one extra pass over the vertices.
+
+    // The id of each object key for the drain in progress, indexed by key. Written for every object a drain
+    // emits before it emits them, so a stale entry from an earlier drain is never read.
+    private static int[] maskIdByKey = new int[64];
+    // This drain's objects in emission order, the drain each key was last seen in, its index here, and its box.
+    private static int[] drainKeys = new int[32];
+    private static int[] seenInDrain = new int[64];
+    private static int[] indexByKey = new int[64];
+    private static Box[] objectBoxes = new Box[32];
+    private static int drainStamp;
+
+    private static int maskIdOf(int key) {
+        return maskIdByKey[key];
+    }
+
+    // proj is what a world drain measures under; null for the GUI drain, which measures under the live matrices.
+    private static void assignMaskIds(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main,
+                                      @Nullable Matrix4f proj) {
+        int keys = glowKeyCounter + 1;
+        if (maskIdByKey.length < keys) {
+            maskIdByKey = Arrays.copyOf(maskIdByKey, keys * 2);
+            seenInDrain = Arrays.copyOf(seenInDrain, keys * 2);
+            indexByKey = Arrays.copyOf(indexByKey, keys * 2);
+        }
+        drainStamp++;
+        int count = 0;
+        for (ItemJob j : jobs) count = addDrainObject(j.key, count);
+        for (ModelJob j : models) count = addDrainObject(j.key, count);
+        if (count <= 31) {
+            for (int i = 0; i < count; i++) maskIdByKey[drainKeys[i]] = i + 1;
+            return;
+        }
+
+        if (objectBoxes.length < count) objectBoxes = new Box[count * 2];
+        Arrays.fill(objectBoxes, 0, count, null);
+        for (ItemJob j : jobs) {
+            if (proj != null) beginAccumulation(main.width, main.height, j.modelView, proj);
+            resetCamBox();
+            emitItem(new SilhouetteConsumer(MEASURE_SINK, 0, 0, 0, 0), j);
+            unionObjectBox(j.key, proj != null ? worldBox(main, j.category, 0)
+                    : clipToScissor(computeGuiBox(main.width, main.height, 0, false, j.anchor), j.scissor));
+        }
+        for (ModelJob j : models) {
+            if (proj != null) beginAccumulation(main.width, main.height, j.modelView, proj);
+            resetCamBox();
+            emitModel(new SilhouetteConsumer(MEASURE_SINK, 0, 0, 0, 0), j);
+            unionObjectBox(j.key, proj != null ? worldBox(main, j.category, 0)
+                    : clipToScissor(computeGuiBox(main.width, main.height, 0, true, j.anchor), j.scissor));
+        }
+
+        for (int i = 0; i < count; i++) {
+            Box mine = objectBoxes[i];
+            int taken = 0;
+            if (mine != null) {
+                for (int k = 0; k < i; k++) {
+                    Box other = objectBoxes[k];
+                    if (other != null && touches(mine, other)) taken |= 1 << maskIdByKey[drainKeys[k]];
                 }
             }
+            int free = ~taken & 0xFFFFFFFE; // ids 1..31
+            // Only an object touching 31 others finds none free; it gets one in turn.
+            maskIdByKey[drainKeys[i]] = free != 0 ? Integer.numberOfTrailingZeros(free) : i % 31 + 1;
         }
+    }
+
+    private static int addDrainObject(int key, int count) {
+        if (seenInDrain[key] == drainStamp) return count;
+        seenInDrain[key] = drainStamp;
+        if (drainKeys.length <= count) drainKeys = Arrays.copyOf(drainKeys, count * 2);
+        drainKeys[count] = key;
+        indexByKey[key] = count;
+        return count + 1;
+    }
+
+    private static void unionObjectBox(int key, @Nullable Box box) {
+        if (box == null) return;
+        int i = indexByKey[key];
+        objectBoxes[i] = objectBoxes[i] == null ? box : unionBox(objectBoxes[i], box);
+    }
+
+    @Nullable
+    private static Box clipToScissor(@Nullable Box box, @Nullable int[] scissor) {
+        return box != null && scissor != null ? intersectBox(box, scissor) : box;
+    }
+
+    private static final VertexConsumer MEASURE_SINK = new VertexConsumer() {
+        @Override public VertexConsumer vertex(double x, double y, double z) { return this; }
+        @Override public VertexConsumer color(int red, int green, int blue, int alpha) { return this; }
+        @Override public VertexConsumer uv(float u, float v) { return this; }
+        @Override public VertexConsumer overlayCoords(int u, int v) { return this; }
+        @Override public VertexConsumer uv2(int u, int v) { return this; }
+        @Override public VertexConsumer normal(float x, float y, float z) { return this; }
+        @Override public void endVertex() {}
+        @Override public void defaultColor(int red, int green, int blue, int alpha) {}
+        @Override public void unsetDefaultColor() {}
+    };
+
+    // Boxes of one outline id, linked through nextInId from the head in ID_HEAD. Ids are 1..31.
+    private static final int[] ID_HEAD = new int[32];
+    private static int[] nextInId = new int[64];
+    private static final List<Box> GROUPED = new ArrayList<>();
+
+    /** Groups boxes by outline id in-place: same-id boxes that touch union into one (max scale, min dist);
+     *  distinct ids stay separate for the per-id far-to-near passes.
+     *
+     *  <p>Same-id boxes that do not touch stay separate too, each a pass of its own. The parts of one figure
+     *  (body, layers, armor) overlap, so they still merge. Past 31 glowing objects two that are far apart can
+     *  share an id (assignMaskIds never gives one to two that touch), and merging those would give one scissor
+     *  rect spanning both with the composite kernel run over everything in between.
+     *
+     *  <p>One walk to bucket the boxes by id, then a merge inside each bucket, where the restart-from-the-top
+     *  loop this replaces was cubic in the box count. */
+    private static void groupById(List<Box> boxes) {
+        int count = boxes.size();
+        if (count < 2) return;
+        if (nextInId.length < count) nextInId = new int[count * 2];
+        Arrays.fill(ID_HEAD, -1);
+        for (int i = count - 1; i >= 0; i--) {
+            int id = boxes.get(i).id & 31;
+            nextInId[i] = ID_HEAD[id];
+            ID_HEAD[id] = i;
+        }
+        List<Box> out = GROUPED;
+        out.clear();
+        for (int id = 0; id < ID_HEAD.length; id++) {
+            int first = out.size();
+            for (int i = ID_HEAD[id]; i >= 0; i = nextInId[i]) {
+                Box box = boxes.get(i);
+                // Fold in every group this box touches. A union can reach a group the box alone did not, so
+                // go round again until none is left.
+                for (int g = first; g < out.size(); ) {
+                    if (touches(out.get(g), box)) {
+                        box = unionBox(out.get(g), box);
+                        out.remove(g);
+                        g = first;
+                    } else {
+                        g++;
+                    }
+                }
+                out.add(box);
+            }
+        }
+        boxes.clear();
+        boxes.addAll(out);
+        out.clear();
+    }
+
+    private static boolean touches(Box a, Box b) {
+        return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
     }
 
     private static Box unionBox(Box a, Box b) {
         int x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y);
         int x1 = Math.max(a.x + a.w, b.x + b.w), y1 = Math.max(a.y + a.h, b.y + b.h);
         return new Box(x0, y0, x1 - x0, y1 - y0, Math.max(a.scale, b.scale), a.id, Math.min(a.dist, b.dist),
-                Math.max(a.prio, b.prio), Math.max(a.snap, b.snap), Math.max(a.thickness, b.thickness));
+                Math.max(a.snap, b.snap), Math.max(a.thickness, b.thickness));
     }
 
-    // Silhouette vertex consumer
-    // Wraps the mask buffer and forces every vertex colour to (glow rgb, key) so the silhouette shader
-    // receives the glow colour in rgb and the per-object key (1..127) in alpha. Position / uv / overlay /
-    // light / normal pass through unchanged (the shader uses only Position, UV0 and the forced Color).
+    // Forces every vertex colour to (glow rgb, key): the silhouette shader reads the glow colour from rgb and the
+    // object's key from alpha.
     private static final class SilhouetteConsumer implements VertexConsumer {
         private final VertexConsumer delegate;
         private final int r, g, b, key;
@@ -1201,7 +1327,13 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
 
         @Override public VertexConsumer vertex(double x, double y, double z) {
-            float fx = (float) x, fy = (float) y, fz = (float) z;
+            track((float) x, (float) y, (float) z);
+            delegate.vertex(x, y, z);
+            return this;
+        }
+
+        // Grows the object's camera-space and screen-space boxes by one vertex (the drain's scissor and ring size).
+        private static void track(float fx, float fy, float fz) {
             if (fx < camBox[0]) camBox[0] = fx;
             if (fy < camBox[1]) camBox[1] = fy;
             if (fz < camBox[2]) camBox[2] = fz;
@@ -1218,9 +1350,78 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 if (sx > screenBox[2]) screenBox[2] = sx;
                 if (sy > screenBox[3]) screenBox[3] = sy;
             }
-            delegate.vertex(x, y, z);
-            return this;
         }
+
+        // NEW_ENTITY, the silhouette RenderTypes' format: position, color, uv, overlay, light, normal (padded)
+        private static final int ENTITY_STRIDE = 36, PUSH_VERTICES = 1024;
+        // NO_OVERLAY as the overlay element's two shorts, and an up normal as the normal element's bytes
+        private static final int OVERLAY_BITS = OverlayTexture.NO_OVERLAY, NORMAL_BITS = 127 << 8;
+
+        /** Writes {@code count} [x,y,z,u,v] vertices of {@code d} from {@code offset} in one go through Embeddium's
+         *  bulk writer: each still grows the boxes, and takes the forced color and key. Returns how many went in, 0
+         *  without Embeddium; the caller writes the rest a vertex at a time.
+         *
+         *  <p>A vertex written the vanilla way is six element calls and an endVertex, and with Oculus installed Iris
+         *  hooks every element step. A glowing backpack in a slot is thousands of vertices, and its silhouette was 82%
+         *  of the render thread with glints and glow on (JFR). The silhouette shader reads position, uv and color only,
+         *  so overlay, light and normal are the constants the per-vertex path writes too. */
+        int push(float[] d, int offset, int count) {
+            // the ints below are laid out as vanilla's byte writes land on a little-endian machine
+            if (ByteOrder.nativeOrder() != ByteOrder.LITTLE_ENDIAN) return 0;
+            Object writer = SodiumBridge.writer(delegate);
+            if (writer == null) return 0;
+            int color = (key & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                long ptr = stack.nmalloc(PUSH_VERTICES * ENTITY_STRIDE);
+                for (int first = 0; first < count; first += PUSH_VERTICES) {
+                    int n = Math.min(PUSH_VERTICES, count - first);
+                    for (int i = 0; i < n; i++) {
+                        int k = offset + (first + i) * VERTEX_FLOATS;
+                        long p = ptr + (long) i * ENTITY_STRIDE;
+                        track(d[k], d[k + 1], d[k + 2]);
+                        MemoryUtil.memPutFloat(p, d[k]);
+                        MemoryUtil.memPutFloat(p + 4, d[k + 1]);
+                        MemoryUtil.memPutFloat(p + 8, d[k + 2]);
+                        MemoryUtil.memPutInt(p + 12, color);
+                        MemoryUtil.memPutFloat(p + 16, d[k + 3]);
+                        MemoryUtil.memPutFloat(p + 20, d[k + 4]);
+                        MemoryUtil.memPutInt(p + 24, OVERLAY_BITS);
+                        MemoryUtil.memPutInt(p + 28, 0);
+                        MemoryUtil.memPutInt(p + 32, NORMAL_BITS);
+                    }
+                    if (!SodiumBridge.push(writer, stack, ptr, n, DefaultVertexFormat.NEW_ENTITY)) return first;
+                }
+            }
+            return count;
+        }
+        // Every glowing flat item's quads are replayed through here at the drain, and putBulkData would otherwise
+        // take vanilla's path (see recordQuad): two arrays, a Vector3f and buffer views per quad and a Vector4f per
+        // vertex. How much of that the JIT took away changed from build to build, and the GUI drain measured 263 KB
+        // a frame for 90 icons in one run and 568 KB in the next. The silhouette shader reads position, uv and the
+        // forced colour only, so the baked per-vertex light isn't applied.
+        private static final Vector3f QUAD_NORMAL = new Vector3f();
+
+        private void putQuad(PoseStack.Pose pose, BakedQuad quad, int light, int overlay) {
+            int[] v = quad.getVertices();
+            int stride = IQuadTransformer.STRIDE, posAt = IQuadTransformer.POSITION, uvAt = IQuadTransformer.UV0;
+            Matrix4f m = pose.pose();
+            Vec3i dir = quad.getDirection().getNormal();
+            pose.normal().transform(dir.getX(), dir.getY(), dir.getZ(), QUAD_NORMAL);
+            float nx = QUAD_NORMAL.x, ny = QUAD_NORMAL.y, nz = QUAD_NORMAL.z;
+            for (int base = 0; base + stride <= v.length; base += stride) {
+                m.transformPosition(Float.intBitsToFloat(v[base + posAt]), Float.intBitsToFloat(v[base + posAt + 1]),
+                        Float.intBitsToFloat(v[base + posAt + 2]), QUAD_POS);
+                vertex(QUAD_POS.x, QUAD_POS.y, QUAD_POS.z, 1.0f, 1.0f, 1.0f, 1.0f,
+                        Float.intBitsToFloat(v[base + uvAt]), Float.intBitsToFloat(v[base + uvAt + 1]),
+                        overlay, light, nx, ny, nz);
+            }
+        }
+
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float red, float green, float blue, int light, int overlay) { putQuad(pose, quad, light, overlay); }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float red, float green, float blue, float alpha, int light, int overlay, boolean readExistingColor) { putQuad(pose, quad, light, overlay); }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float red, float green, float blue, int[] lights, int overlay, boolean mulColor) { putQuad(pose, quad, lights[0], overlay); }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float red, float green, float blue, float alpha, int[] lights, int overlay, boolean mulColor) { putQuad(pose, quad, lights[0], overlay); }
+
         @Override public VertexConsumer color(int red, int green, int blue, int alpha) { delegate.color(r, g, b, key); return this; }
         @Override public VertexConsumer uv(float u, float v) { delegate.uv(u, v); return this; }
         @Override public VertexConsumer overlayCoords(int u, int v) { delegate.overlayCoords(u, v); return this; }
@@ -1231,48 +1432,114 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         @Override public void unsetDefaultColor() { delegate.unsetDefaultColor(); }
     }
 
-    // Special-item capture
-    // A record-only MultiBufferSource handed to the re-rendered BEWLR (trident/shield/modded). Each
-    // emitted vertex's already-transformed (camera-relative) [x,y,z,u,v] is recorded into a bucket keyed by
-    // the texture of the RenderType it drew through, so the silhouette alpha-discards against that texture
-    // and traces the REAL item shape. Textureless RTs fall back to WHITE_TEXTURE (full fill). Drawing the
-    // same shape through several layers records it more than once, harmlessly; the mask write is keyed.
-    public static final class CapturingBufferSource implements MultiBufferSource {
-        private final Map<ResourceLocation, float[]> data = new LinkedHashMap<>();
-        private final Map<ResourceLocation, Integer> counts = new HashMap<>();
+    // Every putBulkData overload ends in vanilla's float[] one, which on anything but a BufferBuilder (the only
+    // consumer Embeddium speeds up) allocates two arrays, a Vector3f and buffer views per quad and a Vector4f per
+    // vertex. A glow capture re-renders the whole item or model into a recorder that only keeps [x,y,z,u,v], so
+    // the recorders read the quad themselves: for a glowing backpack that was about 40 KB a frame each.
+    private static final Vector3f QUAD_POS = new Vector3f();
 
-        /** Queue every captured bucket as a textured special-item silhouette (one shared id for the whole
-         *  item → no seam between textures), routed to the world / FP / GUI drain by {@code ctx}.
-         *  {@code anchor} is the GUI-space slot centre (used only for the GUI drain's slot clamp; null
-         *  otherwise). */
+    static int quadFloats(BakedQuad quad) {
+        return quad.getVertices().length / IQuadTransformer.STRIDE * VERTEX_FLOATS;
+    }
+
+    // dst needs quadFloats(quad) of room from at. Render thread only.
+    static void recordQuad(PoseStack.Pose pose, BakedQuad quad, float[] dst, int at) {
+        int[] v = quad.getVertices();
+        int stride = IQuadTransformer.STRIDE, posAt = IQuadTransformer.POSITION, uvAt = IQuadTransformer.UV0;
+        Matrix4f m = pose.pose();
+        for (int base = 0; base + stride <= v.length; base += stride) {
+            m.transformPosition(Float.intBitsToFloat(v[base + posAt]), Float.intBitsToFloat(v[base + posAt + 1]),
+                    Float.intBitsToFloat(v[base + posAt + 2]), QUAD_POS);
+            dst[at++] = QUAD_POS.x;
+            dst[at++] = QUAD_POS.y;
+            dst[at++] = QUAD_POS.z;
+            dst[at++] = Float.intBitsToFloat(v[base + uvAt]);
+            dst[at++] = Float.intBitsToFloat(v[base + uvAt + 1]);
+        }
+    }
+
+    // Each vertex of a re-rendered special item goes into a bucket for the texture its RenderType binds, so the
+    // silhouette alpha-discards against that texture. A shape drawn through several layers is recorded more than
+    // once, harmlessly.
+    private static final CapturingBufferSource SPECIAL_CAPTURE = new CapturingBufferSource();
+
+    // One is enough: each capture is queued before the next starts, and IN_OUTLINE keeps one from starting inside
+    // another.
+    public static CapturingBufferSource specialCapture() {
+        SPECIAL_CAPTURE.reset();
+        return SPECIAL_CAPTURE;
+    }
+
+    public static final class CapturingBufferSource implements MultiBufferSource {
+        // One recorder per texture this capture drew through, so a vertex goes straight into its bucket: no map
+        // lookup and no boxed count per vertex, which is what a shield or trident re-render emits every frame it
+        // glows. An item draws through a texture or two, so a linear search over these beats a map.
+        private ResourceLocation[] textures = new ResourceLocation[4];
+        private RecordingConsumer[] recorders = new RecordingConsumer[4];
+        private int used;
+
+        // Recorders from earlier captures, to record into arrays already grown. The textures they were for don't
+        // matter: TRIED keeping the recorders keyed by texture across captures, dropping them all past 8 textures,
+        // but a GUI of troll weapons (one texture per variant, more than 8) then dropped and rebuilt them for every
+        // icon, about 14 KB each a frame.
+        private final ArrayDeque<RecordingConsumer> spare = new ArrayDeque<>();
+        private static final int KEPT_RECORDERS = 8;
+
+        void reset() {
+            for (int i = 0; i < used; i++) {
+                if (spare.size() < KEPT_RECORDERS) {
+                    recorders[i].count = 0;
+                    spare.push(recorders[i]);
+                }
+                recorders[i] = null;
+                textures[i] = null;
+            }
+            used = 0;
+        }
+
+        // One key for the whole item, so its textures form one ring with no seam. anchor is for the GUI drain's
+        // slot clamp only.
         public void queueGroups(int color, Matrix4f modelView, ItemDisplayContext ctx, float[] anchor) {
-            int key = nextGlowKey(itemCategory(ctx)); // one id for the whole item → no seam between textures
-            for (Map.Entry<ResourceLocation, float[]> e : data.entrySet()) {
-                addItemModelJob(e.getValue(), counts.get(e.getKey()), e.getKey(), modelView, color, ctx, key, anchor);
+            int key = nextObjectKey();
+            for (int i = 0; i < used; i++) {
+                addItemModelJob(recorders[i].data, recorders[i].count, textures[i], modelView, color, ctx, key, anchor);
             }
         }
 
         @Override public VertexConsumer getBuffer(RenderType renderType) {
             ResourceLocation tex = resolveRenderTypeTexture(renderType);
-            data.computeIfAbsent(tex, k -> new float[1024]);
-            counts.putIfAbsent(tex, 0);
-            return new RecordingConsumer(tex);
+            for (int i = 0; i < used; i++) if (tex.equals(textures[i])) return recorders[i];
+            if (used == textures.length) {
+                textures = Arrays.copyOf(textures, used * 2);
+                recorders = Arrays.copyOf(recorders, used * 2);
+            }
+            RecordingConsumer r = spare.isEmpty() ? new RecordingConsumer() : spare.pop();
+            textures[used] = tex;
+            recorders[used++] = r;
+            return r;
         }
 
-        private void record(ResourceLocation tex, float x, float y, float z, float u, float v) {
-            float[] buf = data.get(tex);
-            int c = counts.get(tex);
-            if (c + 5 > buf.length) { buf = Arrays.copyOf(buf, buf.length * 2); data.put(tex, buf); }
-            buf[c++] = x; buf[c++] = y; buf[c++] = z; buf[c++] = u; buf[c++] = v;
-            counts.put(tex, c);
-        }
-
-        private final class RecordingConsumer implements VertexConsumer {
-            private final ResourceLocation tex;
+        private static final class RecordingConsumer implements VertexConsumer {
+            private float[] data = new float[1024];
+            private int count;
             private float px, py, pz; // stash position until uv flushes the 5-tuple
-            RecordingConsumer(ResourceLocation tex) { this.tex = tex; }
             @Override public VertexConsumer vertex(double x, double y, double z) { px = (float) x; py = (float) y; pz = (float) z; return this; }
-            @Override public VertexConsumer uv(float u, float v) { record(tex, px, py, pz, u, v); return this; }
+            @Override public VertexConsumer uv(float u, float v) {
+                if (count + VERTEX_FLOATS > data.length) data = Arrays.copyOf(data, data.length * 2);
+                data[count++] = px; data[count++] = py; data[count++] = pz; data[count++] = u; data[count++] = v;
+                return this;
+            }
+            // Every putBulkData overload, so none falls through to vanilla's allocating one (see recordQuad).
+            private void put(PoseStack.Pose pose, BakedQuad quad) {
+                int n = quadFloats(quad);
+                if (count + n > data.length) data = Arrays.copyOf(data, Math.max(data.length * 2, count + n));
+                recordQuad(pose, quad, data, count);
+                count += n;
+            }
+            @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, int light, int overlay) { put(pose, quad); }
+            @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light, int overlay, boolean readExistingColor) { put(pose, quad); }
+            @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float r, float g, float b, int[] lights, int overlay, boolean mulColor) { put(pose, quad); }
+            @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float r, float g, float b, float a, int[] lights, int overlay, boolean mulColor) { put(pose, quad); }
             @Override public VertexConsumer color(int r, int g, int b, int a) { return this; }
             @Override public VertexConsumer overlayCoords(int u, int v) { return this; }
             @Override public VertexConsumer uv2(int u, int v) { return this; }
