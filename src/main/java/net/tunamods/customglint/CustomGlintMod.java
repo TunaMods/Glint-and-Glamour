@@ -20,6 +20,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.entity.player.EntityItemPickupEvent;
@@ -49,7 +50,9 @@ import net.tunamods.customglint.module.compat.geckolib.GeckoLibArmorCompat;
 import net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat;
 import net.tunamods.customglint.module.compat.immersivearmors.ImmersiveArmorsCompat;
 import net.tunamods.customglint.module.compat.mekanism.MekanismArmorCompat;
+import net.tunamods.customglint.module.blueprint.FoundTreasures;
 import net.tunamods.customglint.module.guide.GlintGuide;
+import net.tunamods.customglint.module.guide.client.GlintGuideClient;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
@@ -98,10 +101,10 @@ public class CustomGlintMod {
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                 () -> () -> GlintTableClientInit.register(modEventBus));
 
-        // Client-only: warn Photon users that their pack is collapsing multi-layer glints to one. The nested
-        // supplier is load-bearing. Its body is a second invokedynamic, so PhotonGlintNotice only links on the
+        // The nested supplier is needed. Its body is a second invokedynamic, so PhotonGlintNotice only links on the
         // client, however the name is spelled.
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> PhotonGlintNotice.register());
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintGuideClient.register());
 
         ModNetworking.register();
         IceAndFireCompat.register();
@@ -123,9 +126,9 @@ public class CustomGlintMod {
         MinecraftForge.EVENT_BUS.addListener(this::onItemPickup);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStarting);
         MinecraftForge.EVENT_BUS.addListener(this::onLivingDrops);
+        MinecraftForge.EVENT_BUS.addListener(this::onPlayerTick);
     }
 
-    /** Load the glint rules file ({@code /glint rule}) before anyone joins or any loot rolls. */
     private void onServerStarting(ServerStartingEvent event) {
         int n = GlintRules.load();
         if (n > 0) LOGGER.info("Loaded {} glint rule(s) from {}", n, GlintRules.file());
@@ -228,11 +231,16 @@ public class CustomGlintMod {
 
     private void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (!dataPackDesigns.isEmpty()) {
-            ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+        // Sent even when empty: the client keeps the last server's data-pack designs until it is told otherwise.
+        ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
-        }
-        GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintRules.syncTo(player);
         GlintGuide.giveOnFirstJoin(player);
+        FoundTreasures.syncTo(player);
+        GlintTableMenu.syncStoredTo(player);
+    }
+
+    private void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && event.player instanceof ServerPlayer player) FoundTreasures.scan(player);
     }
 }

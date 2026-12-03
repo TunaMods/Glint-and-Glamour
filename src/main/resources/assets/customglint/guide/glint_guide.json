@@ -1,11 +1,11 @@
 {
   "title": "Glint Guide",
   "subtitle": "Glint & Glamour",
-  "intro": "How to find, wear and build your own glints.\n\nStart with Getting started and work down the contents. Hover any item for its name, and hold Shift to stop a slot that cycles.",
+  "intro": "Everything about glints: where to find them, how to put them on, and how to build your own.\n\nThe chapters run in about the order you'll need them. Hover over an item to see its name, and hold Shift to pause a slot that keeps changing.",
   "categories": [
     {
       "name": "Getting started",
-      "description": "What a glint is, where trims come from, and how to put your first one on.",
+      "description": "What glints are, where trims come from, and putting on your first one.",
       "icon": { "item": "customglint:glint_trim", "trim": { "design": "stars", "colors": ["yellow"] } },
       "entries": [
         {
@@ -20,7 +20,7 @@
                 { "item": "minecraft:bow", "builtin": "Gaia" },
                 { "item": "minecraft:elytra", "builtin": "Divine" }
               ],
-              "text": "A glint is the moving shimmer enchanted gear shows. Here you pick its pattern, up to 8 colors, its speed and its size."
+              "text": "A glint is the shimmer that moves across enchanted gear. Here you choose how it looks: the pattern, up to 8 colors, how fast it moves and how big it is."
             },
             {
               "title": "Layers and glow",
@@ -29,7 +29,7 @@
                 { "item": "minecraft:netherite_sword", "builtin": "Eldritch" },
                 { "item": "minecraft:golden_axe", "builtin": "Holy" }
               ],
-              "text": "One glint can stack up to 8 layers, each with its own pattern and colors, each moving its own way.\n\nGear can glow too: a colored outline drawn around its shape."
+              "text": "A glint can have up to 8 layers on top of each other, and every layer has its own pattern, colors and movement.\n\nGear can also glow, which draws a colored outline around it."
             }
           ]
         },
@@ -46,7 +46,7 @@
                 { "item": "customglint:glint_trim", "trim": { "design": "crystal" } },
                 "customglint:glow_trim"
               ],
-              "text": "Glints come on Glint Trims. Open chests: about 1 in 5 holds one, now and then two or three.\n\nTrims from chests are blank, a design with no color yet. About 1 in 4 is a Glow Trim instead."
+              "text": "Glints come from Glint Trims, which you find in chests. About 1 chest in 5 has one, and sometimes two or three.\n\nA trim from a chest is blank. It has a design but no colors yet. About 1 in 4 is a Glow Trim instead."
             },
             {
               "title": "Other chest loot",
@@ -56,9 +56,10 @@
                 "customglint:glint_tear_sequential",
                 "customglint:glint_layer_tear",
                 "customglint:glint_black_tear",
+                "customglint:glint_mob_tear",
                 "customglint:rainbow_dye"
               ],
-              "text": "Chests also hold Simultaneous and Sequential Tears, Layer Tears, Black Tears and Rainbow Dye.\n\nKeep them. The Tears and Glint Table chapters cover each one."
+              "text": "Chests can also have Simultaneous, Sequential, Layer, Black and Mob Tears, and Rainbow Dye.\n\nHang on to them. The Tears and Glint Table chapters explain what each one does."
             }
           ]
         },
@@ -75,7 +76,7 @@
                 "D": "minecraft:yellow_dye"
               },
               "result": { "item": "customglint:glint_trim", "trim": { "design": "stars", "colors": ["yellow"] } },
-              "text": "A blank trim needs a color first. Craft it with any dye to add that color. Repeat for more, up to 8."
+              "text": "A blank trim needs a color before you can use it. Craft it with a dye to add that color, and again for more, up to 8."
             },
             {
               "title": "Putting it on",
@@ -84,7 +85,7 @@
               "base": "minecraft:iron_sword",
               "addition": "minecraft:glowstone_dust",
               "result": { "item": "minecraft:iron_sword", "glint": { "design": "stars", "colors": ["yellow"], "simultaneous": false } },
-              "text": "At a smithing table: the trim in the template slot, your item next to it, Glowstone Dust last.\n\nThe item takes the glint and the trim is used up."
+              "text": "Use a smithing table. Put the trim in the template slot, the item you want to glint next to it, and Glowstone Dust last.\n\nThe item gets the glint, and the trim is used up."
             },
             {
               "title": "Lost this book?",
@@ -96,7 +97,7 @@
                 "B": "minecraft:book"
               },
               "result": "customglint:glint_guide",
-              "text": "Any Glint Trim or Glow Trim with a Book makes a new copy."
+              "text": "Craft any Glint Trim or Glow Trim with a Book to get a new copy. The trim is used up."
             }
           ]
         }
@@ -104,7 +105,7 @@
     },
     {
       "name": "Trim crafting",
-      "description": "Everything a crafting table can do to a trim: colors, speed, size, brightness, copies and glow.",
+      "description": "What a crafting table can do to a trim: colors, speed, size, brightness, copies and glow, plus glinting armor trims.",
       "icon": { "item": "customglint:glint_trim", "trim": { "design": "fire", "colors": ["red", "orange"] } },
       "entries": [
         {
@@ -120,7 +121,7 @@
                 "D": "minecraft:orange_dye"
               },
               "result": { "item": "customglint:glint_trim", "trim": { "design": "fire", "colors": ["red", "orange"] } },
-              "text": "Every dye adds one more color, up to 8. A trim with several colors cycles through them."
+              "text": "Each dye you craft in adds another color, up to 8. A trim with more than one color cycles through them."
             },
             {
               "title": "Merging",
@@ -132,7 +133,7 @@
                 "U": { "item": "customglint:glint_trim", "trim": { "design": "wave", "colors": ["cyan", "white"] } }
               },
               "result": { "item": "customglint:glint_trim", "trim": { "design": "wave", "colors": ["blue", "cyan", "white"] } },
-              "text": "Two or more colored trims pour all their colors into one trim, up to 8."
+              "text": "Craft two or more colored trims together to get one trim with all their colors, up to 8."
             }
           ]
         },
@@ -143,37 +144,85 @@
             {
               "type": "crafting",
               "shapeless": true,
-              "pattern": ["TRR", "RR "],
+              "pattern": ["T12", "345", "678"],
               "key": {
                 "T": { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"] } },
-                "R": "minecraft:redstone"
+                "1": ["minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "2": ["", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "3": ["", "", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "4": ["", "", "", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "5": ["", "", "", "", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "6": ["", "", "", "", "", "minecraft:redstone", "minecraft:redstone", "minecraft:redstone"],
+                "7": ["", "", "", "", "", "", "minecraft:redstone", "minecraft:redstone"],
+                "8": ["", "", "", "", "", "", "", "minecraft:redstone"]
               },
-              "result": { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 4 } },
-              "text": "1 to 8 Redstone Dust sets the speed: 1 is normal, 8 is eight times faster. Craft again to change it."
+              "result": [
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 1.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 2 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 2.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 3 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 3.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 4 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 4.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["light_blue"], "speed": 5 } }
+              ],
+              "text": "Each Redstone Dust adds 0.5 to the speed. Four makes it 3 times as fast, and eight makes it 5 times. Craft it again whenever you want to change it."
             },
             {
               "title": "Size",
               "type": "crafting",
               "shapeless": true,
-              "pattern": ["TSS"],
+              "pattern": ["T12", "345", "678"],
               "key": {
                 "T": { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"] } },
-                "S": "minecraft:slime_ball"
+                "1": ["minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "2": ["", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "3": ["", "", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "4": ["", "", "", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "5": ["", "", "", "", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "6": ["", "", "", "", "", "minecraft:slime_ball", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "7": ["", "", "", "", "", "", "minecraft:slime_ball", "minecraft:slime_ball"],
+                "8": ["", "", "", "", "", "", "", "minecraft:slime_ball"]
               },
-              "result": { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 1.0 } },
-              "text": "1 to 8 Slimeballs set the size. 1 shows the pattern large and up close, 8 zooms out until it repeats small."
+              "result": [
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 1.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 2 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 2.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 3 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 3.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 4 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 4.5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "hexagon", "colors": ["lime"], "scale": 5 } }
+              ],
+              "text": "Each Slimeball adds 0.5 to the size, up to 5 with eight. A bigger size zooms the pattern out, so it repeats more and looks smaller."
             },
             {
               "title": "Brightness",
               "type": "crafting",
               "shapeless": true,
-              "pattern": ["TGG", "GG "],
+              "pattern": ["T12", "345", "678"],
               "key": {
                 "T": { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"] } },
-                "G": "minecraft:glass"
+                "1": ["minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "2": ["", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "3": ["", "", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "4": ["", "", "", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "5": ["", "", "", "", "minecraft:glass", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "6": ["", "", "", "", "", "minecraft:glass", "minecraft:glass", "minecraft:glass"],
+                "7": ["", "", "", "", "", "", "minecraft:glass", "minecraft:glass"],
+                "8": ["", "", "", "", "", "", "", "minecraft:glass"]
               },
-              "result": { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"] } },
-              "text": "1 to 8 Glass sets how bright a colored trim burns. 8 is full strength, fewer dims every color."
+              "result": [
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 1 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 2 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 3 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 4 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 5 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 6 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 7 } },
+                { "item": "customglint:glint_trim", "trim": { "design": "petal", "colors": ["pink"], "opacity": 8 } }
+              ],
+              "text": "Each Glass makes every color one step dimmer, and eight is as faint as it goes. Speed, size and brightness cost the same here as at the Glint Table."
             }
           ]
         },
@@ -196,7 +245,7 @@
                 { "item": "customglint:glint_trim", "count": 2, "trim": { "design": "swirl", "colors": ["purple"] } },
                 { "item": "customglint:glint_trim", "count": 2, "trim": { "design": "swirl" } }
               ],
-              "text": "7 Diamonds around a trim with Glowstone Dust under it make two copies, colored or blank."
+              "text": "Put a trim in the middle, Glowstone Dust under it and 7 Diamonds around it to get two of that trim. It works on colored and blank trims."
             }
           ]
         },
@@ -212,7 +261,7 @@
                 "T": { "item": "customglint:glint_trim", "trim": { "design": "ember", "colors": ["orange", "yellow"] } }
               },
               "result": { "item": "customglint:glint_trim", "trim": { "design": "ember", "colors": ["orange", "yellow"], "glowing": true } },
-              "text": "8 Glowstone Dust around a colored trim makes it glow. Smithed on, the item gets the glint and an outline in its colors."
+              "text": "Surround a colored trim with 8 Glowstone Dust to make it glow. Whatever you put it on gets the glint and an outline in the trim's colors."
             },
             {
               "title": "Glow Trims",
@@ -224,7 +273,7 @@
                 "D": "minecraft:cyan_dye"
               },
               "result": { "item": "customglint:glow_trim", "glow": ["cyan"] },
-              "text": "A Glow Trim gives an outline and no glint. Dye it, or merge two, the same way as a Glint Trim."
+              "text": "A Glow Trim adds only an outline, no glint. You dye and merge it the same way as a Glint Trim."
             },
             {
               "type": "smithing",
@@ -232,7 +281,41 @@
               "base": "minecraft:diamond_helmet",
               "addition": "minecraft:glowstone_dust",
               "result": { "item": "minecraft:diamond_helmet", "glow": ["cyan"] },
-              "text": "Smith it on like a Glint Trim. Any glint already on the item stays."
+              "text": "You put it on the same way too. If the item already has a glint, it keeps it."
+            }
+          ]
+        },
+        {
+          "name": "Trim glints",
+          "icon": { "item": "minecraft:coast_armor_trim_smithing_template", "glint": { "design": "lightning", "colors": ["yellow"] } },
+          "pages": [
+            {
+              "type": "smithing",
+              "template": { "item": "customglint:glint_trim", "trim": { "design": "lightning", "colors": ["yellow"] } },
+              "base": "minecraft:coast_armor_trim_smithing_template",
+              "addition": "minecraft:glowstone_dust",
+              "result": { "item": "minecraft:coast_armor_trim_smithing_template", "glint": { "design": "lightning", "colors": ["yellow"] } },
+              "text": "An armor trim smithing template can take a glint like any other item. Put a Glint Trim on it at a smithing table."
+            },
+            {
+              "title": "On your armor",
+              "type": "smithing",
+              "template": { "item": "minecraft:coast_armor_trim_smithing_template", "glint": { "design": "lightning", "colors": ["yellow"] } },
+              "base": "minecraft:diamond_chestplate",
+              "addition": "minecraft:gold_ingot",
+              "result": { "item": "minecraft:diamond_chestplate", "armorTrim": { "pattern": "minecraft:coast", "material": "minecraft:gold" } },
+              "text": "Then trim your armor with it the normal way. The glint goes on the trim and nowhere else."
+            },
+            {
+              "type": "entity",
+              "entity": "minecraft:armor_stand",
+              "equipment": {
+                "head": { "item": "minecraft:diamond_helmet", "glint": { "design": "wave", "colors": ["light_blue"] }, "armorTrim": { "pattern": "minecraft:coast", "material": "minecraft:gold" }, "trimGlint": { "design": "lightning", "colors": ["yellow"] } },
+                "chest": { "item": "minecraft:diamond_chestplate", "glint": { "design": "wave", "colors": ["light_blue"] }, "armorTrim": { "pattern": "minecraft:coast", "material": "minecraft:gold" }, "trimGlint": { "design": "lightning", "colors": ["yellow"] } },
+                "legs": { "item": "minecraft:diamond_leggings", "glint": { "design": "wave", "colors": ["light_blue"] }, "armorTrim": { "pattern": "minecraft:coast", "material": "minecraft:gold" }, "trimGlint": { "design": "lightning", "colors": ["yellow"] } },
+                "feet": { "item": "minecraft:diamond_boots", "glint": { "design": "wave", "colors": ["light_blue"] }, "armorTrim": { "pattern": "minecraft:coast", "material": "minecraft:gold" }, "trimGlint": { "design": "lightning", "colors": ["yellow"] } }
+              },
+              "text": "The armor can still have its own glint. It stays off the trim, so the two can look completely different."
             }
           ]
         },
@@ -247,7 +330,7 @@
                 "customglint:glow_trim"
               ],
               "result": "customglint:trim_powder",
-              "text": "Smelt a Glint Trim or Glow Trim you don't want into Trim Powder."
+              "text": "Got a trim you don't want? Smelt it into Trim Powder."
             },
             {
               "type": "crafting",
@@ -263,7 +346,7 @@
                 { "item": "customglint:glint_trim", "trim": { "design": "smoke" } },
                 { "item": "customglint:glint_trim", "trim": { "design": "chromatic" } }
               ],
-              "text": "4 powder and 2 Glowstone Dust make a new blank trim with a random design."
+              "text": "4 Trim Powder and 2 Glowstone Dust make a new blank trim with a random design."
             }
           ]
         }
@@ -271,7 +354,7 @@
     },
     {
       "name": "Tears",
-      "description": "Tears change a glint that already exists, from how it shows its colors to whether it stays on at all.",
+      "description": "Tears change a glint that's already there: how it shows its colors, how many layers it has, or whether it stays at all. The Mob Tear carries one onto a mob.",
       "icon": "customglint:glint_tear_simultaneous",
       "entries": [
         {
@@ -284,10 +367,10 @@
               "pattern": ["XT "],
               "key": {
                 "X": "customglint:glint_tear_simultaneous",
-                "T": { "item": "minecraft:golden_sword", "glint": { "design": "sparkle", "colors": ["red", "yellow", "blue"], "simultaneous": false } }
+                "T": { "item": "minecraft:netherite_sword", "glint": { "design": "stripes", "colors": ["red", "lime", "blue"], "simultaneous": false } }
               },
-              "result": { "item": "minecraft:golden_sword", "glint": { "design": "sparkle", "colors": ["red", "yellow", "blue"], "simultaneous": true } },
-              "text": "A Simultaneous Tear shows every color at once. Craft it with a colored trim or any glinted item."
+              "result": { "item": "minecraft:netherite_sword", "glint": { "design": "stripes", "colors": ["red", "lime", "blue"], "simultaneous": true } },
+              "text": "A Simultaneous Tear makes a glint show all its colors at once. Craft it with a colored trim or anything that has a glint."
             },
             {
               "type": "crafting",
@@ -295,10 +378,10 @@
               "pattern": ["XT "],
               "key": {
                 "X": "customglint:glint_tear_sequential",
-                "T": { "item": "minecraft:golden_sword", "glint": { "design": "sparkle", "colors": ["red", "yellow", "blue"], "simultaneous": true } }
+                "T": { "item": "minecraft:netherite_sword", "glint": { "design": "stripes", "colors": ["red", "lime", "blue"], "simultaneous": true } }
               },
-              "result": { "item": "minecraft:golden_sword", "glint": { "design": "sparkle", "colors": ["red", "yellow", "blue"], "simultaneous": false } },
-              "text": "A Sequential Tear sets it back to one color at a time."
+              "result": { "item": "minecraft:netherite_sword", "glint": { "design": "stripes", "colors": ["red", "lime", "blue"], "simultaneous": false } },
+              "text": "A Sequential Tear switches it back to one color at a time."
             }
           ]
         },
@@ -316,7 +399,7 @@
                 "U": { "item": "customglint:glint_trim", "trim": { "design": "sparkle", "colors": ["white"] } }
               },
               "result": { "item": "customglint:glint_trim", "trim": { "design": "tide", "colors": ["blue"] }, "layers": [ { "design": "tide", "colors": ["blue"], "simultaneous": false }, { "design": "sparkle", "colors": ["white"], "simultaneous": false } ] },
-              "text": "A Layer Tear stacks two colored trims into one with both layers. Keep going up to 8; extra layers past that are dropped."
+              "text": "A Layer Tear combines two colored trims into one trim with both layers. You can keep adding layers up to 8. Anything past 8 is dropped."
             }
           ]
         },
@@ -333,14 +416,38 @@
                 "T": { "item": "minecraft:diamond_pickaxe", "builtin": "Inferno" }
               },
               "result": "minecraft:diamond_pickaxe",
-              "text": "A Black Tear strips glint and glow off an item. On a trim it leaves a blank trim with the same design."
+              "text": "A Black Tear removes the glint and glow from an item. On a trim, it leaves a blank trim with the same design."
             },
             {
               "title": "On mobs",
               "type": "entity",
               "entity": "minecraft:sheep",
               "builtin": "Overgrowth",
-              "text": "Right-click a glinted mob with a Black Tear to clear its glint. The tear is used up."
+              "text": "Right-click a mob with a Black Tear to remove its glint and glow. The tear is used up."
+            }
+          ]
+        },
+        {
+          "name": "Mob Tears",
+          "icon": "customglint:glint_mob_tear",
+          "pages": [
+            {
+              "type": "crafting",
+              "shapeless": true,
+              "pattern": ["XT "],
+              "key": {
+                "X": "customglint:glint_mob_tear",
+                "T": { "item": "customglint:glint_trim", "trim": { "design": "wave", "colors": ["magenta", "cyan"] } }
+              },
+              "result": { "item": "customglint:glint_mob_tear", "glint": { "design": "wave", "colors": ["magenta", "cyan"], "simultaneous": false } },
+              "text": "A Mob Tear takes on the glint and glow of a colored trim or any glinted item. The trim or item is used up."
+            },
+            {
+              "title": "On mobs",
+              "type": "entity",
+              "entity": "minecraft:cow",
+              "glint": { "design": "wave", "colors": ["magenta", "cyan"], "simultaneous": false },
+              "text": "Right-click a mob with the tear to give it that glint and glow, in place of any it had. The tear is used up."
             }
           ]
         }
@@ -348,7 +455,7 @@
     },
     {
       "name": "The Glint Table",
-      "description": "The workbench for the biggest glints: up to 8 layers of up to 8 colors each, built with a live preview and paid for in materials.",
+      "description": "Build the biggest glints here, up to 8 layers with up to 8 colors each, and watch them take shape before you pay for anything.",
       "icon": "customglint:glint_table",
       "entries": [
         {
@@ -358,7 +465,7 @@
             {
               "type": "block",
               "block": "customglint:glint_table",
-              "text": "Every Glint Table opens your own build and materials, the same at every table, and they stay through death."
+              "text": "Your build and materials belong to you, not the table, so every Glint Table shows the same ones. You keep them when you die."
             },
             {
               "type": "crafting",
@@ -380,13 +487,17 @@
             {
               "type": "image",
               "image": "customglint:textures/gui/guide/glint_table_screen.png",
-              "width": 232,
-              "height": 140,
-              "text": "Pick a design, add layers and colors, and watch the preview."
+              "width": 348,
+              "height": 340
             },
             {
-              "type": "text",
-              "text": "Trying things costs nothing. Materials are only taken when you press Print, and hovering Print lists what you're missing.\n\nSelect a color or layer and Shift-click another to swap the two. Shift-right-click a dye to pull just that shade out of a blend."
+              "type": "spotlight",
+              "items": [
+                { "item": "customglint:glint_table", "nbt": "{CustomModelData:1}" },
+                { "item": "customglint:glint_table", "nbt": "{CustomModelData:2}" },
+                { "item": "customglint:glint_table", "nbt": "{CustomModelData:3}" }
+              ],
+              "text": "Pick a design, add layers and colors, and watch the preview change.\n\nTrying things out is free. You only pay for materials when you press Print, and hovering over Print shows what you're missing.\n\nTo swap two colors or layers, select one and Shift-click the other. Shift-right-click a dye to take just that shade out of a mix."
             }
           ]
         },
@@ -396,7 +507,7 @@
           "pages": [
             {
               "type": "text",
-              "text": "Each color costs a dye of that color, counted again every time a shade repeats. Rainbow Dye pays for each custom color.\n\nRedstone pays for speed, Slimeballs for size, Glass for dimming and Glowstone for each glowing layer."
+              "text": "Every color costs one dye of that color, even when the same shade is used more than once. A custom color costs a Rainbow Dye.\n\nRedstone pays for speed, Slimeballs for size, Glass for dimming, and Glowstone for each layer that glows."
             },
             {
               "type": "spotlight",
@@ -406,7 +517,7 @@
                 "customglint:glint_layer_tear",
                 "minecraft:name_tag"
               ],
-              "text": "A layer with several colors needs the tear for its mode. Each extra layer needs a Layer Tear. A Name Tag lets you name the trim and is never used up."
+              "text": "A layer with more than one color needs a Simultaneous or Sequential Tear, whichever way it shows them. Each extra layer needs a Layer Tear. A Name Tag lets you name the trim, and you get to keep it."
             }
           ]
         },
@@ -416,12 +527,12 @@
           "pages": [
             {
               "type": "text",
-              "text": "Put trims in the table to add their designs to your collection. Trims you print wait in your library until you take them out.\n\nImport lists saved builds: yours, your server's, and the 30 elemental trims built into the mod."
+              "text": "Putting a trim into the table adds its design to your collection. Trims you print stay in your library until you take them out.\n\nThe Import list has saved builds: your own, your server's, and the 30 elemental trims that come with the mod."
             },
             {
               "type": "text",
               "title": "Saving a build",
-              "text": "Pick a build from Import to set it as a target, then print it once you have the materials.\n\nRight-click Import to save the build you're previewing. It goes in your own list and follows you into every world."
+              "text": "Pick something from Import to set it as your target, then print it when you have the materials.\n\nRight-click Import to save what you're previewing. It goes into your own list, and it's there in every world."
             }
           ]
         },
@@ -434,7 +545,7 @@
               "items": [
                 { "item": "minecraft:iron_chestplate", "glint": { "design": "scales", "colors": ["purple"] }, "glow": ["magenta", "purple"] }
               ],
-              "text": "Glowstone adds an outline. Right-click Auto to switch to Manual and choose up to 8 outline colors with their own speed. The table can also print a Glow Trim on its own."
+              "text": "Glowstone adds an outline. Right-click Auto to switch to Manual, then pick up to 8 outline colors and how fast they change. You can also print a Glow Trim on its own."
             }
           ]
         }
@@ -442,7 +553,7 @@
     },
     {
       "name": "Treasure and collecting",
-      "description": "The rarest trims in the world, and the designs you gather over time.",
+      "description": "The rarest trims around, the designs you collect along the way, and every advancement.",
       "icon": { "item": "customglint:glint_trim", "builtin": "Nova" },
       "entries": [
         {
@@ -465,12 +576,22 @@
                 { "item": "customglint:glint_trim", "builtin": "Holy" },
                 { "item": "customglint:glint_trim", "builtin": "Divine" }
               ],
-              "text": "About 1 structure chest in 400 holds a treasure trim, already built and named. Six elements have two each, and each element hides in its own places."
+              "text": "Roughly 1 structure chest in 600 holds a treasure trim, already finished and named. There are six elements with two trims each, and each element turns up in different places."
             },
             {
-              "title": "Where they hide",
+              "title": "Where to look",
               "type": "text",
               "text": "§cFire§r: bastions, nether fortresses, ruined portals\n\n§9Water§r: shipwrecks, buried treasure, ocean ruins\n\n§2Grass§r: jungle temples, woodland mansions\n\n§7Ghost§r: ancient cities, strongholds\n\n§5Dark§r: end cities, dungeons, mineshafts\n\n§6Light§r: desert temples, pillager outposts, igloos"
+            }
+          ]
+        },
+        {
+          "name": "Treasure log",
+          "icon": { "item": "customglint:glint_trim", "builtin": "Divine" },
+          "pages": [
+            {
+              "type": "treasures",
+              "text": "Every treasure trim you've found shows here in full. The faded ones are still out there."
             }
           ]
         },
@@ -490,7 +611,35 @@
                 { "item": "customglint:glint_trim", "trim": { "design": "marble", "colors": ["purple"] } },
                 { "item": "customglint:glint_trim", "trim": { "design": "chromatic", "colors": ["magenta", "cyan", "yellow"] } }
               ],
-              "text": "Every design you add to the table stays yours. Advancements count your collection, from 5 designs up to every one there is."
+              "text": "Every design you put into the table stays in your collection. Advancements keep track, starting at 5 designs and going all the way to every design."
+            },
+            {
+              "title": "Your collection",
+              "type": "designs",
+              "text": "Designs in your collection show in full. The faded ones are still to find."
+            }
+          ]
+        },
+        {
+          "name": "Advancements",
+          "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-16711681]}]}}" },
+          "pages": [
+            {
+              "type": "advancements",
+              "advancements": [
+                { "id": "customglint:root", "frame": "task", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-16711681]}]}}" } },
+                { "id": "customglint:smithing", "frame": "task", "icon": { "item": "minecraft:diamond_sword", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-32768]}]}}" } },
+                { "id": "customglint:glint_table", "frame": "task", "icon": { "item": "customglint:glint_table" } },
+                { "id": "customglint:ratatouille", "frame": "goal", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/prism.png\",colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]}]}}" } },
+                { "id": "customglint:like_ogres", "frame": "task", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-65536]},{design:\"customglint:textures/glint/swirl.png\",colors:[I;-16711936]},{design:\"customglint:textures/glint/aurora.png\",colors:[I;-16776961]}]}}" } },
+                { "id": "customglint:how_many_cheeses", "frame": "challenge", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-65536]},{design:\"customglint:textures/glint/swirl.png\",colors:[I;-32768]},{design:\"customglint:textures/glint/stars.png\",colors:[I;-256]},{design:\"customglint:textures/glint/hexagon.png\",colors:[I;-16711936]},{design:\"customglint:textures/glint/aurora.png\",colors:[I;-16711681]},{design:\"customglint:textures/glint/prism.png\",colors:[I;-16776961]},{design:\"customglint:textures/glint/oil.png\",colors:[I;-8388353]},{design:\"customglint:textures/glint/ripple.png\",colors:[I;-65281]}]}}" } },
+                { "id": "customglint:in_this_economy", "frame": "challenge", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/swirl.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/stars.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/hexagon.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/aurora.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/prism.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/oil.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]},{design:\"customglint:textures/glint/ripple.png\",simultaneous:0b,colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]}]}}" } },
+                { "id": "customglint:collect_5", "frame": "task", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/stars.png\",colors:[I;-256]}]}}" } },
+                { "id": "customglint:collect_10", "frame": "task", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/swirl.png\",colors:[I;-16711936]}]}}" } },
+                { "id": "customglint:collect_20", "frame": "task", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/hexagon.png\",colors:[I;-16776961]}]}}" } },
+                { "id": "customglint:collect_50", "frame": "goal", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/aurora.png\",colors:[I;-65281]}]}}" } },
+                { "id": "customglint:collect_all", "frame": "challenge", "icon": { "item": "customglint:glint_trim", "nbt": "{customglint:{layers:[{design:\"customglint:textures/glint/oil.png\",colors:[I;-65536,-32768,-256,-16711936,-16711681,-16776961,-8388353,-65281]}]}}" } }
+              ]
             }
           ]
         }
@@ -498,7 +647,7 @@
     },
     {
       "name": "Bags, mobs and tools",
-      "description": "Carrying your trims, putting glints on mobs, and the creative tools.",
+      "description": "Carrying your trims around, putting glints on mobs, and the creative Glint Wand.",
       "icon": "customglint:glint_bag",
       "entries": [
         {
@@ -514,14 +663,14 @@
                 "T": { "item": "customglint:glint_trim", "trim": { "design": "weave" } }
               },
               "result": "customglint:glint_bag",
-              "text": "It holds 54 stacks of trims, tears, dyes and the materials the Glint Table uses."
+              "text": "Holds 54 stacks of trims, tears, dyes and Glint Table materials."
             },
             {
               "type": "image",
               "image": "customglint:textures/gui/guide/glint_bag_screen.png",
-              "width": 232,
-              "height": 140,
-              "text": "Shift-right-click the bag to turn auto-collect on or off. Shift-right-click a Glint Table with it to unload."
+              "width": 285,
+              "height": 360,
+              "text": "With auto-collect on, the bag picks up trims, tears and Rainbow Dye for you. Shift-right-click it to turn that on or off, and Shift-right-click a Glint Table with it to empty it into the table."
             }
           ]
         },
@@ -533,13 +682,13 @@
               "type": "entity",
               "entity": "minecraft:pig",
               "builtin": "Nova",
-              "text": "Mobs can wear glints too. The Glint Wand puts one on with a Shift-right-click."
+              "text": "Mobs can have glints too. Right-click one with a Mob Tear, or shift-right-click it with the Glint Wand to give it the wand's glint."
             },
             {
               "type": "entity",
               "entity": "minecraft:zombie",
               "builtin": "Eldritch",
-              "text": "A glint covers the whole mob, armor and clothing layers included. A Black Tear takes it off."
+              "text": "The glint covers the whole mob, clothing included, but not its armor. Armor keeps its own glint, if it has one. A Black Tear takes the mob's glint off again."
             }
           ]
         },
@@ -550,23 +699,385 @@
             {
               "type": "image",
               "image": "customglint:textures/gui/guide/glint_wand_screen.png",
-              "width": 232,
-              "height": 140,
-              "text": "A creative tool. Right-click to open the full editor and press Give Item for the result."
+              "width": 348,
+              "height": 314
             },
             {
+              "type": "spotlight",
+              "items": ["customglint:glint_wand"],
+              "text": "The Glint Wand is a creative tool. Right-click to open the editor, where you can build any glint. In creative mode, Give Item hands you the result.\n\nSave Design shares a build with everyone on your server. They can import it with their own wand or at a Glint Table."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Other mods and servers",
+      "description": "Mod support and server admin tools.",
+      "icon": [
+        { "item": "minecraft:command_block", "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
+        { "item": "mekanism:mekasuit_helmet", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
+        { "item": "iceandfire:dragonarmor_gold_head", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
+        { "item": "magistuarmory:armet", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] } },
+        { "item": "immersive_armors:divine_helmet", "optional": true, "glint": { "design": "halo", "colors": ["white", "yellow"] } },
+        { "item": "irons_spellbooks:cryomancer_helmet", "optional": true, "glint": { "design": "frost", "colors": ["light_blue"] } },
+        { "item": "artifacts:cowboy_hat", "optional": true, "glint": { "design": "stars", "colors": ["orange"] } },
+        { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } },
+        { "item": "epicfight:iron_tachi", "optional": true, "glint": { "design": "lightning", "colors": ["purple"] } }
+      ],
+      "entries": [
+        {
+          "name": "Mod support",
+          "icon": [
+            { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] } },
+            { "item": "mekanism:mekasuit_bodyarmor", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
+            { "item": "iceandfire:dragonarmor_diamond_head", "optional": true, "glint": { "design": "crystal", "colors": ["cyan"] } },
+            { "item": "immersive_armors:steampunk_chestplate", "optional": true, "glint": { "design": "ember", "colors": ["orange"] } },
+            { "item": "artifacts:power_glove", "optional": true, "glint": { "design": "lightning", "colors": ["yellow"] } }
+          ],
+          "pages": [
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] }, "glow": ["magenta"] },
+                { "item": "mekanism:mekasuit_bodyarmor", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
+                { "item": "iceandfire:dragonarmor_diamond_head", "optional": true, "glint": { "design": "crystal", "colors": ["cyan"] }, "glow": ["light_blue"] },
+                { "item": "iceandfire:deathworm_gauntlet_red", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
+                { "item": "magistuarmory:crown_decoration", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] }, "glow": ["yellow"] },
+                { "item": "immersive_armors:wither_chestplate", "optional": true, "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
+                { "item": "irons_spellbooks:cryomancer_chestplate", "optional": true, "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["white"] },
+                { "item": "artifacts:flame_pendant", "optional": true, "glint": { "design": "ember", "colors": ["orange"] } },
+                { "item": "sophisticatedbackpacks:diamond_backpack", "optional": true, "glint": { "design": "weave", "colors": ["cyan"] } },
+                { "item": "epicfight:diamond_greatsword", "optional": true, "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] }
+              ],
+              "text": "Gear from other mods can be glinted and glow like vanilla gear. The items shown are from mods you have installed."
+            },
+            {
+              "title": "Supported mods",
               "type": "text",
-              "text": "Save Design shares a build with everyone on your server, and they can import it at the wand or the Glint Table."
+              "text": "- Mekanism\n- Ice and Fire\n- Epic Knights\n- Epic Fight\n- Immersive Armors\n- Artifacts\n- Sophisticated Backpacks\n- Elytra Slot\n- GeckoLib armor, like Iron's Spells 'n Spellbooks and Ars Nouveau\n- JEI\n- EMI\n- Oculus"
+            },
+            {
+              "title": "Also compatible",
+              "type": "text",
+              "text": "- Embeddium\n- ImmediatelyFast\n- Gnetum\n- Enhanced Visuals\n- Punchy\n- First Person Model"
+            },
+            {
+              "title": "Recipe viewers",
+              "type": "text",
+              "text": "JEI lists every trim and tear recipe with examples, and has info pages for the wand, trims, tears and dyes.\n\nEMI shows glints moving in its item list, the same as in your inventory."
             }
           ]
         },
         {
-          "name": "For operators",
+          "name": "Armor and curios",
+          "icon": [
+            { "item": "mekanism:jetpack", "optional": true, "glint": { "design": "plasma", "colors": ["cyan"] } },
+            { "item": "immersive_armors:divine_chestplate", "optional": true, "glint": { "design": "halo", "colors": ["yellow"] } },
+            { "item": "irons_spellbooks:electromancer_chestplate", "optional": true, "glint": { "design": "lightning", "colors": ["light_blue"] } },
+            { "item": "artifacts:cowboy_hat", "optional": true, "glint": { "design": "stars", "colors": ["orange"] } },
+            { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } },
+            { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] } }
+          ],
+          "requires": ["mekanism", "immersive_armors", "irons_spellbooks", "artifacts", "elytraslot", "sophisticatedbackpacks"],
+          "pages": [
+            {
+              "requires": "mekanism",
+              "type": "spotlight",
+              "items": [
+                { "item": "mekanism:mekasuit_helmet", "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
+                { "item": "mekanism:mekasuit_bodyarmor", "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
+                { "item": "mekanism:jetpack", "glint": { "design": "pulse", "colors": ["orange"] } },
+                { "item": "mekanism:free_runners", "glint": { "design": "wave", "colors": ["lime"] } },
+                { "item": "mekanism:scuba_mask", "glint": { "design": "tide", "colors": ["blue"] } }
+              ],
+              "text": "The MekaSuit, Jetpack, Free Runners, Scuba Tank and Scuba Mask show their glint and glow when worn. The Hazmat suit works like any vanilla armor."
+            },
+            {
+              "requires": "immersive_armors",
+              "type": "spotlight",
+              "items": [
+                { "item": "immersive_armors:divine_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
+                { "item": "immersive_armors:steampunk_helmet", "glint": { "design": "ember", "colors": ["orange"] } },
+                { "item": "immersive_armors:wither_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
+                { "item": "immersive_armors:prismarine_chestplate", "glint": { "design": "tide", "colors": ["cyan"] } }
+              ],
+              "text": "Immersive Armors sets show their glint and glow when worn. Capes and gear attached to the armor don't get the glint."
+            },
+            {
+              "requires": "irons_spellbooks",
+              "type": "spotlight",
+              "items": [
+                { "item": "irons_spellbooks:cryomancer_chestplate", "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["white"] },
+                { "item": "irons_spellbooks:electromancer_chestplate", "glint": { "design": "lightning", "colors": ["yellow", "light_blue"] } },
+                { "item": "irons_spellbooks:archevoker_chestplate", "glint": { "design": "mosaic", "colors": ["purple"] } }
+              ],
+              "text": "Armor from mods that use GeckoLib, like the Iron's Spells 'n Spellbooks robes, shows its glint and glow when worn."
+            },
+            {
+              "requires": "artifacts",
+              "type": "spotlight",
+              "items": [
+                { "item": "artifacts:cowboy_hat", "glint": { "design": "stars", "colors": ["orange"] }, "glow": ["orange"] },
+                { "item": "artifacts:power_glove", "glint": { "design": "lightning", "colors": ["yellow"] } },
+                { "item": "artifacts:flame_pendant", "glint": { "design": "ember", "colors": ["red", "orange"] } },
+                { "item": "artifacts:running_shoes", "glint": { "design": "wave", "colors": ["lime"] } }
+              ],
+              "text": "Artifacts in your Curios slots show their glint and glow on your character, from hats down to boots."
+            },
+            {
+              "requires": "elytraslot",
+              "type": "spotlight",
+              "items": [
+                { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] }, "glow": ["magenta"] }
+              ],
+              "text": "An elytra worn through Elytra Slot keeps its glint and glow."
+            },
+            {
+              "requires": "sophisticatedbackpacks",
+              "type": "spotlight",
+              "items": [
+                { "item": "sophisticatedbackpacks:backpack", "glint": { "design": "weave", "colors": ["lime"] } },
+                { "item": "sophisticatedbackpacks:iron_backpack", "glint": { "design": "grid", "colors": ["white"] } },
+                { "item": "sophisticatedbackpacks:gold_backpack", "glint": { "design": "sparkle", "colors": ["yellow"] } },
+                { "item": "sophisticatedbackpacks:diamond_backpack", "glint": { "design": "crystal", "colors": ["cyan"] } },
+                { "item": "sophisticatedbackpacks:netherite_backpack", "glint": { "design": "smoke", "colors": ["purple"] } }
+              ],
+              "text": "Backpacks glint as items anywhere, dropped on the ground included."
+            }
+          ]
+        },
+        {
+          "name": "Ice and Fire",
+          "icon": { "item": "iceandfire:dragonarmor_gold_head", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
+          "requires": "iceandfire",
+          "pages": [
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "iceandfire:dragonarmor_iron_head", "glint": { "design": "fire", "colors": ["red", "orange"] }, "glow": ["orange"] },
+                { "item": "iceandfire:dragonarmor_gold_body", "glint": { "design": "sparkle", "colors": ["yellow"] } },
+                { "item": "iceandfire:dragonarmor_diamond_tail", "glint": { "design": "frost", "colors": ["light_blue"] } },
+                { "item": "iceandfire:gold_hippogryph_armor", "glint": { "design": "feather", "colors": ["yellow"] } },
+                { "item": "iceandfire:deathworm_gauntlet_red", "glint": { "design": "dunes", "colors": ["red"] } }
+              ],
+              "text": "Dragon, hippogryph and hippocampus armor can be glinted. On a dragon or mount it glows as part of the mob's outline, so glint it before you put it on."
+            },
+            {
+              "title": "Dragon armor",
+              "type": "entity",
+              "entity": "iceandfire:fire_dragon",
+              "equipment": {
+                "head": { "item": "iceandfire:dragonarmor_gold_head", "glint": { "design": "fire", "colors": ["red", "orange"] } },
+                "chest": { "item": "iceandfire:dragonarmor_gold_neck", "glint": { "design": "fire", "colors": ["red", "orange"] } },
+                "legs": { "item": "iceandfire:dragonarmor_gold_body", "glint": { "design": "fire", "colors": ["red", "orange"] } },
+                "feet": { "item": "iceandfire:dragonarmor_gold_tail", "glint": { "design": "fire", "colors": ["red", "orange"] } }
+              },
+              "text": "A dragon's armor is drawn as one set with one glint. It comes from the first glinted piece, in the order head, neck, body, tail."
+            },
+            {
+              "title": "Dragons",
+              "type": "entity",
+              "entity": "iceandfire:ice_dragon",
+              "glint": { "design": "frost", "colors": ["light_blue", "white"] },
+              "text": "Dragons take a glint like any other mob. Use a Mob Tear or the Glint Wand on one."
+            },
+            {
+              "title": "Hippogryphs",
+              "type": "entity",
+              "entity": "iceandfire:hippogryph",
+              "glint": { "design": "feather", "colors": ["yellow", "white"] },
+              "text": "Hippogryphs, hippocampi and the other Ice and Fire creatures work the same way."
+            },
+            {
+              "title": "Weapons",
+              "type": "spotlight",
+              "items": [
+                { "item": "iceandfire:dragonbone_sword_fire", "glint": { "design": "fire", "colors": ["orange"] } },
+                { "item": "iceandfire:dragonsteel_ice_sword", "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["light_blue"] },
+                { "item": "iceandfire:dragonsteel_lightning_axe", "glint": { "design": "lightning", "colors": ["purple"] } },
+                { "item": "iceandfire:dragonbone_bow", "glint": { "design": "ember", "colors": ["red"] } },
+                { "item": "iceandfire:troll_weapon_hammer", "glint": { "design": "smoke", "colors": ["gray"] } },
+                { "item": "iceandfire:deathworm_gauntlet_yellow", "glint": { "design": "dunes", "colors": ["yellow"] } }
+              ],
+              "text": "Dragonbone and dragonsteel weapons, troll weapons and death worm gauntlets all take a glint and glow."
+            },
+            {
+              "title": "Armor",
+              "type": "entity",
+              "entity": "minecraft:armor_stand",
+              "equipment": {
+                "head": { "item": "iceandfire:dragonsteel_ice_helmet", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
+                "chest": { "item": "iceandfire:dragonsteel_ice_chestplate", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
+                "legs": { "item": "iceandfire:dragonsteel_ice_leggings", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
+                "feet": { "item": "iceandfire:dragonsteel_ice_boots", "glint": { "design": "frost", "colors": ["light_blue", "white"] } }
+              },
+              "text": "Dragonsteel, dragon scale, tide and death worm armor show their glint when worn."
+            },
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "iceandfire:armor_red_helmet", "glint": { "design": "fire", "colors": ["red"] } },
+                { "item": "iceandfire:tide_blue_chestplate", "glint": { "design": "tide", "colors": ["cyan"] } },
+                { "item": "iceandfire:deathworm_red_helmet", "glint": { "design": "dunes", "colors": ["red", "orange"] } },
+                { "item": "iceandfire:myrmex_desert_chestplate", "glint": { "design": "mosaic", "colors": ["yellow"] } },
+                { "item": "iceandfire:dragonsteel_fire_helmet", "glint": { "design": "ember", "colors": ["orange"] }, "glow": ["orange"] }
+              ],
+              "text": "Any of these takes a glint from a Glint Trim, like vanilla armor does."
+            }
+          ]
+        },
+        {
+          "name": "Epic Knights",
+          "icon": { "item": "magistuarmory:armet", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] } },
+          "requires": "magistuarmory",
+          "pages": [
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "magistuarmory:armet", "glint": { "design": "plate", "colors": ["white"] }, "glow": ["white"] },
+                { "item": "magistuarmory:crown_decoration", "glint": { "design": "sparkle", "colors": ["yellow"] } },
+                { "item": "magistuarmory:big_plume_decoration", "glint": { "design": "feather", "colors": ["red"] } }
+              ],
+              "text": "Plumes, surcoats, crowns and other decorations use the armor's glint. A decoration glinted before you attach it keeps its own glint, even after you take it off."
+            },
+            {
+              "title": "Worn by mobs",
+              "type": "entity",
+              "entity": "minecraft:zombie",
+              "equipment": {
+                "head": { "item": "magistuarmory:maximilian_helmet", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
+                "chest": { "item": "magistuarmory:maximilian_chestplate", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
+                "legs": { "item": "magistuarmory:maximilian_leggings", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
+                "feet": { "item": "magistuarmory:maximilian_boots", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
+                "mainhand": { "item": "magistuarmory:steel_zweihander", "glint": { "design": "slash", "colors": ["red"] } }
+              },
+              "text": "Mobs and players wearing Epic Knights armor show its glint, and their weapons keep theirs."
+            },
+            {
+              "title": "Weapons",
+              "type": "spotlight",
+              "items": [
+                { "item": "magistuarmory:steel_zweihander", "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] },
+                { "item": "magistuarmory:steel_flamebladedsword", "glint": { "design": "fire", "colors": ["orange", "yellow"] } },
+                { "item": "magistuarmory:noble_sword", "glint": { "design": "sparkle", "colors": ["yellow"] } },
+                { "item": "magistuarmory:steel_heavymace", "glint": { "design": "lightning", "colors": ["light_blue"] } },
+                { "item": "magistuarmory:steel_lochaberaxe", "glint": { "design": "smoke", "colors": ["purple"] } }
+              ],
+              "text": "Swords, maces, axes and polearms take a glint and glow like vanilla weapons."
+            },
+            {
+              "title": "Armor",
+              "type": "entity",
+              "entity": "minecraft:armor_stand",
+              "equipment": {
+                "head": { "item": "magistuarmory:armet", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "chest": { "item": "magistuarmory:knight_chestplate", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "legs": { "item": "magistuarmory:knight_leggings", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "feet": { "item": "magistuarmory:knight_boots", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } }
+              },
+              "text": "Every Epic Knights armor set can be glinted with a Glint Trim."
+            },
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "magistuarmory:greathelm", "glint": { "design": "crystal", "colors": ["cyan"] } },
+                { "item": "magistuarmory:crusader_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
+                { "item": "magistuarmory:gothic_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
+                { "item": "magistuarmory:stechhelm", "glint": { "design": "plate", "colors": ["white"] } },
+                { "item": "magistuarmory:kastenbrust_chestplate", "glint": { "design": "ember", "colors": ["orange"] } }
+              ],
+              "text": "Helmets, breastplates and the rest each keep their own glint, so one set can mix several."
+            }
+          ]
+        },
+        {
+          "name": "Epic Fight",
+          "icon": { "item": "epicfight:iron_tachi", "optional": true, "glint": { "design": "lightning", "colors": ["purple"] } },
+          "requires": "epicfight",
+          "pages": [
+            {
+              "type": "spotlight",
+              "items": [
+                { "item": "epicfight:iron_longsword", "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] },
+                { "item": "epicfight:iron_tachi", "glint": { "design": "lightning", "colors": ["purple"] } },
+                { "item": "epicfight:diamond_greatsword", "glint": { "design": "crystal", "colors": ["cyan"] } }
+              ],
+              "text": "Epic Fight weapons can be glinted, and glinted players and mobs keep their glint and glow during Epic Fight animations. Its compute shader option hides both, so keep it off."
+            }
+          ]
+        },
+        {
+          "name": "Shader packs",
+          "icon": { "item": "minecraft:spyglass", "glint": { "design": "prism", "colors": ["magenta", "cyan", "yellow"] } },
+          "requires": ["oculus", "iris"],
+          "pages": [
+            {
+              "type": "text",
+              "text": "Glints work with shader packs. Each pack draws glints its own way, so they can look a bit different between packs.\n\nWith Photon, a glint with more than one layer only shows its last layer unless Use Separate Entity Draws is turned on (Photon's shader options, under Misc). You get a chat reminder if you join a world with Photon and that option off."
+            },
+            {
+              "title": "Tested packs",
+              "type": "image",
+              "image": "customglint:textures/gui/guide/shader_packs.png",
+              "width": 462,
+              "height": 484,
+              "text": "- Bliss\n- BSL\n- Complementary\n- Photon"
+            }
+          ]
+        },
+        {
+          "name": "Admin commands",
           "icon": "minecraft:command_block",
           "pages": [
             {
               "type": "text",
-              "text": "/glint apply puts a glint on the held item, and /glint glow toggles its outline.\n\n/glint rule gives a loot table, a mob's drops or a whole item type a glint you designed.\n\nType /glint for the rest."
+              "text": "All /glint commands need operator permission.\n\n/glint apply <design> <colors> glints the item in your main hand. Colors are dye names separated by commas, like red,light_blue. You can add speed, smooth, scale and simultaneous after them.\n\n/glint glow true gives the item an outline, with or without a glint. /glint remove takes the glint off."
+            },
+            {
+              "title": "Trims and designs",
+              "type": "text",
+              "text": "/glint extract makes a new Glint Trim from the glint on the item you're holding, glow and layers included.\n\n/glint export <name> saves that glint as a trim file, and it shows up in every Import list.\n\n/glint cheat unlocks every design in your Glint Table collection."
+            },
+            {
+              "title": "Mobs and players",
+              "type": "text",
+              "text": "/glint entity <targets> apply <design> <colors> works like apply, on any mobs or players you target. Add true after the colors to make them glow too.\n\n/glint entity <targets> glow true or false turns the outline on or off. /glint entity <targets> remove clears everything."
+            }
+          ]
+        },
+        {
+          "name": "Glint rules",
+          "icon": { "item": "minecraft:chest", "glint": { "design": "diamonds", "colors": ["yellow", "white"] } },
+          "pages": [
+            {
+              "type": "text",
+              "text": "A rule gives an item a glint automatically. Hold the item with the glint you want, then use:\n\n/glint rule loot <table> to glint it when it comes from that loot table.\n\n/glint rule drop <mob> to glint it when that mob drops it.\n\n/glint rule item to show the glint on every copy of that item, wherever it came from."
+            },
+            {
+              "title": "Managing rules",
+              "type": "text",
+              "text": "/glint rule list shows all rules. /glint rule remove <item> deletes that item's rules. /glint rule reload loads the file again if you edited it by hand.\n\nRules are saved in config/glint-and-glamour/rules.json. Loot and drop rules put the glint on the item itself, so it stays even after the rule is removed. Item rules only show the glint, with no outline."
+            }
+          ]
+        },
+        {
+          "name": "Your own designs",
+          "icon": { "item": "minecraft:painting", "glint": { "design": "swirl", "colors": ["pink", "light_blue"] } },
+          "pages": [
+            {
+              "type": "text",
+              "text": "A data pack can add design names with a JSON list in data/<namespace>/customglint/designs/, like [\"mypack:comet\"].\n\nThe texture goes in a resource pack at assets/mypack/textures/glint/comet.png. Draw it in grayscale. White shows the full color and black shows nothing, so black areas leave gaps in the pattern."
+            },
+            {
+              "title": "Saved trims",
+              "type": "text",
+              "text": "Designs saved with the wand and trims from /glint export are stored on the server in config/glint-and-glamour/trims, one JSON file each. Put files in that folder to share them, and they show up in every player's Import list."
+            },
+            {
+              "title": "Rewriting this book",
+              "type": "text",
+              "text": "This book comes from assets/customglint/guide/glint_guide.json. A resource pack with its own copy can change any of it, including pages and pictures."
             }
           ]
         }
