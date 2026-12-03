@@ -1,22 +1,14 @@
 package net.tunamods.customglint.module.recipe;
 
-import net.minecraft.core.NonNullList;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.inventory.CraftingContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
-import net.minecraft.world.item.crafting.CustomRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
-import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
-import net.tunamods.customglint.module.item.ModItems;
 
-/** Two or more colored Glint Trims → one trim with their colors merged (cap 8). Mirrored by GlowTrimMergeRecipe. */
-public class GlintTrimMergeRecipe extends CustomRecipe {
+public class GlintTrimMergeRecipe extends AbstractTrimMergeRecipe {
     public static final SimpleCraftingRecipeSerializer<GlintTrimMergeRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintTrimMergeRecipe::new);
 
@@ -25,51 +17,22 @@ public class GlintTrimMergeRecipe extends CustomRecipe {
     }
 
     @Override
-    public boolean matches(CraftingContainer pInv, Level pLevel) {
-        int trimCount = 0;
-        for (int i = 0; i < pInv.getContainerSize(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (!(s.getItem() instanceof GlintTrimItem)) return false;
-            if (GlintTrimItem.getPattern(s) == null) return false;
-            if (GlintTrimItem.getColors(s).length == 0) return false;
-            trimCount++;
-        }
-        return trimCount >= 2;
+    protected boolean accepts(ItemStack s) {
+        // Merging pools the flat colors, which a multi-layer trim does not draw from (GlintTrimItem.isMultiLayer).
+        return s.getItem() instanceof GlintTrimItem && GlintTrimItem.getPattern(s) != null
+                && GlintTrimItem.getColors(s).length > 0 && !GlintTrimItem.isMultiLayer(s);
     }
 
     @Override
-    public ItemStack assemble(CraftingContainer pInv, RegistryAccess pRegistryAccess) {
-        ItemStack result = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.getContainerSize(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (result.isEmpty()) { result = s; continue; }
-            result = GlintTrimItem.mergeColors(result, s);
-        }
-        return result;
+    protected ItemStack merge(ItemStack into, ItemStack from) {
+        return GlintTrimItem.mergeColors(into, from);
     }
 
-    @Override
-    public ItemStack getResultItem(RegistryAccess pRegistryAccess) {
-        return GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000, 0xFF00AAFF);
-    }
+    @Override protected ItemStack sampleFirst() { return GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000); }
 
-    @Override
-    public boolean isSpecial() { return true; }
+    @Override protected ItemStack sampleSecond() { return GlintTrimItem.example(CustomGlint.SPARKLE, 0xFF00AAFF); }
 
-    @Override
-    public NonNullList<Ingredient> getIngredients() {
-        NonNullList<Ingredient> list = NonNullList.create();
-        list.add(Ingredient.of(GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000)));
-        list.add(Ingredient.of(GlintTrimItem.example(CustomGlint.SPARKLE, 0xFF00AAFF)));
-        return list;
-    }
-
-    @Override
-    public boolean canCraftInDimensions(int pWidth, int pHeight) {
-        return pWidth * pHeight >= 2;
-    }
+    @Override protected ItemStack sampleResult() { return GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000, 0xFF00AAFF); }
 
     @Override
     public RecipeSerializer<?> getSerializer() {

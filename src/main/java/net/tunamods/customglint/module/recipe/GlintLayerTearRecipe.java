@@ -26,45 +26,42 @@ public class GlintLayerTearRecipe extends CustomRecipe {
         super(id, category);
     }
 
-    @Override
-    public boolean matches(CraftingContainer pInv, Level pLevel) {
+    // The grid read once, for matches and assemble alike: one layer tear and two colored Glint Trims, in grid
+    // order, or null.
+    private record Grid(ItemStack first, ItemStack second) {}
+
+    private static Grid read(CraftingContainer inv) {
         boolean hasTear = false;
-        ItemStack glint1 = ItemStack.EMPTY;
-        ItemStack glint2 = ItemStack.EMPTY;
-        int filled = 0;
-        for (int i = 0; i < pInv.getContainerSize(); i++) {
-            ItemStack s = pInv.getItem(i);
+        ItemStack glint1 = ItemStack.EMPTY, glint2 = ItemStack.EMPTY;
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack s = inv.getItem(i);
             if (s.isEmpty()) continue;
-            filled++;
             if (s.getItem() instanceof GlintLayerTearItem) {
-                if (hasTear) return false;
+                if (hasTear) return null;
                 hasTear = true;
             } else if (s.getItem() instanceof GlintTrimItem && CustomGlint.has(s) && GlintTrimItem.getColors(s).length > 0) {
                 if (glint1.isEmpty()) glint1 = s;
                 else if (glint2.isEmpty()) glint2 = s;
-                else return false;
+                else return null;
             } else {
-                return false;
+                return null;
             }
         }
-        return filled == 3 && hasTear && !glint1.isEmpty() && !glint2.isEmpty();
+        return hasTear && !glint2.isEmpty() ? new Grid(glint1, glint2) : null;
+    }
+
+    @Override
+    public boolean matches(CraftingContainer pInv, Level pLevel) {
+        return read(pInv) != null;
     }
 
     @Override
     public ItemStack assemble(CraftingContainer pInv, RegistryAccess pRegistryAccess) {
-        ItemStack glint1 = ItemStack.EMPTY;
-        ItemStack glint2 = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.getContainerSize(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty() || s.getItem() instanceof GlintLayerTearItem) continue;
-            if (s.getItem() instanceof GlintTrimItem) {
-                if (glint1.isEmpty()) glint1 = s;
-                else glint2 = s;
-            }
-        }
-        if (glint1.isEmpty() || glint2.isEmpty()) return ItemStack.EMPTY;
+        Grid grid = read(pInv);
+        if (grid == null) return ItemStack.EMPTY;
+        ItemStack glint1 = grid.first();
         CustomGlint.Data d1 = CustomGlint.read(glint1);
-        CustomGlint.Data d2 = CustomGlint.read(glint2);
+        CustomGlint.Data d2 = CustomGlint.read(grid.second());
         if (d1 == null || d2 == null) return ItemStack.EMPTY;
         // Overflow past the layer cap is trimmed, not rejected: the first trim's layers win.
         int total = Math.min(d1.layers().length + d2.layers().length, CustomGlint.MAX_LAYERS);

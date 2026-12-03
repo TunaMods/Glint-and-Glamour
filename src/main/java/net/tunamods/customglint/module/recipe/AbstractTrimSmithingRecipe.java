@@ -11,13 +11,8 @@ import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.level.Level;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
+import net.tunamods.customglint.module.item.ModItemGlints;
 
-/**
- * Shared plumbing for the trim/glow-trim smithing recipes: template + base item + Glowstone Dust. Subclasses
- * define what counts as a valid template ({@link #isTemplateIngredient}) and how the base item is transformed
- * ({@link #assemble}); everything else (base = any non-trim item, addition = glowstone, id/type wiring) is
- * common.
- */
 public abstract class AbstractTrimSmithingRecipe implements SmithingRecipe {
     protected final ResourceLocation id;
 
@@ -34,7 +29,8 @@ public abstract class AbstractTrimSmithingRecipe implements SmithingRecipe {
     public boolean isBaseIngredient(ItemStack stack) {
         return !stack.isEmpty()
                 && !(stack.getItem() instanceof GlintTrimItem)
-                && !(stack.getItem() instanceof GlowTrimItem);
+                && !(stack.getItem() instanceof GlowTrimItem)
+                && !ModItemGlints.keepsOwnLook(stack);
     }
 
     @Override
