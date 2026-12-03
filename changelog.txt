@@ -2,22 +2,62 @@
 
 Added:
 - 30 elemental trims are now built in, six lines of five tiers. They all show in the Glint Table and wand Import lists
-- Treasure trims: the top two tiers can turn up finished in structure chests, about 1 chest in 400, each element in its own structures. Fire in bastions, nether fortresses and ruined portals, Water in shipwrecks, buried treasure and ocean ruins, Grass in jungle temples and woodland mansions, Ghost in ancient cities and strongholds, Dark in end cities, dungeons and mineshafts, Light in desert pyramids, pillager outposts and igloos
+- Treasure trims: the top two tiers can turn up finished in structure chests, about 1 chest in 600, each element in its own structures. Fire in bastions, nether fortresses and ruined portals, Water in shipwrecks, buried treasure and ocean ruins, Grass in jungle temples and woodland mansions, Ghost in ancient cities and strongholds, Dark in end cities, dungeons and mineshafts, Light in desert pyramids, pillager outposts and igloos
 - Import list names are drawn in each trim's own name color
-- The Glint Guide: a book every player gets the first time they join a world, covering everything from finding a first trim to the Glint Table. It has chapters you can jump between, recipe grids, items wearing their real glints, a turning Glint Table and glinted mobs. It scales up to fill the window, sizes each page's text to fit, and has Back and Contents bookmarks, page arrows and page dots. Lost it? Craft any Glint or Glow Trim with a Book for another. Its content is a JSON file, so a resource pack can rewrite it
-- Trim glints: a glinted armor trim smithing template puts its glint on the trim it applies, and only there. The armor piece's own glint stays off its trim, so the two can differ
+- The Glint Guide: a book you get the first time you join a world. It walks you through everything from finding your first trim to printing at the Glint Table, with the recipes laid out and glinted items and mobs shown as they look in game. It also lists every advancement as you earn it, and fills in each treasure trim once you find one and each design once it's in your collection. Lost it? Craft any Glint or Glow Trim with a Book for another. Resource packs can change its pages
+- Trim glints: a glinted armor trim smithing template puts its glint on the trim it applies, and only there. The armor piece's own glint stays off its trim, so the two can differ. Copying a glinted template keeps the glint on both copies, and the trim glint shows on the trim in the armor's inventory icon too
+- Spanish for item tooltips, chat messages, commands and the JEI info pages, and resource packs can translate them into other languages
+- The Mob Glint Tear: craft it with a colored trim or any glinted item and it takes on that glint and glow, then right-click a mob to give it that glint. Found in structure chests with the other tears
 
 Altered:
-- Glow outlines are cheaper on the GPU, which mostly helps laptops and integrated graphics. Each outline only scans as far as its own ring reaches, so far-away and dropped items cost less. They look exactly the same
-- Glints cost less every frame, most of all on glinted mobs and armor. A layer that shows several colors at once now draws in one pass instead of one per color (without a shader pack), glinted mobs no longer churn memory while they render, and a held glowing item's outline skips the empty space around it. Same look as before
+- Glints and glow outlines cost less to draw, most of all on glinted mobs and armor, with a shader pack on, and on laptops and integrated graphics. They look exactly the same
+- Glints use much less memory
+- Inventories, recipe viewers like JEI and EMI, and the creative menu stay fast after you've seen a lot of different glints
+- Crafting a trim's speed, size and brightness now works the same as the Glint Table. Each Redstone Dust or Slimeball adds 0.5 to the speed or size, and each Glass dims the colors a step
+- Dye, speed, size and brightness crafting no longer take a trim with more than one layer. They used up the materials without changing it; change those trims at the Glint Table
+- The Glint Bag's auto-collect only picks up trims, tears and Rainbow Dye. Your redstone, glass, slimeballs, glowstone, name tags and dyes stay where they are
+- The wand editor only gives you its preview item in creative mode or if you're an operator
+- Glint Tears and Rainbow Dye glint on every copy, including ones from /give or other mods, and they all stack together. Older ones stack with the rest once they're in your inventory
+- The Glint Wand has its own look instead of a Blaze Rod's, and shows its glint clearly in your hand
+- Glint Tears, Rainbow Dye, the Glint Bag and the Glint Guide keep their own glint and glow. Smithing, the wand and other tears no longer change or strip them, so the bag's golden glint always shows whether auto-collect is on. A loaded Mob Glint Tear can still be changed
+- A 2.0.0 server and client must match. An older client is turned away at login with a version message
+- A mod in your pack that includes the Glint & Glamour API from 1.9.0 or earlier needs an update before it loads next to 2.0.0
 
 Fixed:
-- A trim given from the wand editor now keeps its manual glow colors
-- The game no longer crashes on launch with Nothing Things installed, and Mo' Bends no longer leaves wool, saddles and mob clothing out of glow outlines (or crashes on launch, depending on load order). Glint & Glamour now shares the entity draws it hooks with other mods instead of claiming them, so mods that tint or reshape mobs work alongside it
-- ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
-- With more than 256 different glints on screen at once, some of them no longer drop out
+- Everything you keep at the Glint Table (your designs, printed trims and materials) is no longer lost when you die or come back from the End
+- The Glint Bag no longer duplicates items when it only has room for part of a stack
+- Tridents, shields and modded 3D items show their glint with a shader pack on, in the world and on other players
+- Items drawn inside another mod's item renderer, like backpacks and display stands, no longer lose their glint
+- Smithing a trim onto an item keeps its scroll direction, its chromatic pattern and its manual glow colors
+- A Glint Tear no longer resets a glint's scroll direction
+- Crafting a trim printed at the Glint Table (dyeing, speed, size, brightness, merging, glow) keeps its color mode and its smooth or step setting
+- Stripping a Glint Trim with a Black Tear gives a blank that stacks with other blank trims
+- /glint extract and /glint export keep a glint's manual glow colors and glow speed
+- A trim given from the wand editor keeps its manual glow colors
+- Data pack designs with their own namespace can be printed and copied at the Glint Table
+- Data pack designs from one server no longer show up after you join another
+- Saved trims with accented or other non-English letters in their name load correctly in the wand editor
+- A trim's tooltip shows speeds and sizes like 1.5x correctly instead of rounding them down
+- A trim left in a Glint Table's main or merge slot from an older version no longer adds its colors to every print for free. It moves to your library the next time you open the table, or back to your inventory
+- A dye stuck in the Glint Table's old glow color slot comes back to you when you open the table
+- In a crowd of glowing mobs and items, two that touch on screen no longer lose the glow outline between them
 - Armor in a slot it doesn't belong in, like a chestplate put on the head with a command, no longer gets a glow outline around armor that isn't drawn
+- With more than 256 different glints on screen at once, some of them no longer drop out
+- Chromatic glints no longer build up memory while you try colors at the Glint Table, and stay smooth with lots of them on screen
+- Horse armor glints stay on the armor when the horse has a glint of its own and other glinted horses are nearby
+- A glinted horse or llama no longer spreads its glint onto its horse armor or carpet. Armor only shows its own glint
+- /glint rule: a mistake in rules.json no longer wipes every rule the next time one changes
+- Servers with a lot of shared trims no longer lag when players open a Glint Table or save a design
+- The game no longer crashes on launch with Nothing Things installed, and Mo' Bends no longer leaves wool, saddles and mob clothing out of glow outlines (or crashes on launch, depending on load order). Mods that tint or reshape mobs now work alongside Glint & Glamour
+- Items with a glint of two or more colors or layers, like a Glint Tear, no longer crash the game with EMI or ImmediatelyFast installed
+- EMI: glints animate in its item lists, the same as in inventory slots
+- ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
+- ImmediatelyFast: inventories and recipe viewers showing lots of different glints no longer stutter from constant garbage collection
+- Glinted GeckoLib armor (Iron's Spells, Ars Nouveau and others), Mekanism armor and Artifacts items no longer show the wrong texture or vanish next to other mobs, including mobs and players with the glowing effect
+- Epic Knights: decoration glints follow their scroll direction like every other glint
 - Epic Knights: two decorations whose glints differ only in smooth or step colors, or in simultaneous or sequential, no longer show each other's colors
+- Epic Knights: a glinted decoration keeps its glint when you attach it to armor and when you take it off again
+- A glint on a player now shows to that player too, and stays after they die, come back from the End or log back in
 
 [1.9.0]
 
