@@ -24,7 +24,7 @@ public final class GlintGuiConfig {
     private static Properties props;
     private static boolean dirty;
 
-    private static Properties props() {
+    private static synchronized Properties props() {
         if (props == null) {
             props = new Properties();
             try (InputStream in = Files.newInputStream(FILE)) {
@@ -44,7 +44,7 @@ public final class GlintGuiConfig {
         }
     }
 
-    private static void set(String key, String value) {
+    private static synchronized void set(String key, String value) {
         props().setProperty(key, value);
         dirty = true;
     }
@@ -52,14 +52,28 @@ public final class GlintGuiConfig {
     public static int wandSkin()            { return getInt("wandSkin", 0); }
     public static void setWandSkin(int i)    { set("wandSkin", Integer.toString(i)); }
 
-    public static int tableSkin()           { return getInt("tableSkin", 0); }
-    public static void setTableSkin(int i)   { set("tableSkin", Integer.toString(i)); }
+    // Kept as a number as well as in the properties: the placed table's model asks on every getQuads, from the
+    // chunk meshing threads, and a property lookup plus a parse per call (against a map another thread may be
+    // writing) is no way to answer that.
+    private static final int UNREAD = Integer.MIN_VALUE;
+    private static volatile int tableSkin = UNREAD;
+
+    public static int tableSkin() {
+        int skin = tableSkin;
+        if (skin == UNREAD) tableSkin = skin = getInt("tableSkin", 0);
+        return skin;
+    }
+
+    public static void setTableSkin(int i) {
+        tableSkin = i;
+        set("tableSkin", Integer.toString(i));
+    }
 
     public static boolean sound()           { return Boolean.parseBoolean(props().getProperty("sound", "true")); }
     public static void setSound(boolean on)  { set("sound", Boolean.toString(on)); }
 
-    /** Persist pending changes to disk. Call when a Glint menu closes. No-op if nothing changed. */
-    public static void flush() {
+    // Call when a Glint menu closes.
+    public static synchronized void flush() {
         if (!dirty) return;
         try {
             Files.createDirectories(FILE.getParent());

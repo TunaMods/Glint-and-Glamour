@@ -1,13 +1,13 @@
 package net.tunamods.customglint.module.gui;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
+import net.tunamods.customglint.common.CustomGlint;
 
-/**
- * Common frame palette + panel drawing shared by the Glint Table and wand editor skins. A skin is a
- * background PNG plus the colors the screen draws over it; the window frame and recesses live in the PNG,
- * the palette colors everything the code draws so the same layout reads on a light or dark theme.
- */
+import java.util.Locale;
+
+/** A skin is a background PNG plus the colours the screen draws over it, so one layout reads on a light or dark theme. */
 abstract class SkinBase {
 
     final String name;
@@ -22,11 +22,32 @@ abstract class SkinBase {
         this.name = name;
     }
 
-    void texture(ResourceLocation t) {
-        this.bgTexture = t;
+    static void assignTextures(SkinBase[] all, String prefix) {
+        for (SkinBase s : all) {
+            s.bgTexture = CustomGlint.res("textures/gui/" + prefix + s.name.toLowerCase(Locale.ROOT) + ".png");
+        }
     }
 
-    /** Blit the background PNG over the full panel (authored at the panel size). */
+    // So cycling skins in a menu doesn't cold-load one mid-click. getTexture caches, so only the session's first
+    // open does any work.
+    static void preloadTextures(SkinBase[] all) {
+        for (SkinBase s : all) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
+    }
+
+    static <S extends SkinBase> S byIndex(S[] all, int i) {
+        return all[Math.floorMod(i, all.length)];
+    }
+
+    static int indexOf(SkinBase[] all, SkinBase s) {
+        for (int i = 0; i < all.length; i++) if (all[i] == s) return i;
+        return 0;
+    }
+
+    static <S extends SkinBase> S step(S[] all, S current, int dir) {
+        return byIndex(all, indexOf(all, current) + dir);
+    }
+
+    // The PNG is authored at the panel size.
     void windowPanel(GuiGraphics g, int x, int y, int w, int h) {
         g.blit(bgTexture, x, y, 0f, 0f, w, h, w, h);
     }

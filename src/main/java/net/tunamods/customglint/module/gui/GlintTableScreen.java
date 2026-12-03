@@ -41,6 +41,9 @@ import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
+import net.tunamods.customglint.module.menu.PrintCost;
+import org.lwjgl.glfw.GLFW;
+import net.tunamods.customglint.module.network.GlintApplyPacket;
 import net.tunamods.customglint.module.network.GlintDeletePrintedPacket;
 import net.tunamods.customglint.module.network.GlintDeleteServerBlueprintPacket;
 import net.tunamods.customglint.module.network.GlintDepositPacket;
@@ -109,10 +112,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     private void cycleSkin(int dir) {
-        int n = GlintTableSkin.ALL.length;
-        int idx = Math.floorMod(GlintTableSkin.indexOf(skin) + dir, n);
-        applySkin(GlintTableSkin.ALL[idx]);
-        GlintGuiConfig.setTableSkin(idx);
+        applySkin(SkinBase.step(GlintTableSkin.ALL, skin, dir));
+        GlintGuiConfig.setTableSkin(SkinBase.indexOf(GlintTableSkin.ALL, skin));
         GlintTableModelClient.refresh(); // the placed block follows the GUI skin
     }
 
@@ -167,10 +168,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private boolean modGlow = false, modNamed = false;
     private boolean glowAuto = true;
     private boolean tearSimultaneous = true;
-    private boolean activeSourceSim = false;
 
     private final List<List<Integer>> colorShards = new ArrayList<>();
-    // A glint trim's manual glow colours live in their own shard list, edited in the SAME strip as the layer
+    // A glint trim's manual glow colours live in their own shard list, edited in the same strip as the layer
     // colours but only while the glow mode button is focused (right-click it). glowFocused routes the strip's
     // draw / click / dye-pick / hex at these instead of the active layer's colorShards.
     private final List<List<Integer>> glowShards = new ArrayList<>();
@@ -182,12 +182,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private boolean hexOpen = false;
     private int hexShardIdx = -1;
     private int hexMode = HEX_SHARD;
-    private static final int HEX_SHARD = 0, HEX_GLOW = 1, HEX_NAME = 2;
-    private int glowHex = -1, nameHex = -1;
-    private ItemStack lastMain = ItemStack.EMPTY;
+    private static final int HEX_SHARD = 0, HEX_NAME = 1;
+    private int nameHex = -1;
     private String trimName = "";
     private EditBox nameBox;
-    private static final int ALPHA_MIN = CustomGlint.GLINT_ALPHA_MIN; // shared so preview/cost tracks the table's opacity→alpha mapping
 
     private BevelButton printBtn, glowModeBtn, glowToggleBtn, nameToggleBtn;
     private BevelButton offsetMinus, offsetPlus;
@@ -201,8 +199,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     // Per-draw memo of the preview stacks (rebuilt many times per cascade otherwise).
     private boolean frameMemo = false;
-    private ItemStack frameActiveTrim, framePreviewSource, frameActiveIcon;
+    private ItemStack frameActiveTrim, framePreviewSource, frameActiveIcon, frameCommittedTrim;
     private Boolean frameCanPrint;
+    private PrintCost framePrintCost;
     private boolean frameCaptureDone;
     private CustomGlint.Layer frameCaptureActive;
     private Integer frameTotalLayers;
@@ -236,8 +235,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     @Override
     protected void init() {
         super.init();
-        applySkin(GlintTableSkin.byIndex(GlintGuiConfig.tableSkin()));
-        GlintTableSkin.preloadTextures();
+        applySkin(SkinBase.byIndex(GlintTableSkin.ALL, GlintGuiConfig.tableSkin()));
+        SkinBase.preloadTextures(GlintTableSkin.ALL);
         addButtons();
         if (trims.isEmpty()) {
             trims.add(GlowTrimItem.STORAGE_KEY);
@@ -297,12 +296,12 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private static final class Build {
         String selectedMain, trimName;
         ItemStack selectedDonor, selectedPrinted;
-        boolean selectedDonorPrinted, modInterpolate, modGlow, modNamed, glowAuto, tearSimultaneous, activeSourceSim;
+        boolean selectedDonorPrinted, modInterpolate, modGlow, modNamed, glowAuto, tearSimultaneous;
         List<CustomGlint.Layer> lowerLayers, upperLayers;
         List<List<Integer>> colorShards, glowShards;
         boolean glowFocused;
         float modSpeed, modScale, modScrollOffset;
-        int modOpacity, modScrollDir, selectedColorIdx, glowHex, nameHex;
+        int modOpacity, modScrollDir, selectedColorIdx, nameHex;
     }
 
     private static List<List<Integer>> copyShards(List<List<Integer>> src) {
@@ -324,8 +323,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         b.modSpeed = modSpeed; b.modScale = modScale; b.modOpacity = modOpacity;
         b.modScrollDir = modScrollDir; b.modScrollOffset = modScrollOffset;
         b.modInterpolate = modInterpolate; b.modGlow = modGlow; b.modNamed = modNamed;
-        b.glowAuto = glowAuto; b.tearSimultaneous = tearSimultaneous; b.activeSourceSim = activeSourceSim;
-        b.selectedColorIdx = selectedColorIdx; b.glowHex = glowHex; b.nameHex = nameHex;
+        b.glowAuto = glowAuto; b.tearSimultaneous = tearSimultaneous;
+        b.selectedColorIdx = selectedColorIdx; b.nameHex = nameHex;
         b.trimName = trimName;
         savedBuild = b;
     }
@@ -344,8 +343,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         modSpeed = b.modSpeed; modScale = b.modScale; modOpacity = b.modOpacity;
         modScrollDir = b.modScrollDir; modScrollOffset = b.modScrollOffset;
         modInterpolate = b.modInterpolate; modGlow = b.modGlow; modNamed = b.modNamed;
-        glowAuto = b.glowAuto; tearSimultaneous = b.tearSimultaneous; activeSourceSim = b.activeSourceSim;
-        selectedColorIdx = b.selectedColorIdx; glowHex = b.glowHex; nameHex = b.nameHex;
+        glowAuto = b.glowAuto; tearSimultaneous = b.tearSimultaneous;
+        selectedColorIdx = b.selectedColorIdx; nameHex = b.nameHex;
         trimName = b.trimName == null ? "" : b.trimName;
         if (nameBox != null) { nameBox.setValue(trimName); nameBox.setVisible(modNamed); }
     }
@@ -361,27 +360,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         glowShards.clear();
         glowFocused = false;
         selectedColorIdx = -1;
-        modSpeed = modScale = 1.0f;
-        modOpacity = 0;
-        modScrollDir = CustomGlint.SCROLL_E;
-        modScrollOffset = 0.0f;
-        modInterpolate = true;
-        modGlow = modNamed = false;
+        resetModifiers();
         glowAuto = true;
         tearSimultaneous = true;
-        activeSourceSim = false;
-        glowHex = nameHex = -1;
+        nameHex = -1;
         trimName = "";
         if (nameBox != null) { nameBox.setValue(""); nameBox.setVisible(false); }
         closeHex();
     }
-
-    private void quickMoveSlot(int slot) {
-        if (minecraft != null && minecraft.gameMode != null)
-            minecraft.gameMode.handleInventoryMouseClick(menu.containerId, slot, 0, ClickType.QUICK_MOVE, minecraft.player);
-    }
-
-    // Selection
 
     private ItemStack selectionPreview() {
         if (selectedMain == null) return ItemStack.EMPTY;
@@ -389,50 +375,37 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return main == null ? ItemStack.EMPTY : main.copy();
     }
 
-    /** True when the trim being built is a Glow Trim (main slot / selected printed / the palette Glow entry).
-     *  Computed from the RAW selection, never via {@link #activeTrim()} or {@link #donorStack()}, so it is
-     *  safe to call from those without recursion. */
+    // From the raw selection, never through activeTrim or donorStack, so those can call it without recursion.
     private boolean glowMainSelected() {
-        ItemStack main = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        if (!main.isEmpty()) return main.getItem() instanceof GlowTrimItem;
         if (!selectedPrinted.isEmpty()) return selectedPrinted.getItem() instanceof GlowTrimItem;
         return GlowTrimItem.STORAGE_KEY.equals(selectedMain);
     }
 
     private ItemStack donorStack() {
-        if (glowMainSelected()) return ItemStack.EMPTY; // a Glow Trim can't merge: no donor at all
-        ItemStack phys = menu.slots.get(GlintTableMenu.SLOT_TRIM_B).getItem();
-        if (phys.getItem() instanceof GlintTrimItem) return phys;
+        if (glowMainSelected()) return ItemStack.EMPTY;
         return selectedDonor;
     }
 
-    private int[] donorColors() {
-        ItemStack d = donorStack();
-        return d.getItem() instanceof GlintTrimItem ? GlintTrimItem.getColors(d) : new int[0];
-    }
-
     private boolean donorOwned() {
-        if (menu.slots.get(GlintTableMenu.SLOT_TRIM_B).getItem().getItem() instanceof GlintTrimItem) return true;
         if (selectedDonor.isEmpty() || selectedDonorPrinted) return true;
         String name = trimDesignName(selectedDonor);
         return name != null && GlintStoredSyncPacket.CLIENT_STORED.contains(name);
     }
 
-    /** The active base trim: main slot, else the selected/printed trim with the modifier build state applied.
-     *  The merge-slot donor is NEVER folded in: an uncommitted donor is a live preview only (its own stacked
-     *  layer in the preview box), costing / counting nothing against the active layer until {@code +} commits it. */
+    // The merge-slot donor is never folded in: uncommitted, it's a preview only (its own layer in the preview box)
+    // and costs or counts nothing until + commits it.
     private ItemStack activeBase() {
-        ItemStack main = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        if (!main.isEmpty()) return main;
-        ItemStack sel = selectedPrinted.isEmpty() ? selectionPreview() : selectedPrinted;
-        return applyMods(sel);
-    }
-
-    private ItemStack activeTrim() {
         if (frameMemo && frameActiveTrim != null) return frameActiveTrim;
-        ItemStack result = activeBase();
+        ItemStack sel = selectedPrinted.isEmpty() ? selectionPreview() : selectedPrinted;
+        ItemStack result = applyMods(sel);
         if (frameMemo) frameActiveTrim = result;
         return result;
+    }
+
+    // The same stack as activeBase, under the name that reads as "the trim being edited". The memo lives in
+    // activeBase, so both share one build per frame.
+    private ItemStack activeTrim() {
+        return activeBase();
     }
 
     private ItemStack previewSource() {
@@ -444,15 +417,16 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private ItemStack computePreviewSource() { return buildStack(true); }
 
-    /** The trim as it is currently COMMITTED: the active layer (with its mods) plus every committed lower /
-     *  upper layer, but WITHOUT the uncommitted merge donor. This is what the main slot shows: a placed 4-layer
-     *  trim shows its 4 layers, and a merge donor only joins once {@code +} commits it into the layer stack. */
-    private ItemStack committedTrim() { return buildStack(false); }
+    // Without the uncommitted merge donor: what the main slot shows. A donor joins only once + commits it.
+    private ItemStack committedTrim() {
+        if (frameMemo && frameCommittedTrim != null) return frameCommittedTrim;
+        ItemStack result = buildStack(false);
+        if (frameMemo) frameCommittedTrim = result;
+        return result;
+    }
 
-    /** Assemble the multi-layer trim. With {@code includeDonor} the merge donor is shown STACKED on top as its
-     *  own layer(s) (the live preview); without it, only the committed layers (the main slot). The donor is
-     *  never colour-folded into the active layer. No layer tear / ownership is needed to preview: printing an
-     *  unowned or tear-less stack is still blocked. */
+    // includeDonor stacks the merge donor on top as its own layers (the live preview); without it, the committed
+    // layers only (the main slot). Previewing needs no tear or ownership; print checks those.
     private ItemStack buildStack(boolean includeDonor) {
         CustomGlint.Layer[] pending = includeDonor ? donorLayers() : new CustomGlint.Layer[0];
         boolean stackDonor = pending.length > 0;
@@ -509,10 +483,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         modScrollOffset = l.scrollOffset();
         modInterpolate = l.interpolate();
         tearSimultaneous = l.simultaneous();
-        activeSourceSim = l.simultaneous();
         int[] c = l.colors();
         int alpha = c.length > 0 ? (c[0] >>> 24) & 0xFF : 255;
-        modOpacity = Math.max(0, Math.min(8, Math.round((255 - alpha) * 8f / (255f - ALPHA_MIN))));
+        modOpacity = Math.max(0, Math.min(8, CustomGlint.glassCost(alpha)));
         colorShards.clear();
         selectedColorIdx = -1;
         for (int col : c) if (!isFillWhite(col)) addColorShard(col & 0xFFFFFF);
@@ -560,10 +533,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         }
     }
 
+    // The name the server stores a design under, so an owned-design test here can not disagree with the
+    // server's (it did for a data pack's namespaced design, which could then never be printed).
     private static String gridNameFor(ResourceLocation p) {
-        if (p.equals(CustomGlint.VANILLA)) return "vanilla";
-        String name = GlintTrimItem.extractPatternName(p);
-        return p.getNamespace().equals("customglint") ? name : p.getNamespace() + ":" + name;
+        return CustomGlint.designName(p);
     }
 
     private int totalLayers() {
@@ -571,10 +544,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         int result = lowerLayers.size() + upperLayers.size() + (captureActive() != null ? 1 : 0);
         if (frameMemo) frameTotalLayers = result;
         return result;
-    }
-
-    private int layerTearCount() {
-        return menu.slots.get(GlintTableMenu.SLOT_LAYER_TEAR).getItem().getCount();
     }
 
     private boolean layerValid(CustomGlint.Layer l) {
@@ -590,17 +559,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return true;
     }
 
-    /** True when any layer of the build, the active one or a committed one, still lacks a colour. */
-    private boolean anyLayerColorless(int baseColorCount) {
-        if (baseColorCount == 0 && countSelectedDyes() == 0) return true;
+    private boolean anyLayerColorless() {
+        if (countSelectedDyes() == 0) return true;
         for (CustomGlint.Layer l : lowerLayers) if (layerColorless(l)) return true;
         for (CustomGlint.Layer l : upperLayers) if (layerColorless(l)) return true;
         return false;
     }
 
     private ItemStack reproSource() {
-        ItemStack main = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        if (main.getItem() instanceof GlintTrimItem) return main;
         return selectedPrinted.isEmpty() ? ItemStack.EMPTY : selectedPrinted;
     }
 
@@ -622,13 +588,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             return s;
         }
         if (!(base.getItem() instanceof GlintTrimItem)) return base;
+        GlintProfiler.count(GlintProfiler.Stat.TABLE_PREVIEW_BUILD);
         ItemStack s = base.copy();
-        GlintTrimItem.setSpeed(s, modSpeed);
-        GlintTrimItem.setScale(s, modScale);
-        GlintTrimItem.setScrollDir(s, modScrollDir);
-        GlintTrimItem.setScrollOffset(s, modScrollOffset);
-        GlintTrimItem.setColors(s, buildColors());
-        GlintTrimItem.setGlowing(s, modGlow);
+        // The flat tags in one go; the glint itself is written once, at the end of this method.
+        GlintTrimItem.setBuild(s, buildColors(), modSpeed, modScale, modScrollDir, modScrollOffset, modGlow);
         CustomGlint.setGlowing(s, modGlow);
         // Manual glow: colours come from the glow shard strip (up to 8). Auto glow / glow off carries no glow
         // colour list (the outline then follows glint layer 0).
@@ -652,11 +615,11 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     private int modAlpha() {
-        return Math.round(255f - modOpacity * (255f - ALPHA_MIN) / 8f);
+        return CustomGlint.opacityAlpha(modOpacity);
     }
 
-    /** Whether the ACTIVE layer is simultaneous. It follows the tear toggle directly: the preview reflects the
-     *  chosen mode whether or not a tear is in the slot; the tear is only required (and consumed) at print. */
+    // Follows the tear toggle: the preview shows the chosen mode with or without a tear in the slot. The tear is
+    // only required, and used up, at print.
     private boolean activeSim() {
         return tearSimultaneous;
     }
@@ -723,25 +686,19 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private DyeReq dyeReq() {
         int[] counts = new int[16];
         int rainbow = 0;
-        ItemStack base = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        int[] baseColors = base.getItem() instanceof GlintTrimItem ? GlintTrimItem.getColors(base) : new int[0];
-        int budget = Math.max(0, CustomGlint.MAX_COLORS_PER_LAYER - baseColors.length);
+        int budget = CustomGlint.MAX_COLORS_PER_LAYER;
         int added = 0;
         // Active layer: driven by the colour shards. A mix charges each of its component dyes; a rainbow /
         // custom-hex shard charges one rainbow dye.
         for (List<Integer> shard : colorShards) {
             int rgb = mixRgb(shard);
             if (rgb < 0 || added >= budget) continue;
-            if (containsRgb(baseColors, rgb)) continue; // already on the base trim, free
             added++;
             if (isCustomShard(shard)) { rainbow++; continue; }
-            for (int d : shard) if (d >= 0 && d < 16) counts[d]++; // each component dye of the mix, cumulative
+            for (int d : shard) if (d >= 0 && d < 16) counts[d]++;
         }
-        // Committed layers below/above the active one add their colours on top (no de-dup with the active layer).
-        for (CustomGlint.Layer l : lowerLayers) rainbow += layerDyeReq(l, counts);
-        for (CustomGlint.Layer l : upperLayers) rainbow += layerDyeReq(l, counts);
-        // Manual glow colours charge dyes too, cumulative with everything above (their own colour budget,
-        // separate from the glint colour count).
+        for (CustomGlint.Layer l : lowerLayers) rainbow += PrintCost.tallyLayerDyes(l, counts);
+        for (CustomGlint.Layer l : upperLayers) rainbow += PrintCost.tallyLayerDyes(l, counts);
         if (glowShardsActive()) {
             int gadded = 0;
             for (List<Integer> shard : glowShards) {
@@ -755,25 +712,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return new DyeReq(counts, rainbow);
     }
 
-    /** Fold one committed layer's colours into {@code counts}; returns the rainbow dyes it needs (any non-dye
-     *  colour). The synthetic white fill an empty layer carries is not a chosen colour, so it's skipped. */
-    private static int layerDyeReq(CustomGlint.Layer l, int[] counts) {
-        int rainbow = 0;
-        for (int color : l.colors()) {
-            if (isFillWhite(color)) continue;
-            int idx = dyeIndexForRgb(color & 0xFFFFFF);
-            if (idx >= 0) counts[idx]++; else rainbow++;
-        }
-        return rainbow;
-    }
-
-    private static boolean containsRgb(int[] colors, int rgb) {
-        int c = rgb & 0xFFFFFF;
-        for (int col : colors) if ((col & 0xFFFFFF) == c) return true;
-        return false;
-    }
-
-    /** How many of vanilla dye {@code i} the dye bar currently holds. */
     private int dyeSlotCount(int i) {
         return menu.slots.get(GlintTableMenu.SLOT_DYE_START + i).getItem().getCount();
     }
@@ -824,7 +762,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             modScrollOffset = GlintTrimItem.getScrollOffset(trim);
             int[] c = GlintTrimItem.getColors(trim);
             int alpha = c.length > 0 ? (c[0] >>> 24) & 0xFF : 255;
-            modOpacity = Math.max(0, Math.min(8, Math.round((255 - alpha) * 8f / (255f - ALPHA_MIN))));
+            modOpacity = Math.max(0, Math.min(8, CustomGlint.glassCost(alpha)));
             for (int col : c) if (!isFillWhite(col)) addColorShard(col & 0xFFFFFF);
             modGlow = GlintTrimItem.isGlowing(trim);
             modNamed = trim.hasCustomHoverName();
@@ -838,7 +776,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                 tearSimultaneous = d.layers()[0].simultaneous();
                 modInterpolate = d.layers()[0].interpolate();
             }
-            activeSourceSim = tearSimultaneous;
         } else if (trim.getItem() instanceof GlowTrimItem) {
             // A Glow Trim's colours are its glow colours; load them into the shard strip. Speed + interpolation
             // drive its glow cycle (restored from the trim); it has no scale / opacity / layers.
@@ -849,20 +786,13 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             modScrollOffset = 0.0f;
             modInterpolate = CustomGlint.getGlowInterpolate(trim);
             modGlow = false;
-            activeSourceSim = false;
             for (int col : GlowTrimItem.getColors(trim)) if (!isFillWhite(col)) addColorShard(col & 0xFFFFFF);
             modNamed = trim.hasCustomHoverName();
             trimName = modNamed ? trim.getHoverName().getString() : "";
             if (nameBox != null) nameBox.setValue(trimName);
         } else {
-            modSpeed = modScale = 1.0f;
-            modOpacity = 0;
-            modScrollDir = CustomGlint.SCROLL_E;
-            modScrollOffset = 0.0f;
-            modInterpolate = true;
-            modGlow = modNamed = false;
+            resetModifiers();
             trimName = "";
-            activeSourceSim = false;
             if (nameBox != null) nameBox.setValue("");
         }
     }
@@ -874,7 +804,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         // Drawn before the real slots: skin window, conditional wells, ghost hints.
         skin.windowPanel(g, leftPos, topPos, imageWidth, imageHeight);
         drawConditionalWell(g, GlintTableMenu.SLOT_NAME_DYE);
-        drawConditionalWell(g, GlintTableMenu.SLOT_GLOW_DYE);
         for (int i = 0; i < GlintTableMenu.TABLE_SIZE; i++) {
             if (!menu.slots.get(i).isActive()) continue;
             ItemStack ghost = ghostFor(i);
@@ -893,7 +822,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         // call canPrint()/previewSource() during super.render, and without the memo armed each of those re-runs
         // the full uncached path (ItemStack.copy + NBT writes) every frame. syncButtons() also runs first so
         // widget .active states are fresh for the same draw rather than a frame stale.
-        frameActiveTrim = null; framePreviewSource = null; frameActiveIcon = null; frameCanPrint = null;
+        frameActiveTrim = null; framePreviewSource = null; frameActiveIcon = null; frameCanPrint = null; framePrintCost = null;
+        frameCommittedTrim = null;
         frameCaptureDone = false; frameTotalLayers = null; frameMemo = true;
         try {
             syncButtons();
@@ -928,21 +858,16 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                 renderImportPicker(g, mx, my, dt);
                 g.pose().popPose();
             }
-            drawImportMsg(g); // transient save confirmation, on top of everything
+            drawImportMsg(g); // on top of everything
+            // Inside the memo too: the tooltip reads the same preview stacks, and outside it rebuilt them all.
+            renderTableTooltip(g, mx, my);
         } finally {
             frameMemo = false;
         }
-        renderTableTooltip(g, mx, my);
     }
 
-    /** Pre-draw state settling: runs before super.render so the conditional dye-slot flags + button states are
-     *  correct for the slot/widget draw. */
+    // Before super.render, so the conditional dye-slot flags and button states are right for this draw.
     private void prologue() {
-        ItemStack curMain = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        if (!ItemStack.matches(curMain, lastMain)) {
-            lastMain = curMain.copy();
-            if (curMain.getItem() instanceof GlintTrimItem) loadModsFrom(curMain);
-        }
         // Glow can only be focused (its shards edited) while it's actually in play; drop focus otherwise so the
         // strip falls back to the active layer.
         if (!glowShardsActive()) glowFocused = false;
@@ -959,19 +884,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
         // Neither Glow nor Name is force-off when its material is absent: both preview live off the toggle, and
         // the missing glowstone / name tag only blocks the print (spelled out in the Print tooltip). Manual glow
-        // now picks its colours in the shard strip, so the old single glow-dye slot stays hidden.
+        // picks its colours in the shard strip.
         menu.showNameDye = modNamed;
-        menu.showGlowDye = false;
         if (nameBox != null) nameBox.setVisible(modNamed);
 
         if (hexBox != null) {
             boolean show;
             int hx = 0, hy = 0;
-            if (hexMode == HEX_GLOW) {
-                Slot s = menu.slots.get(GlintTableMenu.SLOT_GLOW_DYE);
-                show = hexOpen && menu.showGlowDye && rainbowInSlot(GlintTableMenu.SLOT_GLOW_DYE);
-                hx = leftPos + s.x + 18; hy = topPos + s.y;
-            } else if (hexMode == HEX_NAME) {
+            if (hexMode == HEX_NAME) {
                 Slot s = menu.slots.get(GlintTableMenu.SLOT_NAME_DYE);
                 show = hexOpen && menu.showNameDye && rainbowInSlot(GlintTableMenu.SLOT_NAME_DYE);
                 hx = leftPos + s.x + 18; hy = topPos + s.y;
@@ -1043,36 +963,31 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             appendSlotHint(g, mergeShown, "screen.customglint.glint_table.hint.clear_merge", mx, my);
             return;
         }
-        // Layer strip: explain each chip's click behaviour (custom-drawn, not real slots).
-        if (layerStripVisible()) {
-            int cy = topPos + LAYER_STRIP_Y;
-            CustomGlint.Layer[] dl = donorLayers();
-            for (Chip c : layerChips()) {
-                int cx = leftPos + c.x();
-                if (mx < cx || mx >= cx + LAYER_ICON || my < cy || my >= cy + LAYER_ICON) continue;
-                if (c.kind() == 3) {
-                    if (dl.length > 0 && totalLayers() + dl.length > MAX_LAYERS)
-                        g.renderTooltip(font, Component.translatable("screen.customglint.glint_table.add_layer_cap", MAX_LAYERS), mx, my);
-                    else
-                        g.renderTooltip(font, Component.translatable("screen.customglint.glint_table.hint.add_layer"), mx, my);
-                    return;
-                }
-                ResourceLocation design = c.kind() == 0 ? lowerLayers.get(c.index()).design()
-                        : c.kind() == 2 ? upperLayers.get(c.index()).design()
-                        : activeLayerDesign();
-                List<Component> lines = new ArrayList<>();
-                if (design != null) lines.add(designDisplayName(design));
-                lines.add(Component.translatable(c.kind() == 1
-                        ? "screen.customglint.glint_table.hint.remove_layer"
-                        : "screen.customglint.glint_table.hint.edit_layer").withStyle(ChatFormatting.GRAY));
-                if (c.kind() != 1 && captureActive() != null)
-                    lines.add(Component.translatable("screen.customglint.glint_table.hint.layer_swap").withStyle(ChatFormatting.GRAY));
-                g.renderComponentTooltip(font, lines, mx, my);
+        int cy = topPos + LAYER_STRIP_Y;
+        CustomGlint.Layer[] dl = donorLayers();
+        for (Chip c : layerChips()) {
+            int cx = leftPos + c.x();
+            if (mx < cx || mx >= cx + LAYER_ICON || my < cy || my >= cy + LAYER_ICON) continue;
+            if (c.kind() == 3) {
+                if (dl.length > 0 && totalLayers() + dl.length > MAX_LAYERS)
+                    g.renderTooltip(font, Component.translatable("screen.customglint.glint_table.add_layer_cap", MAX_LAYERS), mx, my);
+                else
+                    g.renderTooltip(font, Component.translatable("screen.customglint.glint_table.hint.add_layer"), mx, my);
                 return;
             }
+            ResourceLocation design = c.kind() == 0 ? lowerLayers.get(c.index()).design()
+                    : c.kind() == 2 ? upperLayers.get(c.index()).design()
+                    : activeLayerDesign();
+            List<Component> lines = new ArrayList<>();
+            if (design != null) lines.add(designDisplayName(design));
+            lines.add(Component.translatable(c.kind() == 1
+                    ? "screen.customglint.glint_table.hint.remove_layer"
+                    : "screen.customglint.glint_table.hint.edit_layer").withStyle(ChatFormatting.GRAY));
+            if (c.kind() != 1 && captureActive() != null)
+                lines.add(Component.translatable("screen.customglint.glint_table.hint.layer_swap").withStyle(ChatFormatting.GRAY));
+            g.renderComponentTooltip(font, lines, mx, my);
+            return;
         }
-        // Color-shard strip: select / remove the active layer's (or focused glow's) colours (and edit a rainbow
-        // shard's hex).
         if (colorShardsVisible()) {
             List<List<Integer>> shards = editShards();
             int csy = topPos + COLOR_STRIP_Y;
@@ -1178,7 +1093,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private ItemStack ghostFor(int containerSlot) {
         if (containerSlot == GlintTableMenu.SLOT_NAME_DYE) return cyclingDyeGhost(0);
-        if (containerSlot == GlintTableMenu.SLOT_GLOW_DYE) return cyclingDyeGhost(8);
         return GHOST_CACHE.computeIfAbsent(containerSlot, GlintTableScreen::buildGhost);
     }
 
@@ -1211,20 +1125,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private static String trimDesignName(ItemStack stack) {
         if (stack.getItem() instanceof GlowTrimItem) return GlowTrimItem.STORAGE_KEY;
         ResourceLocation p = GlintTrimItem.getPattern(stack);
-        if (p == null) return null;
-        if (p.equals(CustomGlint.VANILLA)) return "vanilla";
-        String name = GlintTrimItem.extractPatternName(p);
-        return p.getNamespace().equals("customglint") ? name : p.getNamespace() + ":" + name;
+        return p == null ? null : CustomGlint.designName(p);
     }
 
     private String highlightedMain() {
-        String n = trimDesignName(menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem());
-        return n != null ? n : selectedMain;
+        return selectedMain;
     }
 
     private String highlightedDonor() {
-        String n = trimDesignName(menu.slots.get(GlintTableMenu.SLOT_TRIM_B).getItem());
-        if (n != null) return n;
         return (!selectedDonor.isEmpty() && !selectedDonorPrinted) ? trimDesignName(selectedDonor) : null;
     }
 
@@ -1313,12 +1221,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return Math.round(Math.max(0f, Math.min(1f, f)) * maxRow);
     }
 
-    /** The main slot shows the trim as currently COMMITTED: all its committed layers with the active layer's
-     *  mods, but not the uncommitted merge donor (that joins only in the preview box until {@code +} commits
-     *  it). Dimmed while the base design isn't owned. */
     private void drawMainPreview(GuiGraphics g) {
         Slot main = menu.slots.get(GlintTableMenu.SLOT_TRIM);
-        if (main.hasItem()) return;
         ItemStack sel = committedTrim();
         if (sel.isEmpty()) return;
         int x = leftPos + main.x, y = topPos + main.y;
@@ -1337,7 +1241,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void drawDonorPreview(GuiGraphics g) {
         Slot s = menu.slots.get(GlintTableMenu.SLOT_TRIM_B);
-        if (s.hasItem() || selectedDonor.isEmpty()) return;
+        if (selectedDonor.isEmpty()) return;
         int x = leftPos + s.x, y = topPos + s.y;
         g.renderItem(selectedDonor, x, y);
         if (!donorOwned()) overlay(g, x, y, x + 16, y + 16, DIM_PREVIEW);
@@ -1363,6 +1267,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private ItemStack layerIcon(CustomGlint.Layer l) {
         ItemStack cached = layerIconCache.get(l);
         if (cached != null) return cached;
+        // Every edit commits a new Layer, so the replaced ones' icons would pile up while the table stays open.
+        // Past two strips' worth, start over; the chips still showing rebuild theirs on this draw.
+        if (layerIconCache.size() >= 2 * MAX_LAYERS) layerIconCache.clear();
         ItemStack s = new ItemStack(ModItems.GLINT_TRIM.get());
         GlintTrimItem.setPattern(s, l.design());
         CustomGlint.write(s, new CustomGlint.Layer[]{ l });
@@ -1385,22 +1292,15 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return result;
     }
 
-    /** The layer strip is always visible so layer 1 (and the [+] add chip) is a constant starting point, like
-     *  the color-shard strip; layer chips render only for layers that actually exist. */
-    private boolean layerStripVisible() {
-        return true;
-    }
-
-    /** The color-shard strip only means something once a design is being built (an active trim exists); before
-     *  that it's an inert disabled "+". */
+    // Before a trim is active the strip is an inert +.
     private boolean colorShardsVisible() {
         ItemStack a = activeTrim();
         // A Glow Trim can only take colors (its glow colours), so its shard strip shows too.
         return a.getItem() instanceof GlintTrimItem || a.getItem() instanceof GlowTrimItem;
     }
 
+    // Always visible, so layer 1 and the + chip are a fixed starting point, like the colour strip.
     private void drawLayerStrip(GuiGraphics g, int mx, int my) {
-        if (!layerStripVisible()) return;
         for (Chip c : layerChips()) {
             int x = leftPos + c.x(), y = topPos + LAYER_STRIP_Y;
             if (c.kind() == 3) {
@@ -1497,8 +1397,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void openHexColor(int mode) {
         hexMode = mode;
-        int cur = mode == HEX_GLOW ? glowHex : nameHex;
-        openHexWith(cur >= 0 ? String.format("%06X", cur) : "");
+        openHexWith(nameHex >= 0 ? String.format("%06X", nameHex) : "");
     }
 
     private void openHexWith(String val) {
@@ -1521,7 +1420,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         if (hex.length() != 6) return;
         int rgb = Integer.parseInt(hex, 16) & 0xFFFFFF;
         switch (hexMode) {
-            case HEX_GLOW -> glowHex = rgb;
             case HEX_NAME -> nameHex = rgb;
             default -> {
                 List<List<Integer>> shards = editShards();
@@ -1564,6 +1462,15 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         Collections.addAll(upperLayers, dl);
         selectedDonor = ItemStack.EMPTY;
         selectedDonorPrinted = false;
+    }
+
+    private void resetModifiers() {
+        modSpeed = modScale = 1.0f;
+        modOpacity = 0;
+        modScrollDir = CustomGlint.SCROLL_E;
+        modScrollOffset = 0.0f;
+        modInterpolate = true;
+        modGlow = modNamed = false;
     }
 
     private void editLayer(int kind, int k) {
@@ -1671,43 +1578,24 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         }
     }
 
-    /** Material costs {redstone, slime, glass} for the whole trim, mirroring {@code GlintTableMenu.print}:
-     *  one redstone / slime per ± speed / scale step off 1×, one glass per opacity level, tallied across the
-     *  active + every committed layer. A Glow Trim has no pattern scale or opacity, so those cost nothing for
-     *  it: only its glow-cycle speed (redstone) counts. */
-    private int[] layerCosts() {
-        boolean glow = glowMainSelected();
-        int red = CustomGlint.stepCost(modSpeed);
-        int slime = glow ? 0 : CustomGlint.stepCost(modScale);
-        int glass = glow ? 0 : modOpacity;
-        if (!glow) {
-            for (CustomGlint.Layer l : lowerLayers) { red += CustomGlint.stepCost(l.speed()); slime += CustomGlint.stepCost(l.patternScale()); glass += layerGlass(l); }
-            for (CustomGlint.Layer l : upperLayers) { red += CustomGlint.stepCost(l.speed()); slime += CustomGlint.stepCost(l.patternScale()); glass += layerGlass(l); }
+    // the same PrintCost the menu charges
+    private PrintCost printCost() {
+        if (frameMemo && framePrintCost != null) return framePrintCost;
+        PrintCost cost;
+        if (glowMainSelected()) {
+            cost = PrintCost.glowTrim(modSpeed);
+        } else {
+            CustomGlint.Layer active = captureActive();
+            cost = PrintCost.glint(modSpeed, modScale, modOpacity, tearSimultaneous,
+                    active != null && active.colors().length >= 2, modGlow, lowerLayers, upperLayers);
         }
-        return new int[]{red, slime, glass};
-    }
-    private static int layerGlass(CustomGlint.Layer l) { int[] c = l.colors(); return c.length > 0 ? CustomGlint.glassCost((c[0] >>> 24) & 0xFF) : 0; }
-
-    /** Committed layers that need a mode tear of the given mode ({@code sim} = simultaneous, else sequential):
-     *  only a layer with ≥2 colors counts. A single-colour layer renders identically either way, so it defaults
-     *  to sequential and costs no tear (mirrors GlintTableMenu.print). */
-    private int committedModeLayers(boolean sim) {
-        int n = 0;
-        for (CustomGlint.Layer l : lowerLayers) if (l.simultaneous() == sim && l.colors().length >= 2) n++;
-        for (CustomGlint.Layer l : upperLayers) if (l.simultaneous() == sim && l.colors().length >= 2) n++;
-        return n;
+        if (frameMemo) framePrintCost = cost;
+        return cost;
     }
 
-    /** Tears of one mode the build needs: one per committed layer of that mode with ≥2 colors, plus the active
-     *  layer when it matches the mode and has ≥2 colors. A single-colour / colorless active layer costs none. */
-    private int modeTearCost(boolean sim) {
-        CustomGlint.Layer active = captureActive();
-        boolean activeMatch = tearSimultaneous == sim && active != null && active.colors().length >= 2;
-        return committedModeLayers(sim) + (activeMatch ? 1 : 0);
+    private int slotCount(int slotConst) {
+        return menu.slots.get(slotConst).getItem().getCount();
     }
-
-    private int simTearCost() { return modeTearCost(true); }
-    private int seqTearCost() { return modeTearCost(false); }
 
     private boolean canPrint() {
         if (frameMemo && frameCanPrint != null) return frameCanPrint;
@@ -1717,53 +1605,28 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     private boolean computeCanPrint() {
-        ItemStack src = activeTrim();
-        // A Glow Trim only needs its glow colours (at least one) and the dyes to pay for them, plus redstone
-        // when its glow-cycle speed is tuned off 1×. No design / layers / tears to validate.
-        if (src.getItem() instanceof GlowTrimItem)
-            return countSelectedDyes() > 0 && dyesAffordable()
-                    && menu.slots.get(GlintTableMenu.SLOT_REDSTONE).getItem().getCount() >= layerCosts()[0];
-        if (src.isEmpty() || !(src.getItem() instanceof GlintTrimItem) || GlintTrimItem.getPattern(src) == null) return false;
-        if (totalLayers() > MAX_LAYERS) return false;
-        if (layerTearCount() < totalLayers() - 1) return false;
-        for (CustomGlint.Layer l : lowerLayers) if (!layerValid(l)) return false;
-        for (CustomGlint.Layer l : upperLayers) if (!layerValid(l)) return false;
+        return printIssues().isEmpty() && materialsMet();
+    }
 
-        ItemStack base = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        boolean fromBase = base.getItem() instanceof GlintTrimItem;
-        if (!fromBase && selectedPrinted.isEmpty()
-                && (selectedMain == null || !GlintStoredSyncPacket.CLIENT_STORED.contains(selectedMain))) return false;
-        if (!donorOwned()) return false;
-
-        // The merge-slot donor is NOT counted against the active layer's colours: an uncommitted donor is
-        // preview-only and prints nothing until [+] commits it as its own layer, so it can't overflow the cap.
-        int baseColorCount = fromBase ? GlintTrimItem.getColors(base).length : 0;
-        if (anyLayerColorless(baseColorCount)) return false;
+    private boolean materialsMet() {
+        if (!dyesAffordable()) return false;
+        PrintCost cost = printCost();
+        if (slotCount(GlintTableMenu.SLOT_REDSTONE) < cost.redstone()) return false;
+        if (slotCount(GlintTableMenu.SLOT_SLIME) < cost.slime()) return false;
+        if (slotCount(GlintTableMenu.SLOT_GLASS) < cost.glass()) return false;
+        if (slotCount(GlintTableMenu.SLOT_GLOWSTONE) < cost.glowstone()) return false;
+        if (slotCount(GlintTableMenu.SLOT_LAYER_TEAR) < cost.layerTears()) return false;
+        if (slotCount(GlintTableMenu.SLOT_TEAR) < cost.simTears()) return false;
+        if (slotCount(GlintTableMenu.SLOT_TEAR_SEQ) < cost.seqTears()) return false;
+        if (activeTrim().getItem() instanceof GlowTrimItem) return true;
 
         ItemStack repro = reproSource();
         if (!repro.isEmpty()) {
             CustomGlint.Data d = CustomGlint.read(repro);
-            if (d != null && d.layers().length > 1) return false;
             if (d != null && d.layers().length == 1
                     && d.layers()[0].simultaneous() && d.layers()[0].colors().length >= 2
                     && tearSimultaneous && !menu.slots.get(GlintTableMenu.SLOT_TEAR).hasItem()) return false;
         }
-        if (menu.slots.get(GlintTableMenu.SLOT_TEAR).getItem().getCount() < simTearCost()) return false;
-        if (menu.slots.get(GlintTableMenu.SLOT_TEAR_SEQ).getItem().getCount() < seqTearCost()) return false;
-
-        boolean baseGlowing = fromBase && CustomGlint.isGlowing(base);
-        boolean baseHasGlowColors = fromBase && CustomGlint.getGlowColors(base).length > 0;
-        boolean baseNamed = fromBase && base.hasCustomHoverName();
-        int[] cost = layerCosts();
-        if (menu.slots.get(GlintTableMenu.SLOT_REDSTONE).getItem().getCount() < cost[0]) return false;
-        if (menu.slots.get(GlintTableMenu.SLOT_SLIME).getItem().getCount() < cost[1]) return false;
-        if (menu.slots.get(GlintTableMenu.SLOT_GLASS).getItem().getCount() < cost[2]) return false;
-        if (modGlow && !baseGlowing && menu.slots.get(GlintTableMenu.SLOT_GLOWSTONE).getItem().getCount() < totalLayers()) return false;
-        if (modNamed && !baseNamed && !menu.slots.get(GlintTableMenu.SLOT_NAMETAG).hasItem()) return false;
-        if (modGlow && !glowAuto && glowColorCount() == 0 && !baseHasGlowColors) return false;
-        // Every colour across every layer now costs a dye (cumulative): the dye bar must hold enough of each
-        // shade, plus one rainbow dye per custom / non-dye colour.
-        if (!dyesAffordable()) return false;
         return true;
     }
 
@@ -1790,17 +1653,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         for (CustomGlint.Layer l : upperLayers) if (!layerValid(l)) badLayer = true;
         if (badLayer) out.add(Component.translatable("screen.customglint.glint_table.issue.bad_layer"));
 
-        ItemStack base = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        boolean fromBase = base.getItem() instanceof GlintTrimItem;
-        if (!fromBase && selectedPrinted.isEmpty()
+        if (selectedPrinted.isEmpty()
                 && (selectedMain == null || !GlintStoredSyncPacket.CLIENT_STORED.contains(selectedMain)))
             out.add(Component.translatable("screen.customglint.glint_table.issue.design_not_owned"));
         if (!donorOwned()) out.add(Component.translatable("screen.customglint.glint_table.issue.donor_not_owned"));
 
-        int baseColorCount = fromBase ? GlintTrimItem.getColors(base).length : 0;
-        // Flag a missing colour on ANY layer (active or a committed one), so the hint shows no matter which
+        // Flag a missing colour on any layer (active or a committed one), so the hint shows no matter which
         // layer is currently open, even when the colourless one isn't the layer being edited.
-        if (anyLayerColorless(baseColorCount)) out.add(Component.translatable("screen.customglint.glint_table.issue.layer_missing_color"));
+        if (anyLayerColorless()) out.add(Component.translatable("screen.customglint.glint_table.issue.layer_missing_color"));
 
         ItemStack repro = reproSource();
         if (!repro.isEmpty()) {
@@ -1810,11 +1670,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
         // The name tag and the manual-glow colour aren't in the Consumes list (a gate / a colour choice), so
         // they stay here as structural blockers.
-        boolean baseNamed = fromBase && base.hasCustomHoverName();
-        boolean baseHasGlowColors = fromBase && CustomGlint.getGlowColors(base).length > 0;
-        if (modNamed && !baseNamed && !menu.slots.get(GlintTableMenu.SLOT_NAMETAG).hasItem())
+        if (modNamed && !menu.slots.get(GlintTableMenu.SLOT_NAMETAG).hasItem())
             out.add(Component.translatable("screen.customglint.glint_table.issue.name_needs", itemName(Items.NAME_TAG)));
-        if (modGlow && !glowAuto && glowColorCount() == 0 && !baseHasGlowColors)
+        if (modGlow && !glowAuto && glowColorCount() == 0)
             out.add(Component.translatable("screen.customglint.glint_table.issue.glow_manual_needs"));
         return out;
     }
@@ -1831,41 +1689,32 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         List<Component> issues = printIssues();
         for (Component s : issues) lines.add(Component.literal("• ").append(s).withStyle(ChatFormatting.RED));
 
-        ItemStack base = menu.slots.get(GlintTableMenu.SLOT_TRIM).getItem();
-        boolean fromBase = base.getItem() instanceof GlintTrimItem;
-        boolean baseGlowing = fromBase && CustomGlint.isGlowing(base);
         boolean any = false;
         // Dyes for every colour across all layers (cumulative: a shade reused costs a dye each time), plus one
         // rainbow dye per custom / non-dye colour.
         DyeReq req = dyeReq();
         for (int i = 0; i < 16; i++)
-            if (req.counts()[i] > 0) { reqLine(lines, itemName(GlintTableMenu.DYE_ITEMS[i]), req.counts()[i], GlintTableMenu.SLOT_DYE_START + i); any = true; }
-        if (req.rainbow() > 0)       { reqLine(lines, itemName(ModItems.RAINBOW_DYE.get()), req.rainbow(), GlintTableMenu.SLOT_RAINBOW_DYE); any = true; }
-        int[] cost = layerCosts();
-        if (cost[0] > 0)             { reqLine(lines, itemName(Items.REDSTONE), cost[0], GlintTableMenu.SLOT_REDSTONE); any = true; }
-        if (cost[1] > 0)             { reqLine(lines, itemName(Items.SLIME_BALL), cost[1], GlintTableMenu.SLOT_SLIME); any = true; }
-        if (cost[2] > 0)             { reqLine(lines, itemName(Items.GLASS), cost[2], GlintTableMenu.SLOT_GLASS); any = true; }
-        if (modGlow && !baseGlowing) { reqLine(lines, itemName(Items.GLOWSTONE_DUST), totalLayers(), GlintTableMenu.SLOT_GLOWSTONE); any = true; }
-        int extraLayers = lowerLayers.size() + upperLayers.size();
-        if (extraLayers > 0)         { reqLine(lines, itemName(ModItems.GLINT_LAYER_TEAR.get()), extraLayers, GlintTableMenu.SLOT_LAYER_TEAR); any = true; }
-        int simTears = simTearCost();
-        if (simTears > 0)            { reqLine(lines, itemName(ModItems.GLINT_TEAR_SIMULTANEOUS.get()), simTears, GlintTableMenu.SLOT_TEAR); any = true; }
-        int seqTears = seqTearCost();
-        if (seqTears > 0)            { reqLine(lines, itemName(ModItems.GLINT_TEAR_SEQUENTIAL.get()), seqTears, GlintTableMenu.SLOT_TEAR_SEQ); any = true; }
+            if (req.counts()[i] > 0) any |= reqLine(lines, GlintTableMenu.DYE_ITEMS[i], req.counts()[i], GlintTableMenu.SLOT_DYE_START + i);
+        any |= reqLine(lines, ModItems.RAINBOW_DYE.get(), req.rainbow(), GlintTableMenu.SLOT_RAINBOW_DYE);
+        PrintCost cost = printCost();
+        any |= reqLine(lines, Items.REDSTONE, cost.redstone(), GlintTableMenu.SLOT_REDSTONE);
+        any |= reqLine(lines, Items.SLIME_BALL, cost.slime(), GlintTableMenu.SLOT_SLIME);
+        any |= reqLine(lines, Items.GLASS, cost.glass(), GlintTableMenu.SLOT_GLASS);
+        any |= reqLine(lines, Items.GLOWSTONE_DUST, cost.glowstone(), GlintTableMenu.SLOT_GLOWSTONE);
+        any |= reqLine(lines, ModItems.GLINT_LAYER_TEAR.get(), cost.layerTears(), GlintTableMenu.SLOT_LAYER_TEAR);
+        any |= reqLine(lines, ModItems.GLINT_TEAR_SIMULTANEOUS.get(), cost.simTears(), GlintTableMenu.SLOT_TEAR);
+        any |= reqLine(lines, ModItems.GLINT_TEAR_SEQUENTIAL.get(), cost.seqTears(), GlintTableMenu.SLOT_TEAR_SEQ);
         if (!any && issues.isEmpty()) lines.add(Component.translatable("screen.customglint.glint_table.nothing").withStyle(ChatFormatting.DARK_GRAY));
         return lines;
     }
 
-    /** One material-cost line: "<item> ×<need>", green when the slot already holds enough, red when short. */
-    private void reqLine(List<Component> lines, Component name, int need, int slotConst) {
-        int have = menu.slots.get(slotConst).getItem().getCount();
-        lines.add(Component.translatable("screen.customglint.glint_table.consume_line", name, need)
-                .withStyle(have >= need ? ChatFormatting.GREEN : ChatFormatting.RED));
+    private boolean reqLine(List<Component> lines, Item item, int need, int slotConst) {
+        if (need <= 0) return false;
+        lines.add(Component.translatable("screen.customglint.glint_table.consume_line", itemName(item), need)
+                .withStyle(slotCount(slotConst) >= need ? ChatFormatting.GREEN : ChatFormatting.RED));
+        return true;
     }
 
-    // Import picker
-
-    /** True when a printed-library entry is an imported trim the player hasn't crafted yet (dimmed, locked). */
     private static boolean isImportLocked(ItemStack s) {
         return GlintTableMenu.isImportLocked(s);
     }
@@ -1943,7 +1792,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         try {
             json = switch (entry.source()) {
                 case SERVER -> GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(entry.name());
-                case PERSONAL -> new String(Files.readAllBytes(ModConfigPaths.trimFile(entry.name())));
+                case PERSONAL -> Files.readString(ModConfigPaths.trimFile(entry.name()));
                 case BUILTIN -> {
                     BuiltinTrims.Entry b = BuiltinTrims.get(entry.name());
                     yield b == null ? null : b.json();
@@ -1963,8 +1812,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private void sendImportFromJson(String json) {
         TrimJson t = TrimJson.parse(json, MAX_LAYERS);
         if (t == null || t.layers().length == 0) return;
-        // packed as (rgb << 8) | alpha; server reads rgb = (nameColor >>> 8) & 0xFFFFFF
-        int nameColor = t.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFFFF : (t.nameRgb() << 8) | 0xFF;
+        int nameColor = t.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFFFF : GlintApplyPacket.packNameColor(t.nameRgb());
         ModNetworking.CHANNEL.sendToServer(new GlintImportPacket(
                 t.layers(), t.glowing(), t.glowColors(), t.displayName(), nameColor));
     }
@@ -1993,53 +1841,12 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             actionBar(Component.translatable("screen.customglint.glint_table.import_save_empty"));
             return;
         }
-        try {
-            Path dir = ModConfigPaths.TRIMS_DIR;
-            Files.createDirectories(dir);
-
-            JsonObject root = new JsonObject();
-            root.addProperty("glowing", CustomGlint.isGlowing(src));
-            int[] glowColors = CustomGlint.getGlowColors(src);
-            if (glowColors.length > 0) {
-                JsonArray gc = new JsonArray();
-                for (int c : glowColors) gc.add(String.format("0x%08X", c));
-                root.add("glowColors", gc);
-            }
-            if (src.hasCustomHoverName()) {
-                Component hover = src.getHoverName();
-                root.addProperty("displayName", hover.getString());
-                TextColor color = hover.getStyle().getColor();
-                if (color != null) root.addProperty("nameColor", String.format("0x%06X", color.getValue() & 0xFFFFFF));
-            }
-
-            JsonArray layersArray = new JsonArray();
-            for (CustomGlint.Layer layer : data.layers()) {
-                JsonObject lo = new JsonObject();
-                lo.addProperty("design", layer.design().toString());
-                JsonArray colors = new JsonArray();
-                for (int c : layer.colors()) colors.add(String.format("0x%08X", c));
-                lo.add("colors", colors);
-                lo.addProperty("speed", layer.speed());
-                lo.addProperty("interpolate", layer.interpolate());
-                lo.addProperty("patternScale", layer.patternScale());
-                lo.addProperty("simultaneous", layer.simultaneous());
-                lo.addProperty("scroll", layer.scrollDir());
-                lo.addProperty("offset", layer.scrollOffset());
-                layersArray.add(lo);
-            }
-            root.add("layers", layersArray);
-
-            String base = sanitizeFileName(!trimName.isEmpty() ? trimName : designLabel(data.layers()[0].design()));
-            Path file = uniqueTrimFile(dir, base);
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            try (BufferedWriter writer = Files.newBufferedWriter(file)) {
-                gson.toJson(root, writer);
-            }
-            String fn = file.getFileName().toString().replace(".json", "");
-            actionBar(Component.translatable("screen.customglint.glint_table.import_saved", fn));
-        } catch (Exception e) {
-            actionBar(Component.translatable("screen.customglint.glint_table.import_save_failed"));
-        }
+        String base = !trimName.isEmpty() ? trimName : designLabel(data.layers()[0].design());
+        // The same folder, name clean-up and numbering the server's shared pool uses.
+        String saved = ServerBlueprints.saveUnique(base, TrimJson.toJson(null, data.layers(), src));
+        actionBar(saved != null
+                ? Component.translatable("screen.customglint.glint_table.import_saved", saved)
+                : Component.translatable("screen.customglint.glint_table.import_save_failed"));
     }
 
     private void actionBar(Component c) {
@@ -2049,25 +1856,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void drawImportMsg(GuiGraphics g) {
         if (importMsg == null || Util.getMillis() >= importMsgUntil) return;
-        int tw = font.width(importMsg);
-        int cx = leftPos + imageWidth / 2, ty = topPos + 18;
         // Push above the item-icon Z layer (and the Z-450 import panel) so the confirmation isn't buried.
-        g.pose().pushPose();
-        g.pose().translate(0, 0, 500);
-        g.fill(cx - tw / 2 - 3, ty - 2, cx + tw / 2 + 3, ty + 10, 0xE0000000);
-        g.drawString(font, importMsg, cx - tw / 2, ty, 0xFFFFFFFF, false);
-        g.pose().popPose();
-    }
-
-    private static String sanitizeFileName(String s) {
-        String cleaned = s.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
-        return cleaned.isEmpty() ? "trim" : cleaned;
-    }
-
-    private static Path uniqueTrimFile(Path dir, String base) {
-        Path p = dir.resolve(base + ".json");
-        for (int n = 2; Files.exists(p); n++) p = dir.resolve(base + "_" + n + ".json");
-        return p;
+        GlintGuiWidgets.drawMessage(g, font, importMsg, leftPos + imageWidth / 2, topPos + 18, 500);
     }
 
     private static String designLabel(ResourceLocation design) {
@@ -2154,25 +1944,12 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         g.fill(x, y + 3, x + 5, y + 7, color);
     }
 
-    // Beveled widgets
-
-    private final class BevelButton extends AbstractWidget {
-        private final Supplier<String> label;
-        private final IntSupplier textColor;
-        private final IntSupplier faceColor;
-        private final int textDy;
-        private final IntConsumer onPress;
-        private final boolean rightToo;
-        private Supplier<List<Component>> tooltip; // explanatory hover text (null = none)
-
+    private final class BevelButton extends GlintGuiWidgets.BevelButton {
         BevelButton(int x, int y, int w, int h, int textDy, boolean rightToo,
                     Supplier<String> label, IntSupplier textColor, IntSupplier faceColor, IntConsumer onPress) {
-            super(x, y, w, h, Component.empty());
-            this.label = label; this.textColor = textColor; this.faceColor = faceColor;
-            this.textDy = textDy; this.onPress = onPress; this.rightToo = rightToo;
+            super(x, y, w, h, textDy, rightToo, label, textColor, faceColor, onPress);
         }
 
-        /** Attach an explanatory tooltip, shown while hovered (see {@link #renderTableTooltip}). Fluent. */
         BevelButton tip(Supplier<List<Component>> t) { this.tooltip = t; return this; }
 
         @Override
@@ -2180,26 +1957,6 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             int face = (active && isHovered()) ? BTN_HOVER : faceColor.getAsInt();
             raisedPanel(g, getX(), getY(), getWidth(), getHeight(), face);
             centered(g, label.get(), getX() + getWidth() / 2, getY() + textDy, textColor.getAsInt());
-        }
-
-        @Override
-        public boolean mouseClicked(double mxd, double myd, int button) {
-            if (!active || !visible) return false;
-            if (button != 0 && !(rightToo && button == 1)) return false;
-            if (!isMouseOver(mxd, myd)) return false;
-            playDownSound(Minecraft.getInstance().getSoundManager());
-            onPress.accept(button);
-            return true;
-        }
-
-        @Override
-        public void playDownSound(SoundManager soundManager) {
-            if (GlintGuiConfig.sound()) super.playDownSound(soundManager);
-        }
-
-        @Override
-        protected void updateWidgetNarration(NarrationElementOutput out) {
-            out.add(NarratedElementType.TITLE, Component.literal(label.get()));
         }
     }
 
@@ -2337,16 +2094,11 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         int rgb = mixRgb(shard);
         if (rgb < 0)
             return Component.translatable("screen.customglint.glint_table.shard_rainbow").withStyle(ChatFormatting.GRAY);
-        int dye = dyeIndexForRgb(rgb);
+        int dye = PrintCost.dyeIndexForRgb(rgb);
         String name = dye >= 0 ? capitalize(DyeColor.byId(dye).getName().replace("_", " "))
                                : "#" + String.format("%06X", rgb);
         int frgb = rgb;
         return Component.literal(name).withStyle(st -> st.withColor(TextColor.fromRgb(frgb)));
-    }
-
-    private static int dyeIndexForRgb(int rgb) {
-        for (int i = 0; i < 16; i++) if (dyeRgb(i) == rgb) return i;
-        return -1;
     }
 
     private static String capitalize(String s) {
@@ -2584,12 +2336,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
         if (button == 1 && menu.getCarried().isEmpty()) {
             if (overSlot(mx, my, GlintTableMenu.SLOT_TRIM)) {
-                if (menu.slots.get(GlintTableMenu.SLOT_TRIM).hasItem()) quickMoveSlot(GlintTableMenu.SLOT_TRIM);
                 clearBuild();
                 return true;
             }
             if (overSlot(mx, my, GlintTableMenu.SLOT_TRIM_B)) {
-                if (menu.slots.get(GlintTableMenu.SLOT_TRIM_B).hasItem()) quickMoveSlot(GlintTableMenu.SLOT_TRIM_B);
                 selectedDonor = ItemStack.EMPTY;
                 selectedDonorPrinted = false;
                 return true;
@@ -2603,28 +2353,22 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         }
 
         if (button == 1) {
-            if (menu.showGlowDye && rainbowInSlot(GlintTableMenu.SLOT_GLOW_DYE) && overSlot(mx, my, GlintTableMenu.SLOT_GLOW_DYE)) {
-                if (hexOpen && hexMode == HEX_GLOW) closeHex(); else openHexColor(HEX_GLOW);
-                return true;
-            }
             if (menu.showNameDye && rainbowInSlot(GlintTableMenu.SLOT_NAME_DYE) && overSlot(mx, my, GlintTableMenu.SLOT_NAME_DYE)) {
                 if (hexOpen && hexMode == HEX_NAME) closeHex(); else openHexColor(HEX_NAME);
                 return true;
             }
         }
 
-        if (layerStripVisible()) {
-            int cy = y + LAYER_STRIP_Y;
-            for (Chip c : layerChips()) {
-                int cx = x + c.x();
-                if (mx < cx || mx >= cx + LAYER_ICON || my < cy || my >= cy + LAYER_ICON) continue;
-                glowFocused = false; // touching the layer strip returns the colour strip to the active layer
-                if (c.kind() == 3) { if (button == 0) addLayer(); }                         // [+] add chip
-                else if (c.kind() == 1) { if (button == 1) removeActiveLayer(); }            // active layer: right-click deletes
-                else if (button == 0 && hasShiftDown()) swapLayers(c.kind(), c.index());     // shift-left: swap with the active layer
-                else editLayer(c.kind(), c.index());                                         // unselected: any click selects it first
-                return true;
-            }
+        int cy = y + LAYER_STRIP_Y;
+        for (Chip c : layerChips()) {
+            int cx = x + c.x();
+            if (mx < cx || mx >= cx + LAYER_ICON || my < cy || my >= cy + LAYER_ICON) continue;
+            glowFocused = false; // touching the layer strip returns the colour strip to the active layer
+            if (c.kind() == 3) { if (button == 0) addLayer(); }                         // [+] add chip
+            else if (c.kind() == 1) { if (button == 1) removeActiveLayer(); }            // active layer: right-click deletes
+            else if (button == 0 && hasShiftDown()) swapLayers(c.kind(), c.index());     // shift-left: swap with the active layer
+            else editLayer(c.kind(), c.index());                                         // unselected: any click selects it first
+            return true;
         }
 
         if (colorStripClick(mx, my, button)) return true;
@@ -2736,11 +2480,11 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         // A Glow Trim prints down a separate, simpler path: no design / layers / tears, just its glow colours.
         if (src.getItem() instanceof GlowTrimItem) {
             int[][] glowColorShards = shardDyeArray();
-            if (glowColorShards.length == 0) return; // needs at least one glow colour
+            if (glowColorShards.length == 0) return;
             ModNetworking.CHANNEL.sendToServer(new GlintPrintPacket(
                     "", modSpeed, 1.0f, 0, false, false, modNamed, trimName, false,
-                    CustomGlint.SCROLL_E, 0.0f, modInterpolate, glowHex, nameHex, glowColorShards, new int[0],
-                    new CustomGlint.Layer[0], new CustomGlint.Layer[0], false, true, new int[0][]));
+                    CustomGlint.SCROLL_E, 0.0f, modInterpolate, nameHex, glowColorShards,
+                    new CustomGlint.Layer[0], new CustomGlint.Layer[0], true, new int[0][]));
             return;
         }
         // Commit the previewed merge donor into real stacked layers (one per layer, one tear each) so the
@@ -2757,34 +2501,36 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         CustomGlint.Layer[] above = upperLayers.toArray(new CustomGlint.Layer[0]);
         ModNetworking.CHANNEL.sendToServer(new GlintPrintPacket(
                 design.toString(), modSpeed, modScale, modOpacity, modGlow, glowAuto, modNamed, trimName, tearSimultaneous,
-                modScrollDir, modScrollOffset, modInterpolate, glowHex, nameHex, shardDyes, donorColors(), below, above, activeSourceSim, false,
-                glowShardDyes));
+                modScrollDir, modScrollOffset, modInterpolate, nameHex, shardDyes, below, above, false, glowShardDyes));
     }
 
     @Override
     public boolean keyPressed(int key, int sc, int mods) {
-        // Import picker: Escape / Enter closes it; other keys type into the search box.
         if (showImportPicker) {
-            if (key == 256 || key == 257 || key == 335) {
+            if (key == GLFW.GLFW_KEY_ESCAPE || isEnter(key)) {
                 showImportPicker = false;
                 if (importSearchBox != null) importSearchBox.setFocused(false);
                 return true;
             }
             if (importSearchBox != null) { importSearchBox.setFocused(true); importSearchBox.keyPressed(key, sc, mods); return true; }
         }
-        if (key == 257 || key == 335) { // Enter / numpad Enter
+        if (isEnter(key)) {
             if (hexOpen) { closeHex(); setFocused(null); return true; }
             if (nameBox != null && nameBox.isFocused()) { nameBox.setFocused(false); setFocused(null); return true; }
         }
-        if (nameBox != null && nameBox.isVisible() && nameBox.isFocused() && key != 256) {
+        if (nameBox != null && nameBox.isVisible() && nameBox.isFocused() && key != GLFW.GLFW_KEY_ESCAPE) {
             nameBox.keyPressed(key, sc, mods);
             return true;
         }
-        if (hexBox != null && hexBox.isVisible() && hexBox.isFocused() && key != 256) {
+        if (hexBox != null && hexBox.isVisible() && hexBox.isFocused() && key != GLFW.GLFW_KEY_ESCAPE) {
             hexBox.keyPressed(key, sc, mods);
             return true;
         }
         return super.keyPressed(key, sc, mods);
+    }
+
+    private static boolean isEnter(int key) {
+        return key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER;
     }
 
     @Override

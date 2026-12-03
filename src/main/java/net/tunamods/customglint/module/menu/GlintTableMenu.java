@@ -25,12 +25,14 @@ import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.network.PacketDistributor;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.advancement.EightByEightTrimTrigger;
+import net.tunamods.customglint.module.blueprint.FoundTreasures;
 import net.tunamods.customglint.module.advancement.ModTriggers;
 import net.tunamods.customglint.module.blueprint.ServerBlueprints;
 import net.tunamods.customglint.module.block.ModBlocks;
 import net.tunamods.customglint.module.item.GlintLayerTearItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
+import net.tunamods.customglint.module.network.GlintApplyPacket;
 import net.tunamods.customglint.module.network.GlintPrintedSyncPacket;
 import net.tunamods.customglint.module.network.GlintServerBlueprintsSyncPacket;
 import net.tunamods.customglint.module.network.GlintStoredSyncPacket;
@@ -94,14 +96,9 @@ public class GlintTableMenu extends AbstractContainerMenu {
     private static final int MAX_STORED_DESIGNS = 128;
     private static final int MAX_PRINTED_TRIMS  = 128;
 
-    /** Client-only flags set by the screen to show/hide the conditional name/glow dye slots. */
-    public boolean showNameDye = false, showGlowDye = false;
+    public boolean showNameDye = false;
 
-    /** When true (only during {@link #depositBagContents}), the library store helpers mutate + persist but skip
-     *  their per-call client sync, so a bulk deposit can push one combined sync instead of one per item. */
-    private static boolean deferLibrarySync = false;
-
-    /** The 16 vanilla dye items, indexed by {@link DyeColor#getId()}. */
+    // Indexed by DyeColor.getId().
     public static final Item[] DYE_ITEMS = {
             Items.WHITE_DYE, Items.ORANGE_DYE, Items.MAGENTA_DYE, Items.LIGHT_BLUE_DYE,
             Items.YELLOW_DYE, Items.LIME_DYE, Items.PINK_DYE, Items.GRAY_DYE,
@@ -150,7 +147,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
 
         // Conditional color-dye slots. Active client-side only when toggled on; always active server-side.
         addSlot(new ToggleDyeSlot(container, SLOT_NAME_DYE, 195, 184, () -> isServer() || showNameDye));
-        addSlot(new ToggleDyeSlot(container, SLOT_GLOW_DYE, 195, 202, () -> isServer() || showGlowDye));
+        addSlot(new ToggleDyeSlot(container, SLOT_GLOW_DYE, 195, 202, () -> false));
 
         addSlot(new FilteredSlot(container, SLOT_LAYER_TEAR, 162, 20, GlintTableMenu::isLayerTear, SLOT_MAX));
         addSlot(new FilteredSlot(container, SLOT_TEAR_SEQ, 310, 154, GlintTableMenu::isSeqTear, SLOT_MAX));
@@ -158,9 +155,9 @@ public class GlintTableMenu extends AbstractContainerMenu {
 
         addPlayerInventory(inventory, 90, 252);
 
-        // Push the player's stored-design set + printed-trim library to the client when the table opens.
         if (player instanceof ServerPlayer sp) {
-            consolidatePrintedLibrary(sp); // drop any leftover ghost that a real trim already covers
+            emptyRetiredSlots(sp);
+            consolidatePrintedLibrary(sp);
             syncStored(sp, GlintTablePlayerData.storedDesigns(sp));
             List<ItemStack> printed = new ArrayList<>();
             for (ItemStack s : GlintTablePlayerData.printedTrims(sp)) if (!s.isEmpty()) printed.add(s);
@@ -186,7 +183,11 @@ public class GlintTableMenu extends AbstractContainerMenu {
         sendTo(sp, new GlintPrintedSyncPacket(new ArrayList<>(printed)));
     }
 
-    /** Mirrors the player's whole stored-design palette to their client. */
+    // On join, for the Glint Guide's design grid, which can be read before any table is opened.
+    public static void syncStoredTo(ServerPlayer sp) {
+        syncStored(sp, GlintTablePlayerData.storedDesigns(sp));
+    }
+
     private static void syncStored(ServerPlayer sp, List<String> stored) {
         sendTo(sp, new GlintStoredSyncPacket(new ArrayList<>(stored)));
     }
@@ -235,7 +236,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
     private static Set<String> baseDesignNames() {
         Set<String> set = new HashSet<>();
         for (ResourceLocation d : CustomGlint.PATTERNS)
-            set.add(d.equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(d));
+            set.add(CustomGlint.designName(d));
         return set;
     }
 
@@ -248,14 +249,15 @@ public class GlintTableMenu extends AbstractContainerMenu {
         ModTriggers.DESIGNS_COLLECTED.trigger(sp, collected, base.size());
     }
 
-    /** Records one finished painted trim into the player's printed library (deduped, capped at MAX_PRINTED_TRIMS) + syncs.
-     *  Returns true only if it actually stored: false on a dedup hit or at the cap, so deposit callers can
-     *  leave the physical trim in place instead of consuming it for nothing.
-     *
-     *  Crafting a trim that matches a dimmed IMPORTED entry clears its lock (un-dims it, makes it withdrawable)
-     *  instead of appending a duplicate, so importing a trim then building it "pays off" the import. Matching
-     *  is by {@link #trimSignature} (glint layers + glow, ignoring seed / custom name). */
+    // False on a duplicate or at the cap, so a deposit leaves the physical trim in place. A trim matching a
+    // locked import (by trimSignature) unlocks it instead of adding a copy.
     private static boolean storePrinted(ServerPlayer sp, ItemStack trim) {
+        return storePrinted(sp, trim, true);
+    }
+
+    // sync=false stores and persists without telling the client, for a bulk deposit that pushes one combined
+    // sync at the end instead of one per item.
+    private static boolean storePrinted(ServerPlayer sp, ItemStack trim, boolean sync) {
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         String sig = trimSignature(trim);
 
@@ -276,7 +278,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (unlocked) {
             cleaned = consolidateGhosts(cleaned); // the just-unlocked real shadows any other matching ghost
             GlintTablePlayerData.setPrintedTrims(sp, cleaned);
-            if (!deferLibrarySync) syncPrinted(sp, cleaned);
+            if (sync) syncPrinted(sp, cleaned);
             return true;
         }
 
@@ -287,7 +289,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         cleaned.add(one);
         cleaned = consolidateGhosts(cleaned); // the new real shadows any matching import ghost
         GlintTablePlayerData.setPrintedTrims(sp, cleaned);
-        if (!deferLibrarySync) syncPrinted(sp, cleaned);
+        if (sync) syncPrinted(sp, cleaned);
         return true;
     }
 
@@ -358,8 +360,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
                         l.patternScale(), false, l.scrollDir(), l.scrollOffset(), l.seed());
         }
 
-        // The client packs the name colour as (rgb << 8) | alpha.
-        ItemStack trim = GlintTrimItem.finishedTrim(withSeeds, glowing, glowColors, name, (nameColor >>> 8) & 0xFFFFFF);
+        ItemStack trim = GlintTrimItem.finishedTrim(withSeeds, glowing, glowColors, name, GlintApplyPacket.nameRgb(nameColor));
 
         storePrintedImport(sp, trim);
     }
@@ -410,9 +411,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
      */
     public void print(String designId, float speed, float scale, int opacity,
                       boolean glow, boolean glowAuto, boolean named, String name, boolean simultaneous,
-                      int scrollDir, float scrollOffset, boolean interpolate, int glowHex, int nameHex, int[][] shardDyes,
-                      int[] donorColors, CustomGlint.Layer[] belowLayers, CustomGlint.Layer[] aboveLayers, boolean sourceSimultaneous,
-                      int[][] glowShardDyes) {
+                      int scrollDir, float scrollOffset, boolean interpolate, int nameHex, int[][] shardDyes,
+                      CustomGlint.Layer[] belowLayers, CustomGlint.Layer[] aboveLayers, int[][] glowShardDyes) {
         if (!(player instanceof ServerPlayer sp)) return;
         ResourceLocation design = ResourceLocation.tryParse(designId);
         if (design == null) return;
@@ -436,103 +436,56 @@ public class GlintTableMenu extends AbstractContainerMenu {
             for (CustomGlint.Layer l : aboveLayers) if (!ownsDesign(sp, l.design())) return;
         }
 
-        ItemStack base = container.getItem(SLOT_TRIM);
-        boolean fromBase = base.getItem() instanceof GlintTrimItem;
+        if (!ownsDesign(sp, design)) return;
 
-        // Donor (merge-slot) colors are taken from the ACTUAL trim in the merge slot, never from the packet
-        // (donorColors is a wire field only; a modified client could otherwise inject arbitrary free colors).
-        ItemStack donor = container.getItem(SLOT_TRIM_B);
-        donorColors = donor.getItem() instanceof GlintTrimItem ? GlintTrimItem.getColors(donor) : new int[0];
-
-        if (!fromBase && !ownsDesign(sp, design)) return;
-
-        // New colors from the selected dye slots (opacity applied). Colors already on the base trim are kept
-        // for free; only selected dyes that aren't already on it get appended and cost a dye.
-        int alpha = Math.round(255f - opacity * (255f - CustomGlint.GLINT_ALPHA_MIN) / 8f);
-        int[] baseColors = fromBase ? GlintTrimItem.getColors(base) : new int[0];
-        int colorBudget = Math.max(0, CustomGlint.MAX_COLORS_PER_LAYER - baseColors.length);
-        List<Integer> newColors = new ArrayList<>();
         // Cumulative dye cost: every colour shard on every layer charges its own dye. A shade reused across
         // shards / layers costs one of that dye each time, no de-duplication. dyeUsed tracks the running
         // per-shade count so each colour validates against what the slot still holds after earlier claims.
         int[] dyeUsed = new int[DYE_ITEMS.length];
-        int rainbowNeeded = 0; // custom-hex colours, each consuming one rainbow dye
-        for (int[] shard : shardDyes) {
-            if (shard.length == 0 || newColors.size() >= colorBudget) continue;
-            int rgb = shardRgb(shard, dyeUsed, rainbowNeeded);
-            if (rgb < 0 || containsRgb(baseColors, rgb)) continue;
-            newColors.add((alpha << 24) | rgb);
-            if (isRainbowShard(shard)) rainbowNeeded++;
-            else for (int idx : shard) dyeUsed[idx]++; // charge each component dye, cumulative
-        }
-        // The committed layers (below/above the active one) also cost dyes, cumulatively: every colour of every
-        // committed layer wants its own dye, stacking on top of the active layer's claims (no de-dup). The
-        // synthetic white fill an empty layer carries is skipped: it isn't a chosen colour. A non-dye colour
-        // takes a rainbow dye instead.
+        // The active layer's colours, from the selected dye shards with the opacity applied. rainbowNeeded counts
+        // the custom-hex colours, each consuming one rainbow dye.
+        List<Integer> newColors = new ArrayList<>();
+        int rainbowNeeded = collectColors(shardDyes, CustomGlint.opacityAlpha(opacity), newColors, dyeUsed, 0);
+        // The committed layers' dyes stack on top of the active layer's.
         int committedRainbow = 0;
-        for (CustomGlint.Layer[] group : new CustomGlint.Layer[][]{belowLayers, aboveLayers}) {
-            for (CustomGlint.Layer l : group) {
-                for (int color : l.colors()) {
-                    if (color == GlintTrimItem.EMPTY_FILL) continue; // synthetic empty-layer fill, not a real colour
-                    int idx = dyeIndexForRgb(color);
-                    if (idx < 0) { committedRainbow++; continue; }
-                    ItemStack ds = container.getItem(SLOT_DYE_START + idx);
-                    if (dyeOf(ds) == null || ds.getCount() < dyeUsed[idx] + 1) return; // required dye missing / not enough
-                    dyeUsed[idx]++;
-                }
-            }
+        for (CustomGlint.Layer l : belowLayers) committedRainbow += PrintCost.tallyLayerDyes(l, dyeUsed);
+        for (CustomGlint.Layer l : aboveLayers) committedRainbow += PrintCost.tallyLayerDyes(l, dyeUsed);
+        for (int i = 0; i < DYE_ITEMS.length; i++) {
+            if (dyeUsed[i] == 0) continue;
+            ItemStack ds = container.getItem(SLOT_DYE_START + i);
+            if (dyeOf(ds) == null || ds.getCount() < dyeUsed[i]) return;
         }
         if (container.getItem(SLOT_RAINBOW_DYE).getCount() < rainbowNeeded + committedRainbow) return;
         rainbowNeeded += committedRainbow;
 
-        if (baseColors.length + newColors.size() == 0) return;
-        if (baseColors.length + newColors.size() + donorColors.length > CustomGlint.MAX_COLORS_PER_LAYER) return;
+        if (newColors.isEmpty()) return;
 
-        // Flat cost: one material per LAYER (active + every extra layer) that tunes speed/scale off 1× or sets
-        // any opacity: one redstone/slime per ± step off 1×, one glass per opacity level. Tallied across the
-        // active + every committed layer (mirrors GlintTableScreen.layerCosts).
-        int redCost = CustomGlint.stepCost(speed);
-        int slimeCost = CustomGlint.stepCost(scale);
-        int glassCost = opacity;
-        for (CustomGlint.Layer l : belowLayers) { redCost += CustomGlint.stepCost(l.speed()); slimeCost += CustomGlint.stepCost(l.patternScale()); glassCost += layerGlass(l); }
-        for (CustomGlint.Layer l : aboveLayers) { redCost += CustomGlint.stepCost(l.speed()); slimeCost += CustomGlint.stepCost(l.patternScale()); glassCost += layerGlass(l); }
+        // The same cost the screen shows (PrintCost). Two or more colours on the active layer take a mode tear.
+        boolean activeMulti = newColors.size() >= 2;
+        PrintCost cost = PrintCost.glint(speed, scale, opacity, simultaneous, activeMulti, glow,
+                Arrays.asList(belowLayers), Arrays.asList(aboveLayers));
 
-        // Validate every required material is present before consuming anything.
-        if (redCost > 0 && container.getItem(SLOT_REDSTONE).getCount() < redCost) return;
-        if (slimeCost > 0 && container.getItem(SLOT_SLIME).getCount() < slimeCost) return;
-        if (glassCost > 0 && container.getItem(SLOT_GLASS).getCount() < glassCost) return; // every material caps at a 64 stack
-        boolean baseGlowing = fromBase && CustomGlint.isGlowing(base);
-        boolean baseHasGlowColors = fromBase && CustomGlint.getGlowColors(base).length > 0;
-        boolean baseNamed = fromBase && base.hasCustomHoverName();
-        // Glow costs one glowstone per layer of the finished trim (active + every committed layer): an 8-layer
-        // glowing trim burns 8 glowstone. Only charged when glow is newly added (a base already glowing is free).
-        int glowstoneCost = (glow && !baseGlowing) ? extraLayers + 1 : 0;
-        if (glowstoneCost > 0 && container.getItem(SLOT_GLOWSTONE).getCount() < glowstoneCost) return;
-        if (named && !baseNamed && container.getItem(SLOT_NAMETAG).isEmpty()) return;
+        if (container.getItem(SLOT_REDSTONE).getCount() < cost.redstone()) return;
+        if (container.getItem(SLOT_SLIME).getCount() < cost.slime()) return;
+        if (container.getItem(SLOT_GLASS).getCount() < cost.glass()) return;
+        if (container.getItem(SLOT_GLOWSTONE).getCount() < cost.glowstone()) return;
+        if (container.getItem(SLOT_TEAR).getCount() < cost.simTears()) return;
+        if (container.getItem(SLOT_TEAR_SEQ).getCount() < cost.seqTears()) return;
+        if (named && container.getItem(SLOT_NAMETAG).isEmpty()) return;
         DyeColor nameDye = dyeOf(container.getItem(SLOT_NAME_DYE));
         boolean nameRainbow = isRainbowDye(container.getItem(SLOT_NAME_DYE));
         int nameColor = nameRainbow ? nameHex : dyeColor(nameDye);
 
-        // Manual glow colours: built from the glow shards, a list of its own under the same per-layer cap as
-        // the glint colours, each charging a dye cumulatively on top of everything above. Auto glow, glow off,
-        // and a base that already glows contribute none.
+        // Manual glow colours, from the glow shards, under the same per-layer cap. Auto glow and glow off have
+        // none.
         List<Integer> glowColors = new ArrayList<>();
         if (glow && !glowAuto) {
-            rainbowNeeded = collectGlowColors(glowShardDyes, glowColors, dyeUsed, rainbowNeeded);
-            if (glowColors.isEmpty() && !baseHasGlowColors) return; // manual glow needs at least one colour
+            rainbowNeeded = collectColors(glowShardDyes, 0xFF, glowColors, dyeUsed, rainbowNeeded);
+            if (glowColors.isEmpty()) return;
         }
 
-        ItemStack trim;
-        if (fromBase) {
-            trim = base.copy();
-            trim.setCount(1);
-        } else {
-            trim = new ItemStack(ModItems.GLINT_TRIM.get());
-        }
+        ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
         for (int c : newColors) GlintTrimItem.addColor(trim, c);
-        for (int c : donorColors) GlintTrimItem.addColor(trim, c); // merge-slot colors, free (recipe parity)
-        // Sanitize client-sent floats before they persist into the (broadcast) trim: a crafted packet must
-        // not write NaN/Infinity/out-of-range speed or scale. The same clamped values feed the Data write.
         float safeSpeed = Float.isFinite(speed) ? Math.max(0.10f, Math.min(8.0f, speed)) : 1.0f;
         float safeScale = Float.isFinite(scale) ? Math.max(0.10f, Math.min(8.0f, scale)) : 1.0f;
         GlintTrimItem.setSpeed(trim, safeSpeed);
@@ -540,22 +493,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
         GlintTrimItem.setScrollDir(trim, scrollDir);
         GlintTrimItem.setScrollOffset(trim, Float.isFinite(scrollOffset) ? Math.max(0.0f, Math.min(1.0f, scrollOffset)) : 0.0f);
         GlintTrimItem.setPattern(trim, design);
-        // Mode tears: every multi-colour layer costs one tear matching how its colours animate: a simultaneous
-        // tear for a simultaneous layer, a sequential tear for a sequential one. A single-colour layer renders
-        // the same either way, so it costs no tear. The active layer keeps its chosen mode, so the print BLOCKS
-        // on a missing tear instead of quietly printing the other mode.
-        int committedSim = 0, committedSeq = 0;
-        for (CustomGlint.Layer[] group : new CustomGlint.Layer[][]{belowLayers, aboveLayers}) {
-            for (CustomGlint.Layer l : group) {
-                if (l.colors().length < 2) continue;
-                if (l.simultaneous()) committedSim++; else committedSeq++;
-            }
-        }
-        boolean activeMulti = GlintTrimItem.getColors(trim).length >= 2;
-        int simTearsUsed = committedSim + (simultaneous && activeMulti ? 1 : 0);
-        int seqTearsUsed = committedSeq + (!simultaneous && activeMulti ? 1 : 0);
-        if (container.getItem(SLOT_TEAR).getCount() < simTearsUsed) return;     // not enough simultaneous tears
-        if (container.getItem(SLOT_TEAR_SEQ).getCount() < seqTearsUsed) return; // not enough sequential tears
+        // The active layer keeps its chosen mode, so a missing mode tear blocked the print above rather than
+        // printing the other mode.
         GlintTrimItem.setGlowing(trim, glow);
         CustomGlint.setGlowing(trim, glow);
         if (glow && !glowAuto && !glowColors.isEmpty())
@@ -586,31 +525,23 @@ public class GlintTableMenu extends AbstractContainerMenu {
             if (seeded != printed.layers()) CustomGlint.write(trim, seeded);
         }
 
-        // Consume the cost.
-        if (redCost > 0) container.removeItem(SLOT_REDSTONE, redCost);
-        if (slimeCost > 0) container.removeItem(SLOT_SLIME, slimeCost);
-        if (glassCost > 0) container.removeItem(SLOT_GLASS, glassCost);
+        if (cost.redstone() > 0) container.removeItem(SLOT_REDSTONE, cost.redstone());
+        if (cost.slime() > 0) container.removeItem(SLOT_SLIME, cost.slime());
+        if (cost.glass() > 0) container.removeItem(SLOT_GLASS, cost.glass());
         for (int i = 0; i < DYE_ITEMS.length; i++) if (dyeUsed[i] > 0) container.removeItem(SLOT_DYE_START + i, dyeUsed[i]);
-        if (rainbowNeeded > 0) container.removeItem(SLOT_RAINBOW_DYE, rainbowNeeded); // one per custom-hex colour
-        if (glowstoneCost > 0) container.removeItem(SLOT_GLOWSTONE, glowstoneCost);
+        if (rainbowNeeded > 0) container.removeItem(SLOT_RAINBOW_DYE, rainbowNeeded);
+        if (cost.glowstone() > 0) container.removeItem(SLOT_GLOWSTONE, cost.glowstone());
         // The name tag is a gate, not an ingredient: it's never consumed.
-        if (simTearsUsed > 0) container.removeItem(SLOT_TEAR, simTearsUsed);
-        if (seqTearsUsed > 0) container.removeItem(SLOT_TEAR_SEQ, seqTearsUsed);
+        if (cost.simTears() > 0) container.removeItem(SLOT_TEAR, cost.simTears());
+        if (cost.seqTears() > 0) container.removeItem(SLOT_TEAR_SEQ, cost.seqTears());
         if (named && !name.isEmpty() && (nameDye != null || nameRainbow)) container.removeItem(SLOT_NAME_DYE, 1);
-        if (extraLayers > 0) container.removeItem(SLOT_LAYER_TEAR, extraLayers);
+        if (cost.layerTears() > 0) container.removeItem(SLOT_LAYER_TEAR, cost.layerTears());
 
         ItemStack given = trim.copy(); // addItem empties the stack it is handed, and trim is read below
         if (!sp.addItem(given)) sp.drop(given, false);
         storePrinted(sp, trim);
 
-        // A trim printed with all 8 colors earns "Ratatouille"; a layered trim "Like Ogres", the full 8 layers
-        // "How many cheeses?", and 8 layers each with all 8 colors "In this Economy?".
-        if (GlintTrimItem.getColors(trim).length >= 8) ModTriggers.EIGHT_COLOR_TRIM.trigger(sp);
-        CustomGlint.Data printedData = CustomGlint.read(trim);
-        int layerCount = printedData != null ? printedData.layers().length : 0;
-        if (layerCount >= 2) ModTriggers.LAYERED_TRIM.trigger(sp);
-        if (layerCount >= 8) ModTriggers.EIGHT_LAYER_TRIM.trigger(sp);
-        if (EightByEightTrimTrigger.matches(printedData)) ModTriggers.EIGHT_BY_EIGHT_TRIM.trigger(sp);
+        ModTriggers.triggerTrimMilestones(sp, trim);
     }
 
     /**
@@ -622,16 +553,15 @@ public class GlintTableMenu extends AbstractContainerMenu {
     public void printGlow(int[][] shardDyes, float speed, boolean interpolate, boolean named, String name, int nameHex) {
         if (!(player instanceof ServerPlayer sp)) return;
         float safeSpeed = Float.isFinite(speed) ? Math.max(0.10f, Math.min(8.0f, speed)) : 1.0f;
-        int redCost = CustomGlint.stepCost(safeSpeed); // speed off 1× costs redstone, like a glint layer
+        int redCost = PrintCost.glowTrim(safeSpeed).redstone(); // speed off 1x costs redstone, like a glint layer
         if (redCost > 0 && container.getItem(SLOT_REDSTONE).getCount() < redCost) return;
 
         // Resolve the glow colours from the selected shards (opaque: glow has no opacity dimension), tracking
         // which dyes to consume. A shard whose dye isn't present is skipped; a custom-hex shard costs a rainbow.
         List<Integer> colors = new ArrayList<>();
-        // Cumulative dye cost (see print): each glow-colour shard charges its own dye, no de-duplication.
         int[] dyeUsed = new int[DYE_ITEMS.length];
-        int rainbowNeeded = collectGlowColors(shardDyes, colors, dyeUsed, 0);
-        if (colors.isEmpty()) return; // a glow trim needs at least one colour
+        int rainbowNeeded = collectColors(shardDyes, 0xFF, colors, dyeUsed, 0);
+        if (colors.isEmpty()) return;
 
         // Optional custom name (name tag is a gate, not consumed; the name dye supplies the colour).
         DyeColor nameDye = dyeOf(container.getItem(SLOT_NAME_DYE));
@@ -664,70 +594,45 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (stack.getItem() instanceof GlowTrimItem) return GlowTrimItem.STORAGE_KEY;
         ResourceLocation pattern = GlintTrimItem.getPattern(stack);
         if (pattern == null) return null;
-        return pattern.equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(pattern);
+        return CustomGlint.designName(pattern);
     }
 
-    @Override
-    public void slotsChanged(Container changed) {
-        super.slotsChanged(changed);
-        if (!(player instanceof ServerPlayer sp)) return;
-
-        List<String> stored = GlintTablePlayerData.storedDesigns(sp);
-        List<String> updated = null;
-        for (int idx : new int[]{SLOT_TRIM, SLOT_TRIM_B}) {
-            ItemStack s = container.getItem(idx);
-            if (!isAnyTrim(s)) continue;
-            String name = designName(s);
-            if (name == null || stored.contains(name) || (updated != null && updated.contains(name))) continue;
-            if ((updated != null ? updated.size() : stored.size()) >= MAX_STORED_DESIGNS) continue;
-            if (updated == null) updated = new ArrayList<>(stored);
-            updated.add(name);
-        }
-        if (updated != null) {
-            GlintTablePlayerData.setStoredDesigns(sp, updated);
-            syncStored(sp, updated);
-            checkDesignAdvancements(sp);
-        }
-    }
-
-    /** Teach every design a trim carries (all glint layers, or the Glow Trim key) so a trim deposited into the
-     *  library stays fully re-printable from its ghost. Each store is idempotent + deduped. */
+    // Every design the trim carries, so the ghost it leaves in the library stays re-printable.
     private static void storeTrimDesigns(ServerPlayer sp, ItemStack trim) {
-        if (trim.getItem() instanceof GlowTrimItem) { storeDesign(sp, GlowTrimItem.STORAGE_KEY); return; }
+        storeTrimDesigns(sp, trim, true);
+    }
+
+    private static void storeTrimDesigns(ServerPlayer sp, ItemStack trim, boolean sync) {
+        if (trim.getItem() instanceof GlowTrimItem) { storeDesign(sp, GlowTrimItem.STORAGE_KEY, sync); return; }
         CustomGlint.Data d = CustomGlint.read(trim);
         if (d != null) {
             for (CustomGlint.Layer l : d.layers()) {
-                String dn = l.design().equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(l.design());
-                if (dn != null) storeDesign(sp, dn);
+                String dn = CustomGlint.designName(l.design());
+                if (dn != null) storeDesign(sp, dn, sync);
             }
         }
         String base = designName(trim); // fallback for a trim with no glint Data yet
-        if (base != null) storeDesign(sp, base);
+        if (base != null) storeDesign(sp, base, sync);
     }
 
-    /** @return true if stored, false if it was a duplicate or the library is full; the caller must not
-     *  consume the source stack on a no-op. */
+    // False on a duplicate or a full library; the caller must not consume the source stack then.
     private static boolean storeDesign(ServerPlayer sp, String name) {
+        return storeDesign(sp, name, true);
+    }
+
+    private static boolean storeDesign(ServerPlayer sp, String name, boolean sync) {
         List<String> stored = GlintTablePlayerData.storedDesigns(sp);
         if (stored.contains(name) || stored.size() >= MAX_STORED_DESIGNS) return false;
         List<String> updated = new ArrayList<>(stored);
         updated.add(name);
         GlintTablePlayerData.setStoredDesigns(sp, updated);
-        if (!deferLibrarySync) syncStored(sp, updated);
-        checkDesignAdvancements(sp);
+        if (sync) {
+            syncStored(sp, updated);
+            checkDesignAdvancements(sp);
+        }
         return true;
     }
 
-    /** RGB (lower 24 bits) → the vanilla dye index whose mod-palette colour matches, or -1 if it isn't a dye
-     *  shade (a mix / custom colour, which costs a rainbow dye instead). */
-    private static int dyeIndexForRgb(int color) {
-        int rgb = color & 0xFFFFFF;
-        for (int i = 0; i < GlintTrimItem.DYE_COLORS.length; i++)
-            if ((GlintTrimItem.DYE_COLORS[i] & 0xFFFFFF) == rgb) return i;
-        return -1;
-    }
-
-    /** The {@link DyeColor} an item dyes with (vanilla {@link DyeItem}), or null. */
     private static DyeColor dyeOf(ItemStack stack) {
         return stack.getItem() instanceof DyeItem di ? di.getDyeColor() : null;
     }
@@ -754,16 +659,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
         super.clicked(slotId, button, clickType, clicker);
     }
 
-    private static boolean containsRgb(int[] colors, int rgb) {
-        for (int c : colors) if ((c & 0xFFFFFF) == rgb) return true;
-        return false;
-    }
-
-    /** A colour shard is either a set of dye-slot indices to average, or a single custom-hex entry flagged by
-     *  {@link #CUSTOM_FLAG}. Returns the shard's 24-bit RGB, or -1 when it is empty or a dye it needs isn't in
-     *  the slot (checked against the running tallies {@code dyeUsed} and {@code rainbowSoFar}). Charges
-     *  nothing: print()'s glint colours dedupe against the base trim before they commit a charge, so each
-     *  caller charges its own dyes. */
+    // A shard is dye-slot indices to average, or one custom-hex entry flagged with CUSTOM_FLAG. -1 when it is
+    // empty or a dye it needs isn't left in the slot after the running tallies. Charges nothing; collectColors does.
     private int shardRgb(int[] shard, int[] dyeUsed, int rainbowSoFar) {
         if (shard.length == 0) return -1;
         if (shard.length == 1 && (shard[0] & CUSTOM_FLAG) != 0) {
@@ -782,19 +679,16 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return ((r / n) << 16) | ((g / n) << 8) | (b / n);
     }
 
-    /** Resolves glow-colour shards into opaque colours, appending them to {@code out} and charging each shard's
-     *  dyes into the running {@code dyeUsed} tally. Returns the rainbow-dye count including any custom-hex
-     *  shards it took. Shared by print()'s manual-glow colours and printGlow(), which build glow colours the
-     *  same way; the glint colours in print() don't use it because they carry opacity and dedupe against the
-     *  base trim first. */
-    private int collectGlowColors(int[][] shardDyes, List<Integer> out, int[] dyeUsed, int rainbowSoFar) {
+    // Charges each kept shard's dyes into dyeUsed and returns the rainbow-dye count so far. Glint colours take
+    // the opacity's alpha; glow colours are opaque.
+    private int collectColors(int[][] shardDyes, int alpha, List<Integer> out, int[] dyeUsed, int rainbowSoFar) {
         for (int[] shard : shardDyes) {
             if (shard.length == 0 || out.size() >= CustomGlint.MAX_COLORS_PER_LAYER) continue;
             int rgb = shardRgb(shard, dyeUsed, rainbowSoFar);
             if (rgb < 0) continue;
-            out.add(0xFF000000 | rgb);
+            out.add((alpha << 24) | rgb);
             if (isRainbowShard(shard)) rainbowSoFar++;
-            else for (int idx : shard) dyeUsed[idx]++; // charge each component dye, cumulative
+            else for (int idx : shard) dyeUsed[idx]++;
         }
         return rainbowSoFar;
     }
@@ -806,14 +700,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
     }
 
     private static boolean ownsDesign(ServerPlayer sp, ResourceLocation design) {
-        String dn = design.equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(design);
+        String dn = CustomGlint.designName(design);
         return GlintTablePlayerData.storedDesigns(sp).contains(dn);
-    }
-
-    /** A committed layer's glass cost, from the alpha baked into its first colour (mirrors the client). */
-    private static int layerGlass(CustomGlint.Layer l) {
-        int[] c = l.colors();
-        return c.length > 0 ? CustomGlint.glassCost((c[0] >>> 24) & 0xFF) : 0;
     }
 
     private static boolean isAnyTrim(ItemStack stack) {
@@ -837,7 +725,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
     }
 
     private static int[] candidateSlots(ItemStack stack) {
-        if (isAnyTrim(stack))               return new int[]{SLOT_TRIM, SLOT_TRIM_B};
         if (isLayerTear(stack))             return new int[]{SLOT_LAYER_TEAR};
         if (isSimTear(stack))               return new int[]{SLOT_TEAR};
         if (isSeqTear(stack))               return new int[]{SLOT_TEAR_SEQ};
@@ -857,26 +744,42 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (!(player instanceof ServerPlayer sp)) return;
         ItemStack carried = getCarried();
         if (carried.isEmpty() || !isAnyTrim(carried)) return;
-        boolean stored;
-        if (isPainted(carried)) {
-            stored = storePrinted(sp, carried);
-            // A painted trim's design is owned via the printed library, so teach its designs too, keeping the
-            // ghost it leaves behind fully re-printable (SLOT_TRIM/SLOT_TRIM_B no longer store on placement).
-            storeTrimDesigns(sp, carried);
-        } else if (designName(carried) != null) {
-            stored = storeDesign(sp, designName(carried));
-        } else return;
-        if (!stored) return; // duplicate or full library: don't consume the trim
+        if (!depositTrim(sp, carried)) return;
         carried.shrink(1);
         setCarried(carried);
     }
 
-    /**
-     * Bulk-deposit a Glint Bag's contents into the player's libraries (shift-right-click the table with a bag).
-     * Empty trims register their design into the stored-design palette; painted trims go into the printed
-     * library. Only the first of each new design/config is consumed from the bag; once it's registered, the
-     * remaining duplicates stay in the bag (there's nothing left to learn from them).
-     */
+    // One trim into the libraries: a painted one into the printed library, a blank one's design into the palette.
+    // False when it isn't a trim the libraries take, or they already hold it or are full.
+    private static boolean depositTrim(ServerPlayer sp, ItemStack trim) {
+        FoundTreasures.note(sp, trim); // a treasure trim stored before the once-a-second scan saw it still counts
+        if (isPainted(trim)) {
+            boolean stored = storePrinted(sp, trim);
+            // A painted trim's design is owned via the printed library, so teach its designs too, keeping the
+            // ghost it leaves behind fully re-printable.
+            storeTrimDesigns(sp, trim);
+            return stored;
+        }
+        String name = designName(trim);
+        return name != null && storeDesign(sp, name);
+    }
+
+    // Slots an older table used and this one never fills: a real trim in the main or merge slot (before 1.7.0)
+    // and a dye in the glow-colour slot (before manual glow took its colours from the shard strip). Nothing can
+    // reach them now, so a trim left in one goes into the libraries like a drag-in deposit, and whatever the
+    // libraries refuse, and any dye, goes back to the player.
+    private void emptyRetiredSlots(ServerPlayer sp) {
+        for (int idx : new int[]{SLOT_TRIM, SLOT_TRIM_B, SLOT_GLOW_DYE}) {
+            ItemStack left = container.getItem(idx);
+            if (left.isEmpty()) continue;
+            ItemStack rest = left.copy();
+            container.setItem(idx, ItemStack.EMPTY); // saves the emptied table to the player's data
+            if (isAnyTrim(rest) && depositTrim(sp, rest)) rest.shrink(1);
+            if (!rest.isEmpty() && !sp.addItem(rest)) sp.drop(rest, false);
+        }
+    }
+
+    // Only the first copy of each new design or config leaves the bag; the duplicates have nothing to teach.
     public static void depositBagContents(ServerPlayer sp, ItemStack bag) {
         IItemHandler handler = bag.getCapability(ForgeCapabilities.ITEM_HANDLER).orElse(null);
         if (handler == null) return;
@@ -885,29 +788,25 @@ public class GlintTableMenu extends AbstractContainerMenu {
         // library sync through the loop, then push the stored/printed state once at the end.
         int storedBefore = GlintTablePlayerData.storedDesigns(sp).size();
         boolean printedChanged = false;
-        deferLibrarySync = true;
-        try {
-            for (int i = 0; i < handler.getSlots(); i++) {
-                if (!isAnyTrim(handler.getStackInSlot(i))) continue;
-                // Deposit one at a time; each newly-stored copy is consumed, and the moment a copy is a
-                // duplicate (or the library is full) we stop on this slot, leaving the rest in the bag.
-                while (true) {
-                    ItemStack s = handler.getStackInSlot(i);
-                    if (s.isEmpty()) break;
-                    boolean stored;
-                    if (isPainted(s)) {
-                        stored = storePrinted(sp, s);
-                        storeTrimDesigns(sp, s);
-                        if (stored) printedChanged = true;
-                    } else if (designName(s) != null) {
-                        stored = storeDesign(sp, designName(s));
-                    } else break;
-                    if (!stored) break;
-                    handler.extractItem(i, 1, false);
-                }
+        for (int i = 0; i < handler.getSlots(); i++) {
+            if (!isAnyTrim(handler.getStackInSlot(i))) continue;
+            FoundTreasures.note(sp, handler.getStackInSlot(i));
+            // Deposit one at a time; each newly-stored copy is consumed, and the moment a copy is a
+            // duplicate (or the library is full) it stops on this slot, leaving the rest in the bag.
+            while (true) {
+                ItemStack s = handler.getStackInSlot(i);
+                if (s.isEmpty()) break;
+                boolean stored;
+                if (isPainted(s)) {
+                    stored = storePrinted(sp, s, false);
+                    storeTrimDesigns(sp, s, false);
+                    if (stored) printedChanged = true;
+                } else if (designName(s) != null) {
+                    stored = storeDesign(sp, designName(s), false);
+                } else break;
+                if (!stored) break;
+                handler.extractItem(i, 1, false);
             }
-        } finally {
-            deferLibrarySync = false;
         }
 
         if (GlintTablePlayerData.storedDesigns(sp).size() != storedBefore) {
@@ -1037,12 +936,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (index < TABLE_SIZE) {
             if (!moveItemStackTo(stack, INV_START, INV_END, true)) return ItemStack.EMPTY;
         } else if (isAnyTrim(stack) && (isPainted(stack) || designName(stack) != null)) {
-            if (player instanceof ServerPlayer sp) {
-                boolean stored;
-                if (isPainted(stack)) { stored = storePrinted(sp, stack); storeTrimDesigns(sp, stack); }
-                else stored = storeDesign(sp, designName(stack));
-                if (!stored) return ItemStack.EMPTY; // duplicate or full library: don't destroy the trim
-            }
+            if (player instanceof ServerPlayer sp && !depositTrim(sp, stack)) return ItemStack.EMPTY;
             stack.shrink(1);
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
@@ -1073,13 +967,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return stillValid(access, player, ModBlocks.GLINT_TABLE_BLOCK.get());
     }
 
-    @Override
-    public void removed(Player player) {
-        super.removed(player);
-        // Contents are stored per player and saved on every change, so closing keeps them as-is.
-    }
-
-    /** Dye-only slot that is hidden/shown by a client toggle (via {@link Slot#isActive()}). */
     private static final class ToggleDyeSlot extends Slot {
         private final BooleanSupplier active;
 

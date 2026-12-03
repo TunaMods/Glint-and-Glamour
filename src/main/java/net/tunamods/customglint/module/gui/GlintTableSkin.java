@@ -75,23 +75,6 @@ class GlintTableSkin extends SkinBase {
     static final GlintTableSkin[] ALL = { DEFAULT, DARK, FORGE };
 
     static {
-        for (GlintTableSkin s : ALL) {
-            s.texture(CustomGlint.res(
-                    "textures/gui/glint_table_" + s.name.toLowerCase(Locale.ROOT) + ".png"));
-        }
-    }
-
-    /** Warm every skin's background PNG so cycling skins in-menu doesn't cold-load one mid-click. */
-    static void preloadTextures() {
-        for (GlintTableSkin s : ALL) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
-    }
-
-    static GlintTableSkin byIndex(int i) {
-        return ALL[Math.floorMod(i, ALL.length)];
-    }
-
-    static int indexOf(GlintTableSkin s) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
-        return 0;
+        assignTextures(ALL, "glint_table_");
     }
 }

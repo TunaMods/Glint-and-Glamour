@@ -194,15 +194,7 @@ public class CustomGlintMod {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;
         }
-        if (!(event.getCrafting().getItem() instanceof GlintTrimItem)) return;
-        if (GlintTrimItem.getColors(event.getCrafting()).length >= 8) {
-            ModTriggers.EIGHT_COLOR_TRIM.trigger(sp);
-        }
-        CustomGlint.Data data = CustomGlint.read(event.getCrafting());
-        int layers = data != null ? data.layers().length : 0;
-        if (layers >= 2) ModTriggers.LAYERED_TRIM.trigger(sp);
-        if (layers >= 8) ModTriggers.EIGHT_LAYER_TRIM.trigger(sp);
-        if (EightByEightTrimTrigger.matches(data)) ModTriggers.EIGHT_BY_EIGHT_TRIM.trigger(sp);
+        if (event.getCrafting().getItem() instanceof GlintTrimItem) ModTriggers.triggerTrimMilestones(sp, event.getCrafting());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {

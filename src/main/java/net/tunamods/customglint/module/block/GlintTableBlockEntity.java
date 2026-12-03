@@ -1,5 +1,8 @@
 package net.tunamods.customglint.module.block;
 
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.MenuProvider;
@@ -24,6 +27,24 @@ public class GlintTableBlockEntity extends BlockEntity implements MenuProvider {
 
     public GlintTableBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.GLINT_TABLE_BE.get(), pos, state);
+    }
+
+    // The client keeps a list of placed tables so it can re-mesh them when the GUI skin changes. The nested
+    // supplier keeps GlintTableModelClient from linking on a dedicated server.
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && level.isClientSide) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintTableModelClient.track(worldPosition));
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        if (level != null && level.isClientSide) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintTableModelClient.untrack(worldPosition));
+        }
+        super.setRemoved();
     }
 
     @Override

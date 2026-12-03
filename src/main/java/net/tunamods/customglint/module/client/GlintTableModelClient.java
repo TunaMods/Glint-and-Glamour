@@ -53,8 +53,6 @@ public final class GlintTableModelClient {
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(GlintTableModelClient::onRegisterAdditional);
         modEventBus.addListener(GlintTableModelClient::onModifyBakingResult);
-        MinecraftForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkLoad);
-        MinecraftForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkUnload);
     }
 
     private static void onRegisterAdditional(ModelEvent.RegisterAdditional e) {
@@ -86,17 +84,15 @@ public final class GlintTableModelClient {
         }
     }
 
-    private static void onChunkLoad(ChunkEvent.Load e) {
-        if (e.getLevel() == null || !e.getLevel().isClientSide()) return;
-        for (BlockPos pos : e.getChunk().getBlockEntitiesPos()) {
-            if (e.getChunk().getBlockEntity(pos) instanceof GlintTableBlockEntity) CLIENT_TABLES.add(pos.immutable());
-        }
+    // A table's block entity came into the client level: with its chunk, or placed in one already loaded.
+    // The chunk-load listener this replaces only saw the first kind, so a table placed afterwards kept its
+    // old skin until the chunk was reloaded.
+    public static void track(BlockPos pos) {
+        CLIENT_TABLES.add(pos.immutable());
     }
 
-    private static void onChunkUnload(ChunkEvent.Unload e) {
-        if (e.getLevel() == null || !e.getLevel().isClientSide()) return;
-        int cx = e.getChunk().getPos().x, cz = e.getChunk().getPos().z;
-        CLIENT_TABLES.removeIf(p -> (p.getX() >> 4) == cx && (p.getZ() >> 4) == cz);
+    public static void untrack(BlockPos pos) {
+        CLIENT_TABLES.remove(pos);
     }
 
     public static void clearTracked() {

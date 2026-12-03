@@ -28,11 +28,17 @@ public final class GlintTablePlayerData {
 
     private static CompoundTag root(Player player) {
         CompoundTag pd = player.getPersistentData();
-        if (!pd.contains(ROOT)) pd.put(ROOT, new CompoundTag());
-        return pd.getCompound(ROOT);
+        CompoundTag persisted = pd.getCompound(Player.PERSISTED_NBT_TAG);
+        if (!pd.contains(Player.PERSISTED_NBT_TAG, Tag.TAG_COMPOUND)) pd.put(Player.PERSISTED_NBT_TAG, persisted);
+        if (!persisted.contains(ROOT, Tag.TAG_COMPOUND)) {
+            // Before 1.8.0 the compound sat at the top level, where a respawn dropped it. Move one that is
+            // still there.
+            CompoundTag legacy = pd.contains(ROOT, Tag.TAG_COMPOUND) ? pd.getCompound(ROOT) : new CompoundTag();
+            pd.remove(ROOT);
+            persisted.put(ROOT, legacy);
+        }
+        return persisted.getCompound(ROOT);
     }
-
-    // Stored design names
 
     public static List<String> storedDesigns(Player player) {
         List<String> out = new ArrayList<>();

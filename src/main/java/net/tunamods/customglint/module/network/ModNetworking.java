@@ -16,7 +16,7 @@ public class ModNetworking {
 
     // Bumped whenever a packet is added or its format changes, so a mismatched client is refused at login with a
     // clear message instead of failing on the first unknown packet.
-    private static final String PROTOCOL = "2";
+    private static final String PROTOCOL = "4";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             CustomGlint.res("main"),
