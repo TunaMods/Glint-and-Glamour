@@ -42,12 +42,12 @@ In build.gradle:
     }
 
     dependencies {
-        compileOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:1.9.0")
-        runtimeOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:1.9.0")
+        compileOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:2.0.0")
+        runtimeOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:2.0.0")
 
         jarJar(group: 'net.tunamods.customglint', name: 'glint-and-glamour-api',
-               version: '[1.9.0,2.0)') {
-            jarJar.ranged(it, '[1.9.0,2.0)')
+               version: '[2.0.0,3.0)') {
+            jarJar.ranged(it, '[2.0.0,3.0)')
         }
     }
 
@@ -63,6 +63,10 @@ glint-and-glamour-api.
 
 Pin both versions to the latest released api when you update. Build with
 `./gradlew jarJar`; output at build/libs/yourmod-<version>-all.jar.
+
+Forge loads one copy of the api, so every mod's range has to include it. A mod
+still pinned to [1.9.0,2.0) can't load next to Glint & Glamour 2.0 or another
+mod bundling the 2.0 api. Move the range to [2.0.0,3.0).
 
 If multiple mods bundle the api, Forge dedupes to a single shared copy.
 
