@@ -22,20 +22,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Standalone-only compat: BackpackItemStackRenderer (BEWLR) iterates renderPasses from its
- * BakedModel and calls MultiBufferSource.getBuffer(RenderType) directly per pass, bypassing
- * ItemRenderer.getFoilBuffer, so ItemRendererMixin never wraps the consumer with our glint
- * layers. The outline already works because the glow-silhouette capture is driven from
- * ItemRenderer.render at the BEWLR boundary, independent of getFoilBuffer.
- *
- * At RETURN of renderByItem we re-resolve the baked model the same way SB did and submit it
- * to ItemRenderer.renderModelLists with a VertexMultiConsumer of our glint render types. SB
- * does not push/pop pose inside renderByItem, so the pose state at RETURN matches what the
- * model was rendered in: no extra translate needed.
- *
- * isItem=false on forGlint (3D BEWLR scale 1.0), same as the troll weapon path.
+ * BackpackItemStackRenderer takes a buffer straight from the source for each render pass, skipping getFoilBuffer, so
+ * at RETURN the model is resolved the same way and drawn again through renderModelLists into the glint layers. SB
+ * doesn't push the pose inside renderByItem, so the pose at RETURN is the one the model drew in.
  */
 @Pseudo
 @Mixin(targets = "net.p3pp3rf1y.sophisticatedbackpacks.client.render.BackpackItemStackRenderer", remap = false)
@@ -59,15 +51,14 @@ public class BackpackItemStackRendererMixin {
         cg_apply(stack, pose, buffer, light, overlay);
     }
 
-    private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
-            int light, int overlay) {
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        if (glint == null) return;
+    // The glint as the backpack draws it, per source glint. Weak identity keys: readCached hands back one Data
+    // per distinct glint for as long as it is cached, and a rebuilt Layer[] and Data per backpack per frame was
+    // the alternative.
+    private static final Map<CustomGlint.Data, CustomGlint.Data> CG_SCALED = new MapMaker().weakKeys().makeMap();
 
-        ItemRenderer ir = Minecraft.getInstance().getItemRenderer();
-        BakedModel model = ir.getModel(stack, null, Minecraft.getInstance().player, 0);
-        if (model == null) return;
-
+    private static CustomGlint.Data cg_scaled(CustomGlint.Data glint) {
+        CustomGlint.Data scaled = CG_SCALED.get(glint);
+        if (scaled != null) return scaled;
         CustomGlint.Layer[] orig = glint.layers();
         CustomGlint.Layer[] layers = new CustomGlint.Layer[orig.length];
         for (int i = 0; i < orig.length; i++) {
@@ -76,34 +67,36 @@ public class BackpackItemStackRendererMixin {
                     l.patternScale() * CG_BACKPACK_PATTERN_SCALE, l.simultaneous(),
                     l.scrollDir(), l.scrollOffset(), l.seed());
         }
-        glint = new CustomGlint.Data(layers);
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            // CHROMATIC has no design PNG, so forGlint returns null and the layer would silently vanish.
-            // chromaticWorldBuffer is a plain getBuffer, kept as the single seam for chromatic surfaces.
-            if (CustomGlint.isChromatic(layers[li])) {
-                RenderType crt = CustomGlintRenderer.forChromaticGlint(glint, li, false);
-                if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                continue;
-            }
-            int[] colors = layers[li].colors();
-            if (layers[li].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, li);
-                CustomGlintRenderer.fillPremul(buf, color);
-                RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
-            }
+        scaled = new CustomGlint.Data(layers);
+        CG_SCALED.put(glint, scaled);
+        return scaled;
+    }
+
+    private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
+            int light, int overlay) {
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        // The glow capture re-renders the backpack through this renderer to record its silhouette. The glint
+        // already drew on the real pass; here it only landed in the recording, twice over per layer, and the
+        // glint + glow profile showed it: two backpack glints per item and 9 MB a frame for a chest of them.
+        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        CustomGlint.Data glint = CustomGlint.readCached(stack);
+        if (glint == null) return;
+
+        long started = GlintProfiler.begin();
+        try {
+            ItemRenderer ir = Minecraft.getInstance().getItemRenderer();
+            BakedModel model = ir.getModel(stack, null, Minecraft.getInstance().player, 0);
+            if (model == null) return;
+
+            // TRIED collecting the model's quads and writing them to each layer through GlintQuads instead of
+            // renderModelLists: the GUI of 90 backpacks went from 1.66 to 0.80 ms here, but 24 dropped backpacks
+            // in the world went from 0.45 to 1.30 ms, allocation unchanged in both (the ~4 KB per backpack is the
+            // model lookup, not putBulkData). A chain of two or more layers takes putBulkData in GlintLink now.
+            VertexConsumer combined = CustomGlintRenderer.glintOnly(buffer, cg_scaled(glint), CustomGlintRenderer.ITEM_MODEL);
+            if (combined == null) return;
+            ir.renderModelLists(model, stack, light, overlay, pose, combined);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_BACKPACKS, started);
         }
-        if (list.isEmpty()) return;
-        VertexConsumer combined = list.size() == 1 ? list.get(0)
-                : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        ir.renderModelLists(model, stack, light, overlay, pose, combined);
     }
 }

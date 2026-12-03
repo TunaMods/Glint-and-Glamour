@@ -62,7 +62,7 @@ public class ElytraSlotLayerMixin {
             float ageInTicks, float netHeadYaw,
             MultiBufferSource buffer, int packedLight,
             @Coerce Object result, CallbackInfo ci) {
-        if (result == null) return;
+        if (result == null || CustomGlintRenderer.isInShadowPass()) return;
         ItemStack stack;
         ResourceLocation tex;
         try {
@@ -76,64 +76,14 @@ public class ElytraSlotLayerMixin {
             return;
         }
         if (stack == null || stack.isEmpty()) return;
+        if (CustomGlint.readCached(stack) == null && !CustomGlint.isGlowing(stack)) return;
 
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        boolean glowing = CustomGlint.isGlowing(stack);
-        if (glint == null && !glowing) return;
-
-        VertexConsumer combined = null;
-        if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-            List<VertexConsumer> list = new ArrayList<>();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                // Chromatic has no design PNG, so forArmorGlint returns null and the layer would draw nothing.
-                // Mirrors ElytraLayerMixin's chromatic branch; chromaticWorldBuffer is a plain getBuffer,
-                // kept as the single seam for chromatic surfaces.
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                    continue;
-                }
-                int[] colors = layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        CustomGlintRenderer.fillPremul(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                        if (rt != null) list.add(buffer.getBuffer(rt));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    CustomGlintRenderer.fillPremul(buf, color);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            }
-            if (!list.isEmpty()) {
-                combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-            }
-        }
-        if (combined == null && !glowing) return;
-
-        // Lambda popped the pose before returning, so re-apply ElytraSlot's (0, 0, 0.125) offset.
-        // elytraModel's setupAnim from the prior render call is preserved (model state, not pose).
-        poseStack.pushPose();
+        long started = GlintProfiler.begin();
         try {
-            poseStack.translate(0.0f, 0.0f, 0.125f);
-            if (combined != null) {
-                elytraModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            }
-            // Glow outline: mirror ElytraLayerMixin, re-render the elytra model into the glow mask under
-            // the offset pose, traced against the ElytraSlot-resolved texture (Curios-slot elytras may be
-            // custom-textured, so use the result's texture rather than the hardcoded vanilla one). Keyed on
-            // the elytra ItemStack (NOT the wearer), so it gets its OWN ring, matching the chestplate path.
-            if (glowing && tex != null) {
-                EntityGlintRender.captureModelSilhouette(stack, (Model) elytraModel, tex, poseStack, packedLight,
-                        CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
-            }
+            // The texture ElytraSlot resolved, since a Curios elytra may have its own.
+            EntityGlintRender.renderElytra(stack, (Model) elytraModel, tex, poseStack, buffer, packedLight);
         } finally {
-            poseStack.popPose();
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_ELYTRASLOT, started);
         }
     }
 }

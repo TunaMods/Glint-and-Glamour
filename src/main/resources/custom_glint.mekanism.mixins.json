@@ -4,6 +4,7 @@
   "package": "net.tunamods.customglint.module.compat.mekanism.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "custom_glint.mixins.refmap.json",
+  "plugin": "net.tunamods.customglint.module.compat.CompatMixinPlugin",
   "client": [
     "MekanismArmorGlintMixin",
     "FoilBufferMixin"

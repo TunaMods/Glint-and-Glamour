@@ -1,20 +1,18 @@
 package net.tunamods.customglint.module.compat.mekanism;
 
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
 import net.tunamods.customglint.module.compat.CompatGate;
+import net.tunamods.customglint.module.compat.mekanism.client.MekanismArmorGlint;
 
-/**
- * Standalone-only Mekanism compat (init side). The work is done by {@code MekanismArmorGlintMixin}
- * (@Pseudo, no-ops when Mekanism is absent) and {@code FoilBufferMixin} (a guarded no-op unless the
- * former arms it); this class only logs that the integration is live. Covers the special armor Mekanism
- * renders itself: MekaSuit, Jetpacks, Free Runners and their armored variants, Scuba tank/mask. The
- * Hazmat suit is a plain vanilla armor item and already glints through the core armor path.
- */
+/** The Hazmat suit is plain vanilla armor and glints through the core path, so nothing here covers it. */
 public final class MekanismArmorCompat {
     private MekanismArmorCompat() {}
 
     static final String MOD_ID = "mekanism";
 
     public static void register() {
-        CompatGate.enable(MOD_ID, "Mekanism special-armor compat enabled");
+        if (!CompatGate.enable(MOD_ID, "Mekanism special-armor compat enabled")) return;
+        DistExecutor.safeRunWhenOn(Dist.CLIENT, () -> MekanismArmorGlint::wire);
     }
 }

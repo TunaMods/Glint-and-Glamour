@@ -126,11 +126,10 @@ public class LayerDragonArmorMixin {
             CallbackInfo ci) {
         ResourceLocation tex = CG_TEX.get();
         CG_TEX.remove();
-        // No tex captured ⇒ IaF early-exited (no armor / dragon type unsupported) ⇒ nothing to glint.
+        // No texture captured: IaF exited early (no armor, or a dragon type it doesn't support).
         if (tex == null) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
 
-        // HEAD > CHEST > LEGS > FEET: first slot with a glint OR a glow trim wins and supplies both
-        // the animated glint and (if glowing) the outline colour.
         ItemStack active = null;
         CustomGlint.Data glint = null;
         for (EquipmentSlot s : CG_SLOTS) {

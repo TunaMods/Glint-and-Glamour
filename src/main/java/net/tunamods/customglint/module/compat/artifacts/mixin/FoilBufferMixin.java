@@ -28,10 +28,9 @@ public class FoilBufferMixin {
     private static void cg_artifactGlint_srg(MultiBufferSource buffer, RenderType renderType,
             boolean isItem, boolean hasFoil, CallbackInfoReturnable<VertexConsumer> cir) {
         if (!ArtifactGlint.isArmed()) return;
-        cir.setReturnValue(ArtifactGlint.wrap(cir.getReturnValue(), renderType));
+        cir.setReturnValue(ArtifactGlint.wrap(cir.getReturnValue(), buffer, renderType));
     }
 
-    /** Named target: getFoilBuffer in dev/deobf environments. */
     @Inject(
         method = "getFoilBuffer(Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/client/renderer/RenderType;ZZ)Lcom/mojang/blaze3d/vertex/VertexConsumer;",
         at = @At("RETURN"), require = 0, remap = false, cancellable = true
@@ -39,6 +38,6 @@ public class FoilBufferMixin {
     private static void cg_artifactGlint_named(MultiBufferSource buffer, RenderType renderType,
             boolean isItem, boolean hasFoil, CallbackInfoReturnable<VertexConsumer> cir) {
         if (!ArtifactGlint.isArmed()) return;
-        cir.setReturnValue(ArtifactGlint.wrap(cir.getReturnValue(), renderType));
+        cir.setReturnValue(ArtifactGlint.wrap(cir.getReturnValue(), buffer, renderType));
     }
 }

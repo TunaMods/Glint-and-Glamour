@@ -2,6 +2,7 @@ package net.tunamods.customglint.module.compat.geckolib.mixin;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -63,6 +64,13 @@ public class GeoArmorRendererMixin {
             require = 0, remap = false)
     private RenderType cg_stashArmorTexture(RenderType renderType) {
         return GeckoArmorGlint.stashTexture(renderType);
+    }
+
+    // Before cg_wrapGlintBuffer, which hands its buffer back through this source (HEAD handlers run in this order).
+    @ModifyVariable(method = ACTUALLY_RENDER, at = @At("HEAD"), argsOnly = true, ordinal = 0,
+            require = 0, remap = false)
+    private MultiBufferSource cg_stashBufferSource(MultiBufferSource bufferSource) {
+        return GeckoArmorGlint.stashBufferSource(bufferSource);
     }
 
     @ModifyVariable(method = ACTUALLY_RENDER, at = @At("HEAD"), argsOnly = true, ordinal = 0,

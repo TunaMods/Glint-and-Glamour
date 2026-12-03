@@ -60,46 +60,7 @@ public class LayerHippocampusArmorMixin {
     private void cg_apply(PoseStack pose, MultiBufferSource buffer, int light,
             @Coerce LivingEntity entity, float a, float b, float c, float d, float e, float f,
             CallbackInfo ci) {
-        int armor = IceAndFireArmorGlint.armorTier(entity);
-        if (armor == 0) return;
-
-        ResourceLocation tex;
-        switch (armor) {
-            case 1: tex = CG_TEX_IRON; break;
-            case 2: tex = CG_TEX_GOLD; break;
-            case 3: tex = CG_TEX_DIAMOND; break;
-            default: return;
-        }
-
-        ItemStack stack = MountArmorCache.get(entity.getId());
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        boolean glowing = CustomGlint.isGlowing(stack);
-        if (glint == null && !glowing) return;
-
-        EntityModel<?> model = IceAndFireArmorGlint.parentModel(this);
-        if (model == null) return;
-
-        // Draw the base armor through the UNWRAPPED buffer with armorCutoutNoCull, then glint via
-        // forArmorGlint, the same fix LayerDragonArmorMixin uses. Hippocampus armor reuses the body
-        // model at the SAME depth, so EntityGlintRender's wrapper fanned the mount's body glint onto
-        // the armor (entity glint over armor) and the EQUAL-depth body glint drew over it, leaving the
-        // bare silhouette showing through. armorCutoutNoCull's polygon offset nudges the armor in front
-        // of the body so the body glint is depth-occluded there; forArmorGlint (EQUAL + the matching
-        // offset, masked by the armor texture's own alpha cutout) lands only on the armor's opaque
-        // texels. Routed through the unwrapped buffer so the wrapper can't re-fan the body glint.
-        MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
-        if (glint != null) {
-            model.renderToBuffer(pose, flush.getBuffer(RenderType.armorCutoutNoCull(tex)),
-                    light, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            IceAndFireArmorGlint.drawArmorGlint(glint, model, pose, flush, light);
-        }
-
-        // Glow outline: trace the parent model against the armor texture into the glow mask. Keyed on
-        // the mount entity (CAT_ARMOR), so the armor ring fuses with the mount's body/entity ring into
-        // ONE connected ring (matches HumanoidArmorLayerMixin's wearer-keyed armor outline).
-        if (glowing) {
-            EntityGlintRender.captureModelSilhouette(entity, model, tex, pose, light,
-                    CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
-        }
+        IceAndFireArmorGlint.drawTieredMountArmor(this, entity, pose, buffer, light,
+                CG_TEX_IRON, CG_TEX_GOLD, CG_TEX_DIAMOND);
     }
 }

@@ -12,25 +12,29 @@ import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Server-side helpers for syncing IaF mount armor stacks to clients. Reflection-based so we
- * don't need compileOnly on IaF. Field-name lookup is cached per concrete entity class.
- */
+/** Reflective, so there is no compileOnly dep on IaF. */
 public final class MountArmorSync {
-    private static final Map<Class<?>, Field> INV_FIELD_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Object> INV_FIELD_CACHE = new ConcurrentHashMap<>();
+    private static final Object NO_FIELD = new Object();
 
     private MountArmorSync() {}
 
-    /** Reflectively reads the armor stack from the entity's inventory field (slot 2 is IaF's mount-armor slot). */
+    // Slot 2 is IaF's mount-armor slot.
     public static ItemStack readArmorStack(Entity entity, String invFieldName) {
-        try {
-            Field f = INV_FIELD_CACHE.get(entity.getClass());
-            if (f == null) {
-                f = entity.getClass().getField(invFieldName);
-                f.setAccessible(true);
-                INV_FIELD_CACHE.put(entity.getClass(), f);
+        Object f = INV_FIELD_CACHE.get(entity.getClass());
+        if (f == null) {
+            try {
+                Field field = entity.getClass().getField(invFieldName);
+                field.setAccessible(true);
+                f = field;
+            } catch (Throwable t) {
+                f = NO_FIELD; // a renamed field is looked up once, not on every sync
             }
-            Container inv = (Container) f.get(entity);
+            INV_FIELD_CACHE.put(entity.getClass(), f);
+        }
+        if (f == NO_FIELD) return ItemStack.EMPTY;
+        try {
+            Container inv = (Container) ((Field) f).get(entity);
             return inv == null ? ItemStack.EMPTY : inv.getItem(2);
         } catch (Throwable t) {
             return ItemStack.EMPTY;

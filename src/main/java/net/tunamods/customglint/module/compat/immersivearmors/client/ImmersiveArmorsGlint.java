@@ -66,6 +66,7 @@ public final class ImmersiveArmorsGlint {
     public static void render(Object piece, PoseStack pose, MultiBufferSource buffer, int light,
                               LivingEntity entity, ItemStack stack) {
         if (stack == null || stack.isEmpty()) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
         CustomGlint.Data glint = CustomGlint.readCached(stack);
         boolean glowing = CustomGlint.isGlowing(stack);
         if (glint == null && !glowing) return;
@@ -73,10 +74,10 @@ public final class ImmersiveArmorsGlint {
         Model model = MODEL_ACCESS.computeIfAbsent(piece.getClass(), ImmersiveArmorsGlint::buildAccess).get(piece);
         if (model == null) return;
 
-        if (glint != null) drawGlint(glint, model, pose, buffer, light);
+        long started = GlintProfiler.begin();
+        if (glint != null) EntityGlintRender.renderGlint(model, pose, light, buffer, glint, CustomGlintRenderer.ARMOR);
 
-        // Glow ring: re-record the piece silhouette against its real texture, keyed on the wearer +
-        // CAT_ARMOR so every piece (and the body) fold into one ring, same path as vanilla armor.
+        // Keyed on the wearer, so every piece and the body form one ring.
         if (glowing && entity != null) {
             ResourceLocation tex = resolveTexture(piece, stack);
             if (tex != null) {
@@ -84,44 +85,9 @@ public final class ImmersiveArmorsGlint {
                         CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
             }
         }
+        GlintProfiler.end(GlintProfiler.Stat.COMPAT_IMMERSIVE_ARMORS, started);
     }
 
-    private static void drawGlint(CustomGlint.Data glint, Model model, PoseStack pose,
-                                  MultiBufferSource buffer, int light) {
-        CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            // Chromatic has no design PNG, so forArmorGlint returns null and the layer would silently vanish.
-            // Mirrors HumanoidArmorLayerMixin's chromatic branch; chromaticWorldBuffer is a plain getBuffer,
-            // kept as the single seam for chromatic surfaces.
-            if (CustomGlint.isChromatic(layers[layerIdx])) {
-                RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                continue;
-            }
-            int[] colors = layers[layerIdx].colors();
-            if (layers[layerIdx].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                CustomGlintRenderer.fillPremul(buf, color);
-                RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
-            }
-        }
-        if (list.isEmpty()) return;
-        VertexConsumer combined = list.size() == 1
-                ? list.get(0) : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        model.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-    }
-
-    /** Find how to read the drawn model off this piece class: prefer a no-arg {@code getModel()}
-     *  (LayerPiece), fall back to a {@code model} field (ModelPiece). */
     private static ModelAccess buildAccess(Class<?> pieceClass) {
         for (Class<?> c = pieceClass; c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
@@ -165,7 +131,9 @@ public final class ImmersiveArmorsGlint {
         }
         try {
             return (ResourceLocation) m.invoke(piece, stack.getItem(), Boolean.FALSE);
-        } catch (ReflectiveOperationException | ClassCastException e) {
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // RuntimeException too: invoke throws IllegalArgumentException for an item that is not an
+            // ExtendedArmorItem, and that must not reach the render thread.
             return null;
         }
     }

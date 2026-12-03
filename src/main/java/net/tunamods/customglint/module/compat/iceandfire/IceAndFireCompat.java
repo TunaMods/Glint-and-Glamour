@@ -8,6 +8,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.fml.ModList;
 import net.tunamods.customglint.module.compat.CompatGate;
 
 /**
@@ -25,15 +26,13 @@ public final class IceAndFireCompat {
     static final String HIPPOCAMPUS_CLASS = "com.github.alexthe666.iceandfire.entity.EntityHippocampus";
 
     public static void register() {
-        // Log only. The listeners below register unconditionally (the server initiates the mount-armor sync).
+        // Hippogryphs and hippocampi only exist with the mod, so without it there is nothing to sync and no
+        // reason to compare class names on every tracking start on every server.
+        if (!ModList.get().isLoaded(MOD_ID)) return;
         CompatGate.enable(MOD_ID, "Ice and Fire compat enabled");
 
-        // Client-only setup (mount-armor cache eviction on logout).
         DistExecutor.safeRunWhenOn(Dist.CLIENT, () -> IceAndFireClientCompat::run);
 
-        // Mount armor sync (hippogryph / hippocampus): needed on the server to push armor stacks
-        // to tracking clients via MountArmorSync. onEntityLeave's `isClientSide` guard makes it a
-        // no-op on the server, so a single addListener works for both sides.
         MinecraftForge.EVENT_BUS.addListener(IceAndFireCompat::onStartTracking);
         MinecraftForge.EVENT_BUS.addListener(IceAndFireCompat::onEntityLeave);
     }

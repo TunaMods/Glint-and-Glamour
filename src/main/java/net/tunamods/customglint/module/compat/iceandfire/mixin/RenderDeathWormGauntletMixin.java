@@ -9,7 +9,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
-import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.module.compat.iceandfire.client.IceAndFireArmorGlint;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -32,22 +32,6 @@ import java.util.List;
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.tile.RenderDeathWormGauntlet", remap = false)
 public class RenderDeathWormGauntletMixin {
 
-    private static volatile Model CG_MODEL;
-
-    private static Model cg_getModel() {
-        Model m = CG_MODEL;
-        if (m != null) return m;
-        try {
-            Class<?> cls = Class.forName("com.github.alexthe666.iceandfire.client.render.tile.RenderDeathWormGauntlet");
-            Field f = cls.getDeclaredField("MODEL");
-            f.setAccessible(true);
-            CG_MODEL = (Model) f.get(null);
-            return CG_MODEL;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     @Inject(method = "m_108829_", at = @At("RETURN"), require = 0)
     private void cg_apply_srg(ItemStack stack, ItemDisplayContext ctx, PoseStack pose,
             MultiBufferSource buffer, int light, int overlay, CallbackInfo ci) {
@@ -63,54 +47,6 @@ public class RenderDeathWormGauntletMixin {
 
     private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
             int light, int overlay) {
-        // See RenderTrollWeaponMixin: during the glow-outline capture re-render (IN_OUTLINE), skip our
-        // glint draw so the silhouette traces this variant's real texture (IaF's own per-variant draw)
-        // rather than recording a shared full-model-hull bucket under the design texture, which would
-        // give all three gauntlet variants the same outline.
-        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
-
-        Model model = cg_getModel();
-        if (model == null) return;
-
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        if (glint == null) return;
-
-        CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            // See RenderTrollWeaponMixin: CHROMATIC is procedural, so forGlint returns null and the layer
-            // would draw nothing. isItem=false (3D BEWLR model); chromaticWorldBuffer defers the draw past
-            // the scene composite under a shaderpack.
-            if (CustomGlint.isChromatic(layers[li])) {
-                RenderType crt = CustomGlintRenderer.forChromaticGlint(glint, li, false);
-                if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                continue;
-            }
-            int[] colors = layers[li].colors();
-            if (layers[li].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, li);
-                CustomGlintRenderer.fillPremul(buf, color);
-                RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
-            }
-        }
-        if (!list.isEmpty()) {
-            VertexConsumer combined = list.size() == 1 ? list.get(0)
-                    : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-            pose.pushPose();
-            try {
-                pose.translate(0.5f, 0.5f, 0.5f);
-                model.renderToBuffer(pose, combined, light, overlay, 1.0f, 1.0f, 1.0f, 1.0f);
-            } finally {
-                pose.popPose();
-            }
-        }
+        IceAndFireArmorGlint.drawItemModelGlint("com.github.alexthe666.iceandfire.client.render.tile.RenderDeathWormGauntlet", stack, pose, buffer, light, overlay, 0.5f, 0.5f, 0.5f);
     }
 }

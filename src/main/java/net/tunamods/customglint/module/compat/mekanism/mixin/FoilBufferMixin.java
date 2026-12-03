@@ -28,10 +28,9 @@ public class FoilBufferMixin {
     private static void cg_mekaArmorGlint_srg(MultiBufferSource buffer, RenderType renderType,
             boolean noEntity, boolean withGlint, CallbackInfoReturnable<VertexConsumer> cir) {
         if (!MekanismArmorGlint.isArmed()) return;
-        cir.setReturnValue(MekanismArmorGlint.wrap(cir.getReturnValue(), renderType));
+        cir.setReturnValue(MekanismArmorGlint.wrap(cir.getReturnValue(), buffer, renderType));
     }
 
-    /** Named target: getFoilBufferDirect in dev/deobf environments. */
     @Inject(
         method = "getFoilBufferDirect(Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/client/renderer/RenderType;ZZ)Lcom/mojang/blaze3d/vertex/VertexConsumer;",
         at = @At("RETURN"), require = 0, remap = false, cancellable = true
@@ -39,6 +38,6 @@ public class FoilBufferMixin {
     private static void cg_mekaArmorGlint_named(MultiBufferSource buffer, RenderType renderType,
             boolean noEntity, boolean withGlint, CallbackInfoReturnable<VertexConsumer> cir) {
         if (!MekanismArmorGlint.isArmed()) return;
-        cir.setReturnValue(MekanismArmorGlint.wrap(cir.getReturnValue(), renderType));
+        cir.setReturnValue(MekanismArmorGlint.wrap(cir.getReturnValue(), buffer, renderType));
     }
 }

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -39,14 +40,16 @@ public final class IceAndFireArmorGlint {
     private IceAndFireArmorGlint() {}
 
     private static volatile Method GET_PARENT_MODEL;
-    /** getArmor() keyed per concrete entity class: hippogryph and hippocampus declare their own. */
-    private static final Map<Class<?>, Method> GET_ARMOR = new ConcurrentHashMap<>();
+    private static volatile boolean parentModelLookedUp;
+    // per concrete entity class: hippogryph and hippocampus each declare their own getArmor()
+    private static final Map<Class<?>, Object> GET_ARMOR = new ConcurrentHashMap<>();
+    private static final Object NO_METHOD = new Object();
 
-    /** The RenderLayer's parent model, or null if the reflective lookup failed. */
     public static EntityModel<?> parentModel(Object layer) {
         try {
             Method m = GET_PARENT_MODEL;
-            if (m == null) {
+            if (m == null && !parentModelLookedUp) {
+                parentModelLookedUp = true; // found or not, the scan below runs once
                 Class<?> cls = Class.forName("net.minecraft.client.renderer.entity.layers.RenderLayer");
                 for (Method mm : cls.getDeclaredMethods()) {
                     if (mm.getParameterCount() == 0
@@ -64,55 +67,124 @@ public final class IceAndFireArmorGlint {
         }
     }
 
-    /** IaF's armor tier for a mount: 0 none, 1 iron, 2 gold, 3 diamond. 0 if the lookup failed. */
+    // 0 none, 1 iron, 2 gold, 3 diamond; 0 also when the lookup failed
     public static int armorTier(Object entity) {
-        try {
-            Method m = GET_ARMOR.get(entity.getClass());
-            if (m == null) {
+        Object m = GET_ARMOR.get(entity.getClass());
+        if (m == null) {
+            try {
                 m = entity.getClass().getMethod("getArmor");
-                GET_ARMOR.put(entity.getClass(), m);
+            } catch (Throwable t) {
+                m = NO_METHOD; // asked once per class, not once per mount per frame
             }
-            return (int) m.invoke(entity);
+            GET_ARMOR.put(entity.getClass(), m);
+        }
+        if (m == NO_METHOD) return 0;
+        try {
+            return (int) ((Method) m).invoke(entity);
         } catch (Throwable t) {
             return 0;
         }
     }
 
+    // An IaF item renderer's static MODEL per renderer class, or NO_MODEL once the lookup has failed, so a
+    // renamed field costs one exception and not one per item per frame.
+    private static final Map<String, Object> ITEM_MODELS = new ConcurrentHashMap<>();
+    private static final Object NO_MODEL = new Object();
+
+    private static Model itemModel(String rendererClass) {
+        Object m = ITEM_MODELS.get(rendererClass);
+        if (m == null) {
+            try {
+                Field f = Class.forName(rendererClass).getDeclaredField("MODEL");
+                f.setAccessible(true);
+                m = f.get(null) instanceof Model model ? model : NO_MODEL;
+            } catch (Throwable t) {
+                m = NO_MODEL;
+            }
+            ITEM_MODELS.put(rendererClass, m);
+        }
+        return m == NO_MODEL ? null : (Model) m;
+    }
+
     /**
-     * Fan the glint layers out onto {@code model}. Callers pass the UNWRAPPED buffer source so the
-     * mount's own body glint can't be re-fanned onto the armor, and must already have drawn the base
-     * armor through armorCutoutNoCull so forArmorGlint's EQUAL test lands on the armor texels.
+     * The glint for one of IaF's item renderers (troll weapons, death worm gauntlets). Those BEWLRs take their
+     * buffers straight from the source, bypassing {@code ItemRenderer.getFoilBuffer}, so the core item mixin
+     * never sees them: at RETURN of {@code renderByItem} this draws the renderer's static {@code MODEL} again
+     * into the glint layers. IaF has popped its pose by then, so {@code tx, ty, tz} is the translate it applied
+     * before rendering MODEL.
      */
+    public static void drawItemModelGlint(String rendererClass, ItemStack stack, PoseStack pose,
+            MultiBufferSource buffer, int light, int overlay, float tx, float ty, float tz) {
+        // The glow capture re-renders this item into a recorder bucketed by texture, which already traces each
+        // weapon through IaF's own draw. Glint layers drawn there would add a full-hull bucket under the design
+        // texture, the same ring for every variant.
+        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        CustomGlint.Data glint = CustomGlint.readCached(stack);
+        if (glint == null) return;
+        Model model = itemModel(rendererClass);
+        if (model == null) return;
+        long started = GlintProfiler.begin();
+        try {
+            VertexConsumer layers = CustomGlintRenderer.glintOnly(buffer, glint, CustomGlintRenderer.ITEM_MODEL);
+            if (layers == null) return;
+            pose.pushPose();
+            try {
+                pose.translate(tx, ty, tz);
+                model.renderToBuffer(pose, layers, light, overlay, 1.0f, 1.0f, 1.0f, 1.0f);
+            } finally {
+                pose.popPose();
+            }
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_ICEANDFIRE, started);
+        }
+    }
+
+    /**
+     * Glint and glow for a mount whose armor IaF picks by tier (hippogryph, hippocampus): the layer draws the
+     * parent model with one of three solid textures, chosen by {@code getArmor()} (1/2/3 = iron/gold/diamond).
+     * The stack itself comes from {@link MountArmorCache}, since IaF syncs only the tier to clients.
+     * Called at RETURN of the layer's render.
+     */
+    public static void drawTieredMountArmor(Object layer, LivingEntity entity, PoseStack pose, MultiBufferSource buffer,
+            int light, ResourceLocation iron, ResourceLocation gold, ResourceLocation diamond) {
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        ResourceLocation tex;
+        switch (armorTier(entity)) {
+            case 1: tex = iron; break;
+            case 2: tex = gold; break;
+            case 3: tex = diamond; break;
+            default: return;
+        }
+
+        ItemStack stack = MountArmorCache.get(entity.getId());
+        CustomGlint.Data glint = CustomGlint.readCached(stack);
+        boolean glowing = CustomGlint.isGlowing(stack);
+        if (glint == null && !glowing) return;
+
+        EntityModel<?> model = parentModel(layer);
+        if (model == null) return;
+
+        // The base armor and its glint go through the unwrapped buffer (see drawArmorGlint and LayerDragonArmorMixin).
+        long started = GlintProfiler.begin();
+        MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
+        if (glint != null) {
+            model.renderToBuffer(pose, flush.getBuffer(RenderType.armorCutoutNoCull(tex)),
+                    light, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
+            drawArmorGlint(glint, model, pose, flush, light);
+        }
+
+        // Keyed on the mount, so the armor and the body form one ring.
+        if (glowing) {
+            EntityGlintRender.captureModelSilhouette(entity, model, tex, pose, light,
+                    CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
+        }
+        GlintProfiler.end(GlintProfiler.Stat.COMPAT_ICEANDFIRE, started);
+    }
+
+    // Pass the unwrapped buffer source, so the mount's body glint can't fan onto the armor, and draw the base armor
+    // through armorCutoutNoCull first, so the EQUAL test lands on the armor texels.
     public static void drawArmorGlint(CustomGlint.Data glint, EntityModel<?> model, PoseStack pose,
             MultiBufferSource flush, int light) {
-        CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            // Chromatic carries no design PNG, so forArmorGlint's texture lookup returns null and the
-            // layer would drop with no warning. forChromaticArmorGlint is its depth twin: EQUAL +
-            // VIEW_OFFSET_Z_LAYERING, matching the armorCutoutNoCull the base armor draws through.
-            if (CustomGlint.isChromatic(layers[li])) {
-                RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, li);
-                if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(flush, crt));
-                continue;
-            }
-            int[] colors = layers[li].colors();
-            if (layers[li].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, li, buf, i);
-                    if (rt != null) list.add(flush.getBuffer(rt));
-                }
-            } else {
-                CustomGlintRenderer.fillPremul(buf, CustomGlintRenderer.computeAnimatedColor(glint, li));
-                RenderType rt = CustomGlintRenderer.forArmorGlint(glint, li, buf, 0);
-                if (rt != null) list.add(flush.getBuffer(rt));
-            }
-        }
-        if (list.isEmpty()) return;
-        VertexConsumer combined = list.size() == 1 ? list.get(0)
-                : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        model.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
+        EntityGlintRender.renderGlint(model, pose, light, flush, glint, CustomGlintRenderer.ARMOR);
     }
 }
