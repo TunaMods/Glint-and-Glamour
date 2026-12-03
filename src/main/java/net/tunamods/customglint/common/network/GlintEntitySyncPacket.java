@@ -9,11 +9,7 @@ import net.tunamods.customglint.common.client.EntityGlintClientInit;
 
 import java.util.function.Supplier;
 
-/**
- * S→C: pushes a LivingEntity's per-instance glint NBT (the inner {@code customglint} compound)
- * to tracking players. Empty tag clears the cache entry. Broadcast on start-tracking and after
- * any server-side mutation.
- */
+/** An empty glint tag clears the client's entry. */
 public class GlintEntitySyncPacket {
 
     private final int entityId;
@@ -30,7 +26,7 @@ public class GlintEntitySyncPacket {
     }
 
     public static GlintEntitySyncPacket decode(FriendlyByteBuf buf) {
-        return new GlintEntitySyncPacket(buf.readVarInt(), buf.readNbt()); // ctor substitutes an empty tag for null
+        return new GlintEntitySyncPacket(buf.readVarInt(), buf.readNbt());
     }
 
     public static void handle(GlintEntitySyncPacket pkt, Supplier<NetworkEvent.Context> ctx) {

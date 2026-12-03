@@ -171,7 +171,6 @@ public class GlintApplyPacket {
     // Shared Layer/color wire format. Used by the editor packets and the Glint Table print packet, so the
     // read/write pairs below must stay in lockstep.
 
-    /** Serializes a Layer[]: design, colors, speed, interpolate, scale, simultaneous, scrollDir, scrollOffset. */
     public static void writeLayers(FriendlyByteBuf buf, CustomGlint.Layer[] layers) {
         buf.writeVarInt(layers.length);
         for (CustomGlint.Layer l : layers) {
@@ -187,8 +186,8 @@ public class GlintApplyPacket {
         }
     }
 
-    /** Inverse of {@link #writeLayers}. Drains the full sent array but keeps at most {@code cap} layers, and
-     *  substitutes a sane default for any non-finite or non-positive float. Throws on a count past the cap. */
+    // Drains the whole sent array but keeps at most cap layers, drops a layer that couldn't be read back, and
+    // replaces a non-finite or non-positive float with a default. Throws on a count past MAX_WIRE_COUNT.
     public static CustomGlint.Layer[] readLayers(FriendlyByteBuf buf, int cap) {
         int n = buf.readVarInt();
         if (n < 0 || n > MAX_WIRE_COUNT) throw new DecoderException("Bad layer count: " + n);
@@ -219,14 +218,12 @@ public class GlintApplyPacket {
         return layers.toArray(new CustomGlint.Layer[0]);
     }
 
-    /** Writes a {@code writeVarInt(len) + len*writeInt} color array; the counterpart to {@link #readCappedColors}. */
     public static void writeColors(FriendlyByteBuf buf, int[] colors) {
         buf.writeVarInt(colors.length);
         for (int c : colors) buf.writeInt(c);
     }
 
-    /** Inverse of {@link #writeColors}. Drains the full sent length but keeps at most {@code cap} entries.
-     *  Throws on a count past the cap. */
+    // Drains the whole sent length but keeps at most cap entries. Throws on a count past MAX_WIRE_COUNT.
     public static int[] readCappedColors(FriendlyByteBuf buf, int cap) {
         int n = buf.readVarInt();
         if (n < 0 || n > MAX_WIRE_COUNT) throw new DecoderException("Bad color count: " + n);

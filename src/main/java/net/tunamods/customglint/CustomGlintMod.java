@@ -70,13 +70,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Full standalone mod entry. Registry content (items, creative tab, recipes, loot modifiers, blocks, block
- * entities, menus) lives in the {@code Mod*} holder classes under the matching module packages; see
- * {@link ModItems}, {@link ModCreativeTabs}, {@link ModRecipes}, {@link ModLootModifiers}, etc. This class
- * only wires their {@code register(bus)} hooks and owns the data-pack design reload/sync and the glint rule
- * events (load on server start, sync on join, drop rules).
- */
 @Mod(CustomGlintMod.MOD_ID)
 public class CustomGlintMod {
     public static final String MOD_ID = "customglint";
@@ -97,7 +90,6 @@ public class CustomGlintMod {
         ModBlockEntities.register(modEventBus);
         ModMenuTypes.register(modEventBus);
 
-        // Client-only: bind the Glint Table menu to its screen. Class-loaded on the client only.
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                 () -> () -> GlintTableClientInit.register(modEventBus));
 
@@ -113,10 +105,6 @@ public class CustomGlintMod {
         ImmersiveArmorsCompat.register();
         MekanismArmorCompat.register();
         ArtifactsCompat.register();
-
-        // Entity-glint sync (EntityGlintEvents, ApiNetworking, EntityGlintClientInit) is now
-        // registered by CustomGlintApiMod: the api jar ships with the full jar via jarJar, so
-        // those registrations always happen exactly once regardless of which jar a player has.
 
         MinecraftForge.EVENT_BUS.register(this);
         MinecraftForge.EVENT_BUS.addListener(this::registerCommands);
@@ -134,15 +122,10 @@ public class CustomGlintMod {
         if (n > 0) LOGGER.info("Loaded {} glint rule(s) from {}", n, GlintRules.file());
     }
 
-    /** DROP rules ({@code /glint rule drop}): glint the matching items a mob type drops. Runs after the mob's
-     *  loot table, so a LOOT rule on that table has already had its turn and is not overwritten. */
     private void onLivingDrops(LivingDropsEvent event) {
         GlintRules.applyDrops(event.getEntity().getType(), event.getDrops());
     }
 
-    /** Route Glint loot items straight into a Glint Bag the player is carrying, so a looting run doesn't fill
-     *  the main inventory. Anything the bags can't hold (full, or a bag is absent) falls through to vanilla
-     *  pickup. */
     private void onItemPickup(EntityItemPickupEvent event) {
         Player player = event.getEntity();
         if (player.level().isClientSide) return;
@@ -166,9 +149,9 @@ public class CustomGlintMod {
         }
 
         int inserted = before - remaining.getCount();
-        if (inserted <= 0) return; // no bag, or no room: let vanilla handle it
+        if (inserted <= 0) return;
 
-        player.take(itemEntity, inserted); // pickup animation + sound for the portion the bag took
+        player.take(itemEntity, inserted);
         if (remaining.isEmpty()) {
             itemEntity.discard();
             event.setCanceled(true);
@@ -188,11 +171,8 @@ public class CustomGlintMod {
         });
     }
 
-    /** Award the color/layer trim advancements when a crafting-table recipe (dye / merge / layer) yields a
-     *  qualifying Glint Trim. The Glint Table print fires the same triggers from {@code GlintTableMenu#print}. */
     private void onItemCrafted(PlayerEvent.ItemCraftedEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer sp)) return;
-        // A crafted Glint Bag gets the same Golden glow trim its creative/JEI icon shows.
         if (event.getCrafting().getItem() instanceof GlintBagItem) {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;

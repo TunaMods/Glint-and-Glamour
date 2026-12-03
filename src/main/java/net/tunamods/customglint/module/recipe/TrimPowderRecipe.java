@@ -17,10 +17,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/**
- * Recycle recipe: 4 Trim Powder + 2 Glowstone Dust → one fresh Glint Trim with a random design and no colors
- * (blank and stackable, like loot-dropped trims). The design is rolled in {@link #assemble}.
- */
+/** The design is rolled in assemble; the trim is blank and stackable, like a loot trim. */
 public class TrimPowderRecipe extends CustomRecipe {
 
     public static final SimpleCraftingRecipeSerializer<TrimPowderRecipe> SERIALIZER =
@@ -51,8 +48,7 @@ public class TrimPowderRecipe extends CustomRecipe {
     public ItemStack assemble(CraftingContainer pInv, RegistryAccess pRegistryAccess) {
         RandomSource random = RandomSource.create();
         ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-        // Random design only, always blank (no colors), matching how loot trims drop, so recycled trims stay
-        // stackable. designFromName handles the vanilla/chromatic sentinels the same way the loot modifier does.
+        // designFromName handles the vanilla and chromatic sentinels, as the loot modifier does.
         String name = GlintTrimItem.PATTERNS.get(random.nextInt(GlintTrimItem.PATTERNS.size()));
         GlintTrimItem.setPattern(trim, CustomGlint.designFromName(name));
         return trim;

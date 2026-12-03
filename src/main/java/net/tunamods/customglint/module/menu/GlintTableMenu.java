@@ -53,15 +53,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /**
- * Container for the Glint Table. The slots mirror every item the trim-modifying recipes consume (dye→color,
- * redstone→speed, slime→scale, glass→opacity, glowstone→glow, name tag→name, a second trim→merge or layer,
- * tears→mode + layers, rainbow dye→custom-hex color). See the SLOT_* constants for the index→role mapping;
- * slots are added in container-index order so {@code menu.slots.get(i) == container slot i}.
- *
- * <p>The menu itself is built on both sides, but every method that mutates state (print, printGlow, the
- * library deposit/withdraw helpers) returns immediately unless the player is a {@link ServerPlayer}. The two
- * {@code show*Dye} flags are the one piece of client-only state: the screen sets them to hide the conditional
- * dye slots, and the server keeps those slots active regardless.
+ * Slots are added in container-index order, so menu.slots.get(i) is container slot i. Built on both sides, but every
+ * method that changes state returns at once unless the player is a ServerPlayer. The show*Dye flags are client-only:
+ * the screen hides the conditional dye slots, and the server keeps them active.
  */
 public class GlintTableMenu extends AbstractContainerMenu {
 
@@ -75,24 +69,23 @@ public class GlintTableMenu extends AbstractContainerMenu {
     public static final int SLOT_TEAR      = 7;
     public static final int SLOT_DYE_START = 8;
     public static final int SLOT_NAME_DYE  = SLOT_DYE_START + 16; // 24, name-color dye (shown when Name)
-    public static final int SLOT_GLOW_DYE  = SLOT_NAME_DYE + 1;   // 25, glow-color dye (shown when Glow + manual)
+    public static final int SLOT_GLOW_DYE  = SLOT_NAME_DYE + 1;   // 25, retired glow-color dye: never shown, kept so the indices after it stay put
     public static final int SLOT_LAYER_TEAR = SLOT_GLOW_DYE + 1;  // 26, layer tears (one per extra layer)
     public static final int SLOT_TEAR_SEQ  = SLOT_LAYER_TEAR + 1; // 27, sequential tear (beside SLOT_TEAR, the simultaneous one)
     public static final int SLOT_RAINBOW_DYE = SLOT_TEAR_SEQ + 1; // 28, rainbow dye (17th dye-bar slot, enables custom-hex colors)
 
-    /** Marks a custom-hex colour inside a print packet's shard array ({@code CUSTOM_FLAG | rgb}); costs one
-     *  rainbow dye. Mirrors the screen's encoding. */
+    // A custom-hex colour in a print packet's shard array is CUSTOM_FLAG | rgb, as the screen encodes it.
     private static final int CUSTOM_FLAG = 0x40000000;
 
-    public static final int TABLE_SIZE = SLOT_RAINBOW_DYE + 1;   // 29
+    public static final int TABLE_SIZE = SLOT_RAINBOW_DYE + 1;
 
-    /** Stack cap for every table slot except the name tag (a boolean gate, capped at 1). */
+    // Every slot but the name tag, which is capped at 1.
     private static final int SLOT_MAX = 64;
 
-    private static final int INV_START = TABLE_SIZE;          // 29
-    private static final int INV_END   = TABLE_SIZE + 36;     // 65
+    private static final int INV_START = TABLE_SIZE;
+    private static final int INV_END   = TABLE_SIZE + 36;
 
-    /** Per-player library caps (stored designs, printed trims); keeps the synced lists and their NBT bounded. */
+    // Keep the synced lists and their NBT bounded.
     private static final int MAX_STORED_DESIGNS = 128;
     private static final int MAX_PRINTED_TRIMS  = 128;
 
@@ -110,7 +103,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
     private final ContainerLevelAccess access;
     private final Player player;
 
-    /** Client constructor: a transient container; the server syncs the real contents into it. */
+    // Client side: a stand-in container the server syncs the real contents into.
     public GlintTableMenu(int containerId, Inventory inventory, FriendlyByteBuf extraData) {
         this(containerId, inventory, new SimpleContainer(TABLE_SIZE) {
             @Override
@@ -130,7 +123,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         // into a library deposit + ghost preview, so these slots never hold a real item and it can't get stuck
         // where it couldn't be pulled back out. They still exist for layout (the ghost draws over them).
         addSlot(new FilteredSlot(container, SLOT_TRIM,      136, 19,  s -> false,                      SLOT_MAX));
-        // Speed costs redstone, scale costs slime: one loose item per ± step, capped at a 64 stack.
         addSlot(new FilteredSlot(container, SLOT_SLIME,     90,  154, s -> s.is(Items.SLIME_BALL), SLOT_MAX));
         addSlot(new FilteredSlot(container, SLOT_REDSTONE,  18,  154, s -> s.is(Items.REDSTONE),   SLOT_MAX));
         addSlot(new FilteredSlot(container, SLOT_GLASS,     54,  154, s -> s.is(Items.GLASS),           SLOT_MAX));
@@ -162,13 +154,10 @@ public class GlintTableMenu extends AbstractContainerMenu {
             List<ItemStack> printed = new ArrayList<>();
             for (ItemStack s : GlintTablePlayerData.printedTrims(sp)) if (!s.isEmpty()) printed.add(s);
             syncPrinted(sp, printed);
-            // On a dedicated server, push the shared blueprint trims so the client can list them alongside its
-            // own personal ones. The integrated (single-player) server skips this: the client's local config
-            // scan already covers the very same directory, so syncing would just duplicate every entry.
+            // Single-player skips this: the client's own config scan reads the same directory.
             if (sp.level().getServer().isDedicatedServer())
                 ServerBlueprints.syncTo(sp);
-            // Re-check the design-collection advancements on open so a player who already owns designs from
-            // before this feature existed (or via another path) still earns them.
+            // So designs owned through another path still earn the collection advancements.
             checkDesignAdvancements(sp);
         }
     }
@@ -177,8 +166,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> sp), packet);
     }
 
-    /** Mirrors the player's whole printed-trim library to their client. The packet keeps its own copy, so the
-     *  caller can keep mutating the list it passed in. */
+    // The packet keeps its own copy, so the caller can go on changing the list.
     private static void syncPrinted(ServerPlayer sp, List<ItemStack> printed) {
         sendTo(sp, new GlintPrintedSyncPacket(new ArrayList<>(printed)));
     }
@@ -200,14 +188,10 @@ public class GlintTableMenu extends AbstractContainerMenu {
             addSlot(new Slot(inv, col, x + col * 18, y + 58));
     }
 
-    // Import lock (NBT flag)
-    // Forge 1.20.1 has no DataComponent for this: a printed-library trim imported from a config file but not
-    // yet crafted carries this NBT flag. It renders dimmed in the right grid and can't be withdrawn until the
-    // player prints a matching trim, which clears the flag. Present = locked; absent = a normal owned trim.
+    // An imported trim not crafted yet. It draws dimmed and can't be withdrawn until the player prints a match, which
+    // clears it.
     private static final String IMPORT_LOCKED_TAG = "cg_import_locked";
 
-    /** True when a printed-library entry is a not-yet-crafted import (dimmed, non-withdrawable). Public so the
-     *  screen can dim / gate the same entries it receives in the printed-sync mirror. */
     public static boolean isImportLocked(ItemStack stack) {
         return stack.hasTag() && stack.getTag().getBoolean(IMPORT_LOCKED_TAG);
     }
@@ -220,7 +204,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (stack.hasTag()) stack.getTag().remove(IMPORT_LOCKED_TAG);
     }
 
-    /** A "painted" trim (color applied) lives in the printed library; an empty trim goes to the palette. */
+    // A painted trim goes to the printed library, an empty one to the design palette.
     private static boolean isPainted(ItemStack stack) {
         if (stack.getItem() instanceof GlintTrimItem) {
             return GlintTrimItem.getColors(stack).length > 0 || GlintTrimItem.isGlowing(stack);
@@ -231,8 +215,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return false;
     }
 
-    /** Base design names (the built-in {@link CustomGlint#PATTERNS}), the pool the collection advancements
-     *  count against. Data-pack designs don't count toward "base" totals. */
+    // Data-pack designs don't count toward the collection advancements.
     private static Set<String> baseDesignNames() {
         Set<String> set = new HashSet<>();
         for (ResourceLocation d : CustomGlint.PATTERNS)
@@ -240,8 +223,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return set;
     }
 
-    /** Fire the design-collection advancements with the player's current count of BASE designs owned. Called
-     *  after any change to the stored-design set (and on table open). Advancements are idempotent. */
+    // After any change to the stored designs, and on table open.
     public static void checkDesignAdvancements(ServerPlayer sp) {
         Set<String> base = baseDesignNames();
         int collected = 0;
@@ -261,7 +243,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         String sig = trimSignature(trim);
 
-        // First pass: unlock a matching import if one is dimmed in the library.
         List<ItemStack> cleaned = new ArrayList<>();
         boolean unlocked = false;
         for (ItemStack s : list) {
@@ -282,7 +263,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
             return true;
         }
 
-        for (ItemStack s : cleaned) if (ItemStack.isSameItemSameTags(s, trim)) return false; // already have this config
+        for (ItemStack s : cleaned) if (ItemStack.isSameItemSameTags(s, trim)) return false;
         if (cleaned.size() >= MAX_PRINTED_TRIMS) return false;
         ItemStack one = trim.copy();
         one.setCount(1);
@@ -293,8 +274,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return true;
     }
 
-    /** Real (unlocked) trims always take priority: drop any import-locked ghost whose signature matches a real
-     *  entry, so the two never coexist as a duplicate. Returns the same list when nothing changed. */
+    // Drops any import-locked ghost a real trim matches. Returns the same list when nothing changed.
     private static List<ItemStack> consolidateGhosts(List<ItemStack> list) {
         Set<String> real = new HashSet<>();
         for (ItemStack s : list) if (!s.isEmpty() && !isImportLocked(s)) real.add(trimSignature(s));
@@ -308,16 +288,14 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return changed ? out : list;
     }
 
-    /** Consolidate the player's printed library in place (drop ghosts shadowed by a real trim) and persist it. */
     private static void consolidatePrintedLibrary(ServerPlayer sp) {
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         List<ItemStack> cleaned = consolidateGhosts(list);
         if (cleaned != list) GlintTablePlayerData.setPrintedTrims(sp, cleaned);
     }
 
-    /** A trim's identity for import matching: its glint layers (design + colors + timing/flags, seed excluded
-     *  so a rolled chromatic seed doesn't block the match) plus the glow flag and glow colors. The custom name
-     *  is intentionally left out: reproducing the glint and glow is enough to "craft" an import. */
+    // Leaves out the seed, which a rolled chromatic would never match, and the custom name: matching the glint
+    // and glow is enough to craft an import.
     private static String trimSignature(ItemStack stack) {
         StringBuilder sb = new StringBuilder();
         CustomGlint.Data d = CustomGlint.read(stack);
@@ -339,12 +317,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return sb.toString();
     }
 
-    /**
-     * Import a premade trim from a config file (sent by the client's Import list): rebuild it and drop it into
-     * the printed library as a LOCKED (dimmed, non-withdrawable) entry. The lock clears only when the player
-     * prints a matching trim, so importing hands out a build target, not a free finished trim. No-op if an
-     * identical trim is already in the library.
-     */
+    // From the client's Import list. The trim goes into the printed library locked and unlocks only when the
+    // player prints a match, so an import is a build target.
     public void importTrim(CustomGlint.Layer[] layers, boolean glowing, int[] glowColors, String name, int nameColor) {
         if (!(player instanceof ServerPlayer sp)) return;
         if (layers.length == 0) return;
@@ -365,15 +339,14 @@ public class GlintTableMenu extends AbstractContainerMenu {
         storePrintedImport(sp, trim);
     }
 
-    /** Adds an imported trim to the printed library as a locked (dimmed) entry, deduped by signature so a trim
-     *  the player already owns or already imported isn't added again. Capped with the library. */
+    // Deduped by signature, so a trim the player owns or already imported isn't added again.
     private static boolean storePrintedImport(ServerPlayer sp, ItemStack trim) {
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         String sig = trimSignature(trim);
         List<ItemStack> updated = new ArrayList<>();
         for (ItemStack s : list) {
             if (s.isEmpty()) continue;
-            if (trimSignature(s).equals(sig)) return false; // already imported or already owned
+            if (trimSignature(s).equals(sig)) return false;
             updated.add(s);
         }
         if (updated.size() >= MAX_PRINTED_TRIMS) return false;
@@ -386,8 +359,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return true;
     }
 
-    /** Clamps client-supplied extra layers (NaN/Infinity speed/scale/offset → defaults, &gt;8 colors truncated)
-     *  so a crafted print packet can't persist garbage into the broadcast trim. */
+    // A crafted print packet can't persist NaN, infinite or out-of-range values, or more than 8 colours.
     private static CustomGlint.Layer[] sanitizeLayers(CustomGlint.Layer[] in) {
         if (in == null) return new CustomGlint.Layer[0];
         CustomGlint.Layer[] out = new CustomGlint.Layer[in.length];
@@ -504,7 +476,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
             trim.setHoverName(GlintTrimItem.coloredName(name, rgb));
         }
         // Final active-layer Data write carrying the chosen interpolation (and simultaneous when a tear is
-        // present). Written LAST: setGlowing/setPattern reset interpolate/simultaneous.
+        // present). Written last: setGlowing/setPattern reset interpolate/simultaneous.
         CustomGlint.write(trim, design, GlintTrimItem.getColors(trim), safeSpeed, interpolate, safeScale,
                 simultaneous && activeMulti, GlintTrimItem.getScrollDir(trim), GlintTrimItem.getScrollOffset(trim));
 
@@ -545,10 +517,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
     }
 
     /**
-     * Print a Glow Trim: a glow-only trim carries no glint design, layers, speed/scale or opacity, just its
-     * glow colours. The colours come from the selected dye shards (one dye per shade, one rainbow dye per
-     * custom colour, exactly like the glint print), the dyes are consumed, and the finished Glow Trim is given
-     * to the player + stored in the printed library. No-op on validation fail.
+     * Print a Glow Trim: glow colours only, from the selected shards, charged the way a glint print charges
+     * them. No-op when validation fails.
      */
     public void printGlow(int[][] shardDyes, float speed, boolean interpolate, boolean named, String name, int nameHex) {
         if (!(player instanceof ServerPlayer sp)) return;
@@ -570,15 +540,14 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (named && !name.isEmpty() && container.getItem(SLOT_NAMETAG).isEmpty()) return;
 
         ItemStack trim = new ItemStack(ModItems.GLOW_TRIM.get());
-        for (int c : colors) GlowTrimItem.addColor(trim, c); // stores under COLORS_TAG + writes the glow preview
+        for (int c : colors) GlowTrimItem.addColor(trim, c);
         CustomGlint.setGlowing(trim, true);
-        CustomGlint.setGlowAnim(trim, safeSpeed, interpolate); // speed + interpolation drive the glow cycle
+        CustomGlint.setGlowAnim(trim, safeSpeed, interpolate);
         if (named && !name.isEmpty()) {
             int rgb = nameColor >= 0 ? nameColor : 0xFFFFFF;
             trim.setHoverName(GlintTrimItem.coloredName(name, rgb));
         }
 
-        // Consume the cost.
         if (redCost > 0) container.removeItem(SLOT_REDSTONE, redCost);
         for (int i = 0; i < DYE_ITEMS.length; i++) if (dyeUsed[i] > 0) container.removeItem(SLOT_DYE_START + i, dyeUsed[i]);
         if (rainbowNeeded > 0) container.removeItem(SLOT_RAINBOW_DYE, rainbowNeeded);
@@ -589,7 +558,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         storePrinted(sp, trim);
     }
 
-    /** Storage-library name for a trim stack (a Glint design name, or the Glow Trim sentinel), or null. */
+    // A Glint design name, the Glow Trim key, or null.
     private static String designName(ItemStack stack) {
         if (stack.getItem() instanceof GlowTrimItem) return GlowTrimItem.STORAGE_KEY;
         ResourceLocation pattern = GlintTrimItem.getPattern(stack);
@@ -648,8 +617,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return !player.level().isClientSide();
     }
 
-    /** Right-click on a dye slot is reserved for the screen's color-selection gesture, so block its
-     *  pickup/place at the menu level (runs on both sides). Left-click and shift still behave normally. */
+    // Right-click on a dye slot is the screen's colour pick, so the menu blocks its pickup on both sides.
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player clicker) {
         if (clickType == ClickType.PICKUP && button == 1
@@ -693,8 +661,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return rainbowSoFar;
     }
 
-    /** True when a shard resolves through the single custom-hex entry (costs a rainbow dye) rather than an
-     *  average of vanilla dye slots. */
     private static boolean isRainbowShard(int[] shard) {
         return shard.length == 1 && (shard[0] & CUSTOM_FLAG) != 0;
     }
@@ -739,7 +705,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return new int[0];
     }
 
-    /** Drag-in deposit (server): the cursor-held trim is dropped onto a scrollable grid. */
     public void depositCarried() {
         if (!(player instanceof ServerPlayer sp)) return;
         ItemStack carried = getCarried();
@@ -822,12 +787,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         depositBagMaterials(sp, handler);
     }
 
-    /**
-     * Move the bag's table materials (dyes, redstone, slime, glass, glowstone, name tag, tears, rainbow dye)
-     * into the player's Glint Table slots, so shift-right-clicking the table also stocks it. Trims are handled
-     * by the library deposit above and skipped here. Each material fills its own slot up to the slot's cap; the
-     * remainder stays in the bag.
-     */
+    // Each material fills its own slot up to the cap; the rest stays in the bag.
     private static void depositBagMaterials(ServerPlayer sp, IItemHandler handler) {
         SimpleContainer table = new SimpleContainer(TABLE_SIZE);
         GlintTablePlayerData.loadContents(sp, table);
@@ -840,7 +800,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
             int slot = targets[0];
             int cap = slot == SLOT_NAMETAG ? 1 : SLOT_MAX;
             ItemStack cur = table.getItem(slot);
-            if (!cur.isEmpty() && !ItemStack.isSameItemSameTags(cur, s)) continue; // occupied by something else
+            if (!cur.isEmpty() && !ItemStack.isSameItemSameTags(cur, s)) continue;
             int space = cap - cur.getCount();
             if (space <= 0) continue;
             ItemStack pulled = handler.extractItem(i, Math.min(space, s.getCount()), false);
@@ -856,14 +816,13 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (changed) GlintTablePlayerData.saveContents(sp, table);
     }
 
-    /** Withdraw (server): shift-click a trim in the printed library pulls one copy into the player's inventory. */
     public void withdrawPrinted(int index) {
         if (!(player instanceof ServerPlayer sp)) return;
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         if (index < 0 || index >= list.size()) return;
         ItemStack trim = list.get(index);
         if (trim.isEmpty()) return;
-        if (isImportLocked(trim)) return; // an imported trim stays in the library until it's actually crafted
+        if (isImportLocked(trim)) return;
         ItemStack one = trim.copy();
         one.setCount(1);
         if (!sp.addItem(one)) return;
@@ -873,7 +832,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         syncPrinted(sp, updated);
     }
 
-    /** The printed library minus the entry at {@code index}, dropping any empties. */
     private static List<ItemStack> removeAt(List<ItemStack> list, int index) {
         List<ItemStack> updated = new ArrayList<>();
         for (int i = 0; i < list.size(); i++) {
@@ -884,31 +842,26 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return updated;
     }
 
-    /** Delete (server): shift-click a still-locked imported trim in the printed library removes it outright.
-     *  Only import-locked (un-crafted) entries can be deleted this way; a real printed trim is withdrawn. */
     public void deletePrinted(int index) {
         if (!(player instanceof ServerPlayer sp)) return;
         List<ItemStack> list = GlintTablePlayerData.printedTrims(sp);
         if (index < 0 || index >= list.size()) return;
         ItemStack trim = list.get(index);
-        if (trim.isEmpty() || !isImportLocked(trim)) return; // only imported, un-crafted entries are deletable
+        if (trim.isEmpty() || !isImportLocked(trim)) return;
 
         List<ItemStack> updated = removeAt(list, index);
         GlintTablePlayerData.setPrintedTrims(sp, updated);
         syncPrinted(sp, updated);
     }
 
-    /** Delete (server): an op removes one of the server's shared blueprint trims. Requires op permission on a
-     *  dedicated server; deletes the matching config file and re-syncs the shared list to the player. */
     public void deleteServerBlueprint(ServerPlayer sp, String name) {
         if (!sp.level().getServer().isDedicatedServer()) return; // single-player uses the client store
-        if (!sp.hasPermissions(2)) return; // ops only (level 2)
+        if (!sp.hasPermissions(2)) return;
         if (!ServerBlueprints.safeName(name)) return;
         ServerBlueprints.delete(name);
         ServerBlueprints.syncTo(sp);
     }
 
-    /** Give the player a free blank trim of a palette design (shift-click in the left grid). */
     public void giveDesignCopy(String name) {
         if (!(player instanceof ServerPlayer sp)) return;
         // The left palette is built from the player's stored designs, so only hand out a design they've
@@ -991,7 +944,6 @@ public class GlintTableMenu extends AbstractContainerMenu {
         }
     }
 
-    /** Slot that only accepts items matching a predicate and caps its own stack size. */
     private static final class FilteredSlot extends Slot {
         private final Predicate<ItemStack> filter;
         private final int max;

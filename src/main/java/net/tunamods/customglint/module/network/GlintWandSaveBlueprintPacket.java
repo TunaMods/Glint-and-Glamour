@@ -36,7 +36,6 @@ public class GlintWandSaveBlueprintPacket {
 
     public static void handle(GlintWandSaveBlueprintPacket pkt, Supplier<NetworkEvent.Context> ctx) {
         NetHandlers.withSender(ctx, sp -> {
-            // Holding a wand is the only gate, so enforce it server-side.
             if (!GlintWandItem.isHeld(sp)) return;
             if (pkt.json == null || pkt.json.length() > MAX_JSON) return;
             if (ServerBlueprints.count() >= ServerBlueprints.MAX_BLUEPRINTS) return;
@@ -49,7 +48,7 @@ public class GlintWandSaveBlueprintPacket {
                 Gson gson = new GsonBuilder().setPrettyPrinting().create();
                 clean = gson.toJson(obj);
             } catch (Exception e) {
-                return; // malformed: ignore
+                return;
             }
             ServerBlueprints.saveUnique(pkt.baseName, clean);
             ServerBlueprints.syncTo(sp);

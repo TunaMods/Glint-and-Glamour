@@ -16,11 +16,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
 import net.tunamods.customglint.module.menu.GlintTablePlayerData;
 
-/**
- * Menu provider for the Glint Table. The table's contents (trims, dyes, modifiers) are stored per player via
- * {@link GlintTablePlayerData} (the player's persistentData), so every table a player opens shows the same
- * materials and in-progress build. The block holds no items of its own.
- */
+/** The table holds no items: its contents are per player (GlintTablePlayerData). */
 public class GlintTableBlockEntity extends BlockEntity implements MenuProvider {
 
     private static final Component TITLE = Component.translatable("container.customglint.glint_table");

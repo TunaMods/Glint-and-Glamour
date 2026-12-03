@@ -7,11 +7,6 @@ import net.tunamods.customglint.common.CustomGlint;
 
 import java.util.Locale;
 
-/**
- * A Glint Table skin: a background PNG plus a small palette for the elements the screen draws over it
- * (buttons, the scrolling grid cells, selection rings, labels). The window, recesses and fixed slot wells
- * are part of the PNG; the palette only colours what isn't in the image.
- */
 class GlintTableSkin extends SkinBase {
 
     // Palette for the code-drawn overlays beyond the shared frame colors (copied into the screen by applySkin).
@@ -25,22 +20,18 @@ class GlintTableSkin extends SkinBase {
         super(name);
     }
 
-    /** A sunken 18×18 slot well at (sx, sy). */
     void slotWell(GuiGraphics g, int sx, int sy) {
         g.fill(sx, sy, sx + 18, sy + 18, guiLight);
         g.fill(sx, sy, sx + 17, sy + 17, slotDark);
         g.fill(sx + 1, sy + 1, sx + 17, sy + 17, slotFace);
     }
 
-    /** A 1px sunken bevel over a square cell (frames the layer / color shards). */
     void shardBevel(GuiGraphics g, int x, int y, int s) {
         g.fill(x, y, x + s, y + 1, slotDark);
         g.fill(x, y, x + 1, y + s, slotDark);
         g.fill(x, y + s - 1, x + s, y + s, guiLight);
         g.fill(x + s - 1, y, x + s, y + s, guiLight);
     }
-
-    // Skins
 
     static final GlintTableSkin DEFAULT = new GlintTableSkin("Default");
     static final GlintTableSkin DARK = new GlintTableSkin("Dark");

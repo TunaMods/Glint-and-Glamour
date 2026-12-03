@@ -18,17 +18,13 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Glow Trim: applies a colored outline glow only (no glint design).
- * Stores its own colors in the standard COLORS_TAG. When applied via smithing, writes
- * {@code glowColors} + {@code glowing=true} to the target item via CustomGlint.setGlowColors.
- * Mirrors GlintTrimItem's color handling: dye to add, merge to combine, capped at
- * {@link CustomGlint#MAX_COLORS_PER_LAYER} colors.
+ * Carries outline glow colours only, no glint design. Smithing puts them on the target as its glow. Dyed and
+ * merged like a Glint Trim, up to {@link CustomGlint#MAX_COLORS_PER_LAYER} colours.
  */
 public class GlowTrimItem extends Item {
     public static final String COLORS_TAG = "colors";
 
-    /** Library key for the Glint Table's design palette: a Glow Trim has no glint pattern, so it stores
-     *  under this sentinel name instead of a design name. */
+    // The Glint Table's design library stores a Glow Trim under this name, since it has no design.
     public static final String STORAGE_KEY = "glow_trim";
 
     public GlowTrimItem(Properties pProperties) {
@@ -59,7 +55,6 @@ public class GlowTrimItem extends Item {
         return result;
     }
 
-    /** Writes glowColors + glowing=true onto the trim itself so it previews as a glowing item. */
     private static void applyPreview(ItemStack stack, int[] colors) {
         if (colors.length == 0) return;
         CustomGlint.setGlowColors(stack, colors);

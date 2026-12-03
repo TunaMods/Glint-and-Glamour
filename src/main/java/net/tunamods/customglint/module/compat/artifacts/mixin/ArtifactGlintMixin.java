@@ -12,15 +12,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only Artifacts compat. Every {@code ArtifactRenderer} draws its worn model through
- * {@code ItemRenderer.getFoilBuffer}. We arm {@link ArtifactGlint} for the span of one
- * {@code ArtifactRenderer.render} so {@code FoilBufferMixin} fans the glint onto that method's return
- * only for artifacts, then flush the recorded glow silhouette at RETURN.
- *
- * The four base renderers (generic, belt, boot, glove) declare the {@code render} entry; the glowing
- * variants extend them and inherit it, so targeting the four bases covers every artifact. {@code getModel}
- * and per-hand glove handling differ per renderer, but wrapping the shared foil buffer sidesteps that.
- * Whatever geometry is drawn is fanned. {@code remap = false}: the targets are Artifacts-owned.
+ * The four base renderers declare render and the glowing variants inherit it, so these four cover every artifact.
+ * Wrapping the shared foil buffer sidesteps each one's getModel and per-hand glove handling.
  */
 @Pseudo
 @Mixin(targets = {

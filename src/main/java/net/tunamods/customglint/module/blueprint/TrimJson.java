@@ -139,7 +139,6 @@ public record TrimJson(CustomGlint.Layer[] layers, boolean glowing, int[] glowCo
         return (int) Long.parseLong(e.getAsString().replace("0x", ""), 16);
     }
 
-    // Cut to the per-layer colour cap, the same cap every other decode path enforces.
     private static int[] hexArray(JsonArray arr) {
         int[] out = new int[Math.min(arr.size(), CustomGlint.MAX_COLORS_PER_LAYER)];
         for (int i = 0; i < out.length; i++) out[i] = hex(arr.get(i));

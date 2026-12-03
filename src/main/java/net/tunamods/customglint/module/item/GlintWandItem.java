@@ -22,7 +22,7 @@ public class GlintWandItem extends Item {
         super(props);
     }
 
-    /** True if the player is holding a wand in either hand. Server-side gate for the wand editor's C→S packets. */
+    // The server's gate for the wand editor's packets.
     public static boolean isHeld(Player player) {
         return player.getMainHandItem().getItem() instanceof GlintWandItem
                 || player.getOffhandItem().getItem() instanceof GlintWandItem;

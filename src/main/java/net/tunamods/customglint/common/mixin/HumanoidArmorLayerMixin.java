@@ -131,15 +131,13 @@ public class HumanoidArmorLayerMixin {
             }
         }
 
-        // Glow outline: re-render the resolved armor model into the glow mask, traced against the real armor
-        // texture (Forge's getArmorResource covers modded armor). Shares the wearer's outline id (identity =
-        // entity), so body + every armor piece compose as ONE ring. CAT_ARMOR picks the armor ring thickness.
+        // Keyed on the wearer, so the body and every armor piece form one ring.
         if (glowing) {
             ResourceLocation tex = null;
             try {
                 tex = ((HumanoidArmorLayer<?, ?, ?>) layer).getArmorResource(entity, stack, slot, null);
             } catch (Throwable ignored) {
-                // Non-standard layer / renamed Forge hook → skip the glow outline rather than crash.
+                // A non-standard layer or a renamed Forge hook skips the glow outline rather than crash.
             }
             if (tex != null) {
                 EntityGlintRender.captureModelSilhouette(entity, rendererModel, tex, poseStack, packedLight,

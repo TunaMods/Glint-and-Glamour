@@ -70,13 +70,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     private GlowOutlineRenderer() { super("", () -> {}, () -> {}); }
 
-    // Outline categories + per-object id keys
-    // key = (category << 5) | id : top 2 bits = category, low 5 = a running 1..31 id. Stamped into the
+    // The mask key is (category << 5) | id: top 2 bits = category, low 5 = an id 1..31. Stamped into the
     // silhouette vertex-colour alpha so the composite keeps each object's ring separate and picks a
-    // per-category thickness (see glow_composite.fsh THICKNESS[]).
+    // per-category thickness (see glow_composite.fsh THICKNESS[]). The id is chosen per drain (assignMaskIds).
     public static final int CAT_ENTITY = 0, CAT_ARMOR = 1, CAT_ITEM = 2, CAT_HELD_FP = 3;
 
-    // Per-category ring thickness in texels. MUST mirror glow_composite.fsh THICKNESS[]. Times an object's
+    // Per-category ring thickness in texels. Must mirror glow_composite.fsh THICKNESS[]. Times an object's
     // distance scale it gives that object's composite kernel radius and scissor pad.
     private static final int[] CAT_THICKNESS = { 4, 4, 3, 7 };
 
@@ -201,7 +200,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         rtTextureCache.clear();
     }
 
-    // Silhouette RenderType
     // NEW_ENTITY so putBulkData writes naturally; the silhouette shader reads only Position/Color/UV0.
     // NO_CULL solid union, LEQUAL depth (front-most fragment wins), no blend; occlusion is done in-shader
     // against the scene depth (Sampler1, bound by the drain just before the flush). The shader
@@ -210,11 +208,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return buildSilhouetteRT(name, tex, VertexFormat.Mode.QUADS);
     }
 
-    // Mode-parameterised variant. Epic Fight (and any renderer that draws through a TRIANGLES-mode
-    // RenderType) pushes a triangle-list vertex stream; replaying that stream through a QUADS buffer
-    // scrambles the topology, so its silhouette is traced through a TRIANGLES-mode RT instead. The
-    // silhouette shader reads only Position/Color/UV0, so the primitive mode is the only thing that
-    // has to match the captured stream.
+    // mode has to match the captured stream: Epic Fight's triangle lists replayed through a QUADS buffer scramble.
     private static RenderType buildSilhouetteRT(String name, ResourceLocation tex, VertexFormat.Mode mode) {
         return RenderType.create(
                 name,
@@ -293,7 +287,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 }
             }
         } catch (Throwable ignored) {
-            // Non-composite RT or renamed field → fall back to the white-fill hull.
+            // A non-composite RT or a renamed field falls back to the white-fill hull.
         }
         return WHITE_TEXTURE;
     }
@@ -301,7 +295,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final BufferBuilder MASK_BUILDER = new BufferBuilder(4096);
     private static final MultiBufferSource.BufferSource MASK_BUFFERS = MultiBufferSource.immediate(MASK_BUILDER);
 
-    // Composite scissor / distance thinning
     // Slack px added beyond the ring reach when padding a projected box, so rounding the float bounds to
     // whole pixels can never clip the outermost ring texel.
     private static final int SCISSOR_MARGIN = 3;
@@ -315,8 +308,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // per drawn vertex (stable across the near plane, unlike projecting synthetic AABB corners).
     private static final float[] screenBox = new float[4]; // minX,minY,maxX,maxY
 
-    // {@code prio} layers worn pieces over the body within the far→near order (unused in world/GUI here,
-    // kept for parity); {@code snap} is the per-object ring reach in framebuffer texels. snap=1.0 for world
+    // {@code snap} is the per-object ring reach in framebuffer texels. snap=1.0 for world
     // (per-pixel dilation); for GUI icons it is the icon's ring reach so the composite dilates in icon-pixel
     // steps and the ring matches the pixel-art icon instead of a screen-pixel-smooth edge.
     // {@code thickness} = the widest category thickness among the box's silhouettes (world only, 0 in the
@@ -331,9 +323,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final float REF_DIST = 4.0f;   // blocks
     private static final float MIN_SCALE = 0.40f;
 
-    // GUI ring thickness as a FRACTION of an icon (1/16) pixel, matching the reference GUI outline THICKNESS.
+    // GUI ring thickness as a fraction of an icon (1/16) pixel, matching the reference GUI outline THICKNESS.
     // The composite reach is this * the icon's on-screen pixel size, in framebuffer texels, so the ring reads
-    // as a thin ~1px line rather than a full blocky icon-pixel.
+    // as a thin line about 1 px wide rather than a full blocky icon-pixel.
     private static final float GUI_RING_ITEM_PIXELS = 0.6f;
 
     private static void resetCamBox() {
@@ -360,8 +352,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static float computeScale(float dist) {
         return Math.max(MIN_SCALE, Math.min(1.0f, REF_DIST / Math.max(dist, 0.001f)));
     }
-
-    // Capture queue
 
     // {@code anchor} = the GUI-space slot centre + size (the {@code cg_guiAnchor} tuple); null for
     // world / first-person jobs (they scissor by silhouette bounds, not a slot).
@@ -589,20 +579,18 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final Matrix4f HELD_FP_PROJ = new Matrix4f();
     private static boolean heldFpProjValid = false;
 
-    /** Capture the projection a first-person held item is drawn under: the live one, read inside the hand pass.
-     *
-     *  <p>TRIED: preferring the shader mod's captured gbuffer projection here when a pack is active, on the
-     *  theory that the pack rasterizes the hand under its own matrix rather than the vanilla hand-FOV one the
-     *  RenderSystem still holds. It is wrong. Once the mask is drawn through the same matrix the boxes are
-     *  measured with, that choice puts the entire ring visibly down-left of the item under Bliss, while the live
-     *  matrix lands it on the item. The hand rasterizes under the live projection; keep reading it. */
+    // Capture the projection a first-person held item is drawn under: the live one, read inside the hand pass.
+    //
+    // TRIED: preferring the shader mod's captured gbuffer projection here when a pack is active, on the
+    // theory that the pack rasterizes the hand under its own matrix rather than the vanilla hand-FOV one the
+    // RenderSystem still holds. It is wrong. Once the mask is drawn through the same matrix the boxes are
+    // measured with, that choice puts the entire ring visibly down-left of the item under Bliss, while the live
+    // matrix lands it on the item. The hand rasterizes under the live projection; keep reading it.
     public static void snapshotHeldFpProjection() {
         HELD_FP_PROJ.set(RenderSystem.getProjectionMatrix());
         heldFpProjValid = true;
     }
 
-    /** Drain first-person held-item outlines at the RETURN of {@code renderItemInHand}, replaying the
-     *  hand-FOV projection snapshotted when the item was drawn (see {@link #snapshotHeldFpProjection()}). */
     public static void drainHeldFp() { guarded("drainHeldFp", GlowOutlineRenderer::drainHeldFpUnguarded); }
 
     private static void drainHeldFpUnguarded() {
@@ -610,23 +598,15 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         heldFpProjValid = false;
     }
 
-    // Shader-pack (Oculus/Iris) deferred world drain
-    // Snapshot of the live world projection taken at AFTER_WEATHER (which fires every frame BEFORE Iris's
-    // end-of-renderLevel composite). Under a pack the world drain runs at renderLevel RETURN, past which the
-    // live projection has moved to GUI ortho, so the deferred drain replays this snapshot instead.
+    // Taken at AFTER_WEATHER for the pack drain at renderLevel RETURN, when the live projection is already GUI ortho.
     private static final Matrix4f WORLD_PROJ = new Matrix4f();
     private static boolean worldProjValid = false;
 
-    /** Capture the live world projection. Called every frame at {@code AFTER_WEATHER}. */
     public static void snapshotWorldProjection() {
         WORLD_PROJ.set(RenderSystem.getProjectionMatrix());
         worldProjValid = true;
     }
 
-    /** Deferred world drain for the shader-pack path. Iris composites its scene to the main render target
-     *  at the RETURN of {@code LevelRenderer.renderLevel} ({@code finalizeLevelRendering}), overwriting
-     *  anything drawn during the earlier RenderLevelStageEvent phases, so under a pack the ring must be
-     *  composited AFTER that, replaying the {@link #snapshotWorldProjection() AFTER_WEATHER} projection. */
     public static void drainWorldShaderPack() { guarded("drainWorldShaderPack", GlowOutlineRenderer::drainWorldShaderPackUnguarded); }
 
     private static void drainWorldShaderPackUnguarded() {
@@ -664,14 +644,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         snapshotAmbientState();
         try {
             ensureTarget(main.width, main.height);
-            // GUI is drained immediately while the GUI ortho matrices are live, so accumulate under the LIVE
-            // modelview (no captured-modelview push like the world drain).
             beginAccumulation(main.width, main.height, RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
 
-            // Clear the mask for this drain. The GUI now drains a few times per frame (once per GUI context:
-            // HUD post, container foreground, screen post) instead of once per item flush, so a per-drain clear is
-            // cheap and keeps each context's mask clean (a later dragged-item / tooltip drain can't pick up a
-            // stale silhouette from the slot pass that already composited).
+            // Cleared per drain, so a later context (dragged item, tooltip) can't pick up a silhouette the slot
+            // pass already composited.
             RenderSystem.depthMask(true);
             RenderSystem.colorMask(true, true, true, true);
             maskTarget.clear(Minecraft.ON_OSX);
@@ -706,7 +682,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             RenderSystem.setShaderTexture(1, 0);
 
             if (!itemBoxes.isEmpty()) {
-                // Each icon carries its OWN ring reach in framebuffer texels (box.snap). Each pass scans only that
+                // Each icon carries its own ring reach in framebuffer texels (box.snap). Each pass scans only that
                 // reach: SearchRadius = ceil(reach), ThicknessScale = reach / SearchRadius, so a small slot icon
                 // doesn't pay for the wand preview's much wider kernel.
                 compositeBegin(main, maskTarget, false, true, 0.0f, 0.0f);
@@ -727,10 +703,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
     }
 
-    // Blend + depth-test ENABLE flags captured at drain entry, restored in bindMainAndResetState. The glow
-    // drain runs both in the world phase (blend off, depth on) AND the GUI phase (blend ON, depth-test OFF);
+    // Blend and depth-test enable flags captured at drain entry, restored in bindMainAndResetState. The glow
+    // drain runs both in the world phase (blend off, depth on) and the GUI phase (blend on, depth-test off);
     // it must hand back exactly what it found. Forcing world defaults inside the GUI phase left
-    // EnhancedVisuals' fullscreen overlay pass drawing UNBLENDED, which painted the whole screen black.
+    // EnhancedVisuals' fullscreen overlay pass drawing unblended, which painted the whole screen black.
     private static boolean savedBlend, savedDepthTest;
     // BlendMode.lastApplied is not GL state, but later code depends on it. Both glow shaders declare no blend,
     // so they parse as OPAQUE and leave lastApplied opaque, which makes the next blended shader re-set its own
@@ -738,20 +714,18 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // happening; see GLINT_SHADER_SHARD in CustomGlintRenderer for the black-screen case.
     private static BlendMode savedBlendMode;
 
-    /** Snapshot the ambient blend / depth-test enable flags before the drain mutates GL state. */
     private static void snapshotAmbientState() {
         savedBlend = GL11.glIsEnabled(GL11.GL_BLEND);
         savedDepthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         savedBlendMode = BlendMode.lastApplied;
     }
 
-    /** Guarantee the MAIN render target is the bound draw target and hand back the GL state the surrounding
-     *  render phase expects. Called in the finally of every drain so a mid-drain throw (or any leftover mask
-     *  texture / scissor / blend the composite set) can never send the rest of the frame into the offscreen
-     *  mask (a black screen). {@code guiPhase}: the GUI/HUD render phase has a FIXED invariant: blend ON,
-     *  depth-test OFF. So restore that explicitly (not a captured snapshot, which can be a transient
-     *  mid-HUD state). Handing EnhancedVisuals' post-HUD overlay pass blend=OFF made it draw opaque and paint
-     *  the whole screen black. The world/held drain runs in the 3D pass, so it restores what it found there. */
+    // Rebinds the main target and hands back the GL state the surrounding phase expects, from every drain's
+    // finally, so a mid-drain throw or leftover composite state can't send the rest of the frame into the mask
+    // (a black screen). The GUI/HUD phase always runs blend on, depth-test off, so guiPhase restores
+    // that outright rather than a snapshot, which can be a transient mid-HUD state: handing EnhancedVisuals'
+    // post-HUD overlay pass blend off made it paint the whole screen black. The world/held drains restore what
+    // they found.
     private static void bindMainAndResetState(RenderTarget main, boolean guiPhase) {
         main.bindWrite(true);
         RenderSystem.setShaderTexture(0, 0);
@@ -775,19 +749,13 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         BlendMode.lastApplied = savedBlendMode;
     }
 
-    /** Shared drain: accumulate the queued silhouettes into the mask under their captured modelview + the
-     *  live projection, then run the id-aware composite. Flat baked items trace the block atlas; special
-     *  items trace their own texture. The live projection differs per call site (world FOV at AFTER_WEATHER
-     *  vs hand FOV at renderHandsWithItems RETURN), which is exactly what each set of jobs was drawn under. */
+    // proj differs per call site (world FOV, hand FOV): each is what its jobs were drawn under.
     private static void drain(List<ItemJob> jobs, List<ModelJob> models, Matrix4f proj) {
         drain(jobs, models, proj, true);
     }
 
-    /** {@code sceneOcclusion=false} leaves the scene-depth sampler unbound so the silhouette shader does not
-     *  occlude the ring against the main depth buffer. Used for the first-person held item, which is always
-     *  foreground: under a shader pack the hand item's own depth sits in that buffer and would occlude its own
-     *  ring ("outline hides behind the item"). World / third-person items keep occlusion (a glowing item behind
-     *  a wall must not ring through it). */
+    // sceneOcclusion false leaves the scene depth unbound, for the first-person item: under a pack its own depth
+    // sits in that buffer and would hide its ring. World items keep occlusion, so nothing rings through a wall.
     private static void drain(List<ItemJob> jobs, List<ModelJob> models, Matrix4f proj, boolean sceneOcclusion) {
         if (jobs.isEmpty() && models.isEmpty()) return;
         if (silhouetteShader == null || compositeShader == null) { jobs.clear(); models.clear(); return; }
@@ -806,12 +774,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
     }
 
-    /** Accumulate the silhouettes of {@code jobs}+{@code models} into the mask and compute each object's
-     *  screen box into {@link #itemBoxes}. Leaves the mask bound for writing.
-     *
-     *  <p>Every job replays under the modelview it was DRAWN with (captured at its render RETURN), not the
-     *  live drain-time modelview. Those differ on 1.20.1, and the live one offsets the ring. Jobs are grouped
-     *  by that captured matrix ({@link #distinctModelViews}) and each group emits under its own. */
+    // Leaves the mask bound for writing. Every job replays under the modelview it was drawn with, not the live one,
+    // which differs on 1.20.1 and offsets the ring.
     private static void accumulate(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main, Matrix4f proj,
                                    boolean sceneOcclusion) {
         // Force write masks on before clearing: glClear honours the live GL write masks, and the world
@@ -821,9 +785,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.colorMask(true, true, true, true);
         maskTarget.clear(Minecraft.ON_OSX);
         maskTarget.bindWrite(true);
-        // Bind the main depth texture to unit 1 so the silhouette shader can occlude fragments behind the
-        // scene. Safe: we're writing the MASK, not the main target. Skipped for the always-foreground FP held
-        // item (sceneOcclusion=false): under a shader pack its own depth would otherwise occlude its ring.
+        // Main depth on unit 1, so silhouettes behind the scene are discarded. Safe: this writes the mask.
         RenderSystem.setShaderTexture(1, sceneOcclusion ? main.getDepthTextureId() : 0);
         if (uSilBiasScale != null) uSilBiasScale.set(0.0f);
         itemBoxes.clear();
@@ -838,16 +800,16 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.setShaderTexture(1, 0); // don't leave the resize-volatile main depth bound
     }
 
-    /** The distinct captured modelviews across {@code jobs}+{@code models}, in queue order. Normally one: a
-     *  render pass draws everything under a single RS modelview, and each job stored a copy of it.
-     *
-     *  <p>Picking an item up is the exception, and it is why this can't just read {@code jobs.get(0)}. Vanilla
-     *  spawns an {@code ItemPickupParticle} (3 ticks) that re-renders a COPY of the item entity from inside the
-     *  particle pass. {@code ParticleEngine.render} pushes the camera rotation onto the RS modelview stack for
-     *  that pass, so that one item's silhouette is captured under a camera-rotated modelview, while every
-     *  entity / armor silhouette from the earlier entity pass was captured under the plain one. Replaying the
-     *  whole drain under either matrix double-transforms the other group and throws its rings across the screen
-     *  as ghosts for the particle's lifetime. */
+    // The distinct captured modelviews across jobs+models, in queue order. Normally one: a
+    // render pass draws everything under a single RS modelview, and each job stored a copy of it.
+    //
+    // Picking an item up is the exception, and it is why this can't just read jobs.get(0). Vanilla
+    // spawns an ItemPickupParticle (3 ticks) that re-renders a copy of the item entity from inside the
+    // particle pass. ParticleEngine.render pushes the camera rotation onto the RS modelview stack for
+    // that pass, so that one item's silhouette is captured under a camera-rotated modelview, while every
+    // entity / armor silhouette from the earlier entity pass was captured under the plain one. Replaying the
+    // whole drain under either matrix double-transforms the other group and throws its rings across the screen
+    // as ghosts for the particle's lifetime.
     private static List<Matrix4f> distinctModelViews(List<ItemJob> jobs, List<ModelJob> models) {
         List<Matrix4f> views = new ArrayList<>(1);
         for (ItemJob j : jobs) addDistinctView(views, j.modelView);
@@ -855,21 +817,20 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return views;
     }
 
-    /** Exact equality, not a delta compare: within one pass every job copied the same live {@code RenderSystem}
-     *  modelview instance, so matrices that belong to the same group are bit-identical, not merely close. */
+    // Exact equality is right: within one pass every job copied the same live modelview, so a group's matrices are
+    // bit-identical.
     private static void addDistinctView(List<Matrix4f> views, Matrix4f m) {
         if (m == null) return;
         for (Matrix4f v : views) if (v.equals(m)) return;
         views.add(m);
     }
 
-    /** Emit every job captured under {@code modelView} into the already-bound mask, under that modelview. */
     private static void accumulateUnder(Matrix4f modelView, List<ItemJob> jobs, List<ModelJob> models,
                                         RenderTarget main, Matrix4f proj) {
         beginAccumulation(main.width, main.height, modelView, proj);
 
-        // Force BOTH captured matrices onto the RS state for the mask draw. The silhouette RT's shader reads
-        // ModelViewMat AND ProjMat off RenderSystem at the endBatch draw, and the screen boxes below are
+        // Force both captured matrices onto the RS state for the mask draw. The silhouette RT's shader reads
+        // ModelViewMat and ProjMat off RenderSystem at the endBatch draw, and the screen boxes below are
         // measured through that same pair via ACC_MVP, so the two have to be the same pair or the box does not
         // bound the shape it scissors.
         //
@@ -966,13 +927,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
     }
 
-    /** Composite once per OUTLINE ID, FAR→NEAR. Each pass rings only its own id's silhouette and is
-     *  occluded where a nearer silhouette covers it. Matrix-independent (fullscreen blit). Rebinds the
-     *  main target even when there are no on-screen boxes so the offscreen mask doesn't stay bound. */
+    // One pass per id, far to near, each occluded where a nearer silhouette covers it. Rebinds main even with
+    // nothing on screen, so the mask doesn't stay bound.
     private static void composite(RenderTarget main, List<Box> boxes, float projA, float projB) {
         if (boxes.isEmpty()) { main.bindWrite(true); return; }
         groupById(boxes);
-        boxes.sort((a, b) -> Float.compare(b.dist, a.dist)); // far → near
+        boxes.sort((a, b) -> Float.compare(b.dist, a.dist));
         compositeBegin(main, maskTarget, true, false, projA, projB);
         for (int i = 0; i < boxes.size(); i++) {
             Box box = boxes.get(i);
@@ -981,9 +941,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         compositeEnd();
     }
 
-    /** {@code ringOcclusion}: bind the mask depth to unit 1 so the ring is occluded where a nearer silhouette
-     *  covers it (world); off for the GUI (orthographic, depth meaningless). {@code guiMode}: square reach =
-     *  ThicknessScale * SearchRadius texels, no morphological-opening guard (matches the pixel-art icon). */
+    // ringOcclusion is off for the GUI, whose orthographic depth means nothing. guiMode: square reach of
+    // ThicknessScale * SearchRadius texels and no opening guard, to match the pixel-art icon.
     private static void compositeBegin(RenderTarget main, TextureTarget maskSrc,
                                        boolean ringOcclusion, boolean guiMode, float projA, float projB) {
         // Before main is bound, because creating a target ends by binding framebuffer 0.
@@ -999,10 +958,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 GlStateManager.SourceFactor.ONE,       GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         RenderSystem.setShader(() -> compositeShader);
         RenderSystem.setShaderTexture(0, maskSrc.getColorTextureId());
-        // Mask depth -> unit 1 for ring occlusion (mask is a separate target from the main colour we write,
-        // so no feedback). ProjA/ProjB linearise it the same way the silhouette pass projected depth. Under the
-        // GUI's orthographic projection that linearisation is meaningless and would reject every ring pixel, so
-        // the GUI drain passes ringOcclusion=false: unit 1 reads texture 0 (depth 0) -> nothing is occluded.
+        // Mask depth on unit 1 for ring occlusion. Off in the GUI: under its orthographic projection the linearised
+        // depth would reject every ring pixel.
         RenderSystem.setShaderTexture(1, ringOcclusion ? maskSrc.getDepthTextureId() : 0);
         if (uProjA != null) uProjA.set(projA);
         if (uProjB != null) uProjB.set(projB);
@@ -1077,8 +1034,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // Render thread only. computeScissor writes here; the Box copies it out at once.
     private static final int[] SCISSOR_SCRATCH = new int[4];
 
-    /** Padded screen-space scissor box (GL bottom-left origin, px) from the per-vertex {@link #screenBox}, written
-     *  into {@code out} as x, y, w, h. False when nothing projected in front of the camera. */
+    // GL bottom-left pixels, written into out as x, y, w, h. False when nothing projected in front of the camera.
     private static boolean computeScissor(int width, int height, int searchRadius, int[] out) {
         if (screenBox[0] > screenBox[2]) return false;
         int pad = searchRadius + SCISSOR_MARGIN;
@@ -1094,10 +1050,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     /** GUI variant of {@link #computeScissor}. {@code anchor} (from {@code ItemRendererMixin#cg_guiAnchor})
      *  carries the icon's GUI-space slot centre {@code [x,y,z]}, its nominal half-size in GUI px {@code [3]}
      *  (8 for a 16-px slot, 40 for the 5x wand preview), and the item texture's resolution {@code [4]}. Both
-     *  the ring thickness and the slot clamp are sized off that REAL on-screen icon, not the silhouette
+     *  the ring thickness and the slot clamp are sized off that real on-screen icon, not the silhouette
      *  footprint (which a 3D BEWLR overflows). Returns null when nothing accumulated / off-screen. */
     private static Box computeGuiBox(int width, int height, int id, boolean is3d, float[] anchor) {
-        if (screenBox[0] > screenBox[2]) return null; // nothing accumulated
+        if (screenBox[0] > screenBox[2]) return null;
         float minX = screenBox[0], minY = screenBox[1], maxX = screenBox[2], maxY = screenBox[3];
         float guiScale = (float) Minecraft.getInstance().getWindow().getGuiScale();
 
@@ -1106,7 +1062,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         float cx = (minX + maxX) * 0.5f, cy = (minY + maxY) * 0.5f;
         float halfFb = Math.max((maxX - minX), (maxY - minY)) * 0.5f;
         if (anchor != null && anchor.length > 3) {
-            halfFb = anchor[3] * guiScale; // GUI px → framebuffer px (GUI ortho scales by guiScale)
+            halfFb = anchor[3] * guiScale; // GUI px to framebuffer px (GUI ortho scales by guiScale)
             Vector4f p = SCRATCH_V.set(anchor[0], anchor[1], anchor[2], 1.0f);
             ACC_MVP.transform(p);
             if (p.w() > 1.0e-4f) {
@@ -1115,16 +1071,16 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             }
         }
 
-        // Ring thickness scales with one TEXTURE pixel of the item, not a fixed 1/16: the icon is (2*halfFb)
+        // Ring thickness scales with one texture pixel of the item, not a fixed 1/16: the icon is (2*halfFb)
         // framebuffer texels wide spanning texRes texture pixels, so a texture pixel is (2*halfFb / texRes)
-        // texels. Keeps the ring the same relative width on a 16x16 icon AND a 32/64 high-res item (which
+        // texels. Keeps the ring the same relative width on a 16x16 icon and a 32/64 high-res item (which
         // otherwise rings 2x/4x too thick). Floored at 1 texel so a high-res ring at a small gui scale stays
         // visible rather than rounding away.
         float texRes = anchor != null && anchor.length > 4 ? anchor[4] : 16.0f;
         float pxPerTexPx = Math.max(2.0f * halfFb / texRes, 1.0f);
         float reach = Math.max(1.0f, Math.round(GUI_RING_ITEM_PIXELS * pxPerTexPx));
 
-        // 3D BEWLR icons get a small OUTWARD pad so the ring wraps the item; flat sprites trace their own edge
+        // 3D BEWLR icons get a small outward pad so the ring wraps the item; flat sprites trace their own edge
         // (pad 0). The slot clamp below keeps the padded ring inside the icon.
         int pad = is3d ? (int) Math.ceil(reach) : 0;
         int x0 = Math.max(0,      (int) Math.floor(minX) - pad);

@@ -12,10 +12,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/**
- * Smithing: Glow Trim (template) + base item + Glowstone Dust → base item with glowColors+glowing applied via
- * {@link CustomGlint#setGlowColors}. Does NOT touch any existing glint Data on the base; glow-only.
- */
+/** The base's glint is left alone. */
 public class GlowTrimSmithingRecipe extends AbstractTrimSmithingRecipe {
     public static final RecipeSerializer<GlowTrimSmithingRecipe> SERIALIZER =
             new SimpleSmithingSerializer<>(GlowTrimSmithingRecipe::new);

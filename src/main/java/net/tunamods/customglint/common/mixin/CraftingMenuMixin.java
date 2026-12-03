@@ -11,23 +11,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /**
- * Glints the crafting result in the slot, before it is taken. ItemCraftedEvent, which CustomGlintApiMod
- * uses to apply CRAFT_GLINTS, only fires on take. slotChangedCraftingGrid builds the preview instead, and
- * is static and shared by CraftingMenu (3x3) and InventoryMenu (2x2), so one hook covers both grids.
- * Modded stations that assemble their own result bypass it and still glint on take only.
- *
- * Server-safe: the vanilla method early-returns on isClientSide, so nothing here runs on the client.
+ * ItemCraftedEvent (CustomGlintApiMod's CRAFT_GLINTS) only fires on take, so this glints the result in the slot.
+ * slotChangedCraftingGrid is static and shared by the 3x3 and 2x2 grids. Modded stations that assemble their own
+ * result still glint on take only. Server side only: the vanilla method returns early on the client.
  *
  * TRIED: @ModifyArg on ResultContainer.setItem alone looked wrong at first glance: the method goes on to
  * call setRemoteSlot and send ClientboundContainerSetSlotPacket with its own local, which an arg-only
- * change would not touch. It works because all three read the SAME ItemStack instance (local 6), so
+ * change would not touch. It works because all three read the same ItemStack instance (local 6), so
  * mutating the stack in place inside the ModifyArg reaches the container, the remote slot, and the packet.
  * Do not "fix" this by reassigning instead of mutating.
  */
 @Mixin(CraftingMenu.class)
 public class CraftingMenuMixin {
 
-    /** SRG target: obfuscated environments. */
     @ModifyArg(
         method = "m_150546_",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/ResultContainer;m_6836_(ILnet/minecraft/world/item/ItemStack;)V"),

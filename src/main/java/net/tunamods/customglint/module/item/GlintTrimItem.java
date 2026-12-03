@@ -47,16 +47,12 @@ public class GlintTrimItem extends Item {
         0xFFFF0000, 0xFF000000
     };
 
-    /** Synthetic colour a non-chromatic empty layer carries so it stays renderable (read() rejects a
-     *  zero-colour non-chromatic layer). It is NOT a player-chosen colour: alpha 0xFE sits outside the
-     *  discrete opacity-step alphas any real colour carries, so it stays distinguishable from a genuine
-     *  full-opacity white (0xFFFFFFFF) the player picks via hex, which must survive on printed/imported
-     *  trims. Renders as plain white (254/255 brightness). Tested exactly, never by RGB alone. */
+    // Filler for an empty non-chromatic layer, which read() would reject. Alpha 0xFE is no opacity step, so it
+    // never matches a white the player picked by hex, which has to survive printing. Test it exactly, never by RGB.
     public static final int EMPTY_FILL = 0xFEFFFFFF;
 
-    // CopyOnWriteArrayList: the datapack reload listener (CustomGlintMod) mutates this on the server
-    // thread while the client thread iterates it (creative-tab build) in single-player/LAN. A plain
-    // ArrayList would throw ConcurrentModificationException on the timing overlap.
+    // In single-player the datapack reload listener adds to this on the server thread while the creative tab
+    // iterates it on the client thread.
     public static final List<String> PATTERNS = new CopyOnWriteArrayList<>(List.of(
         "arcs", "aurora", "blobs", "cascade", "checker", "chevron", "coral", "cracks",
         "crosshatch", "crystal", "debris", "diamonds", "dunes", "ember", "feather", "fire",
@@ -77,8 +73,7 @@ public class GlintTrimItem extends Item {
         return ResourceLocation.tryParse(stack.getTag().getString(PATTERN_TAG));
     }
 
-    /** The color array to bake into the preview glint: chromatic passes the raw list (an empty list renders
-     *  with the white/grey/dark-grey "empty" palette), every other design needs at least one color. */
+    // Chromatic takes the raw list (empty draws its greyscale empty palette); every other design needs a colour.
     public static int[] writeColors(ResourceLocation pattern, int[] colors) {
         if (CustomGlint.isChromatic(pattern)) return colors;
         return colors.length > 0 ? colors : new int[]{EMPTY_FILL};
@@ -166,7 +161,7 @@ public class GlintTrimItem extends Item {
         return stack;
     }
 
-    /** Procedural-chromatic seed (0 = not chromatic / not yet rolled). */
+    // 0 when not chromatic or not rolled yet.
     public static int getSeed(ItemStack stack) {
         if (!stack.hasTag() || !stack.getTag().contains(SEED_TAG)) return 0;
         return stack.getTag().getInt(SEED_TAG);
@@ -192,7 +187,7 @@ public class GlintTrimItem extends Item {
         rewritePreview(stack);
     }
 
-    /** Stable internal name for a {@code SCROLL_*} value, for tooltips/commands/JSON. */
+    // Stable codes; tooltips, commands and trim JSON use them.
     public static String scrollName(int scroll) {
         return switch (scroll) {
             case CustomGlint.SCROLL_STATIC -> "static";
@@ -208,7 +203,6 @@ public class GlintTrimItem extends Item {
         };
     }
 
-    /** Localized direction label for GUI buttons, keyed on the stable {@link #scrollName} code. */
     public static Component scrollLabel(int scroll) {
         return Component.translatable("screen.customglint.scroll." + scrollName(scroll));
     }
@@ -275,8 +269,6 @@ public class GlintTrimItem extends Item {
         return result;
     }
 
-    /** {@code a} then as much of {@code b} as fits under the per-layer colour cap. Shared with
-     *  {@link GlowTrimItem#mergeColors}, which merges the same way into its own tag. */
     static int[] mergedColors(int[] a, int[] b) {
         int total = Math.min(CustomGlint.MAX_COLORS_PER_LAYER, a.length + b.length);
         int[] merged = new int[total];
@@ -306,7 +298,7 @@ public class GlintTrimItem extends Item {
         ResourceLocation pattern = getPattern(stack);
         if (pattern == null) return;
         // A multi-layer trim's glint Data is authoritative (from /glint extract or the Glint Table).
-        // setPattern re-emits a SINGLE-layer preview, which would silently drop the extra layers, so for
+        // setPattern re-emits a single-layer preview, which would silently drop the extra layers, so for
         // multi-layer trims only refresh the CustomModelData glow offset and leave the Data intact.
         CustomGlint.Data data = CustomGlint.read(stack);
         if (data != null && data.layers().length > 1) {
@@ -387,8 +379,6 @@ public class GlintTrimItem extends Item {
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** A named trim's hover name tinted to {@code rgb}, for wand / Glint Table prints and imports.
-     *  Callers derive rgb themselves (the wire packs it as {@code (rgb << 8) | alpha}). */
     public static Component coloredName(String name, int rgb) {
         return Component.literal(name).withStyle(s -> s.withColor(TextColor.fromRgb(rgb)));
     }

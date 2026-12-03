@@ -27,31 +27,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Bakes the procedural chromatic slick into an ordinary RGBA texture, once per frame per distinct layer config.
+ * Bakes the chromatic slick into an ordinary texture, once per frame per layer config, so chromatic draws like the PNG
+ * designs: in-gbuffer through the pack's GLINT program, TAA-resolved. The noise needs a private shader, which Iris
+ * colour-masks during the level pass. Drawing that shader after the pack composites instead lands past the TAA
+ * resolve, so the slick keeps its per-frame aliasing, flickers and reads as z-fighting under any pack with TAA on
+ * (BSL, Bliss).
  *
- * <p>Chromatic used to be the only design with no PNG, so it needed a private core shader, and Iris colour-masks
- * any non-{@code ExtendedShader} to nothing during the level pass (see
- * {@link CustomGlintRenderer#resolveGlintShader}). The post-composite replay, the scene-depth snapshot, the
- * in-shader depth compare and the alpha gate all existed to crawl back from that one fact, and they left chromatic
- * as the only thing in the frame the pack's TAA never resolved: a post-composite draw lands after the resolve, so
- * the slick kept its per-frame aliasing while the scene around it was filtered. It flickered and read as
- * z-fighting on every chromatic surface under any pack with TAA on (BSL, Bliss). Giving it a texture deletes that
- * premise. Once the slick is a texture, chromatic rides the same path as the other 55 designs: in-gbuffer, through
- * the pack's own GLINT program, TAA-resolved like everything else.
+ * <p>The bake needs our own program, so it runs at RenderTickEvent.START, before the level pass shows which configs
+ * are on screen. textureId marks a config wanted and bakeFrame bakes it next frame; a new config draws black for one.
  *
- * <p>The bake runs a frame behind. It needs our private shader to actually draw, so it has to sit where Iris is
- * not overriding or masking ({@code RenderTickEvent.START}, before the level pass), but which configs are on
- * screen is only known once the level renders. So {@link #textureId} marks its config wanted and hands back the
- * texture as it stands, and {@link #bakeFrame} re-bakes everything wanted since the last frame. Content is one
- * frame stale, which is invisible on a slick that takes seconds to drift; a config seen for the first time draws
- * black for exactly one frame.
- *
- * <p>The baked texture is sampled under {@code patternScale} with {@code GL_REPEAT}, so the noise has to tile
- * without a seam. {@code chromatic.fsh} wraps its value-noise lattice at {@link #PERIOD} and steps octaves by integer
- * factors, so every octave's lattice divides the period and the whole field repeats over one UV unit. The flow
- * offsets are wrapped to the period here on the CPU in double precision: translating a periodic field keeps it
- * periodic, and wrapping keeps the coordinates the hash sees small (the old {@code GameTime * 5000} grew without
- * bound and quantised the hash as a session aged).
+ * <p>The texture repeats under patternScale, so chromatic.fsh wraps its lattice at PERIOD and steps octaves by integer
+ * factors. Flow offsets are wrapped to the period on the CPU in double precision, which keeps the hash's input small
+ * as a session ages.
  */
 public final class ChromaticTextureBaker {
     private ChromaticTextureBaker() {}
@@ -81,28 +68,18 @@ public final class ChromaticTextureBaker {
         }
     };
 
-    /** Configs drawn since the last {@link #bakeFrame}, with what it takes to (re)build them. Insertion-ordered so
-     *  the bake order is stable. */
+    // Configs drawn since the last bakeFrame.
     private static final Map<String, Request> WANTED = new LinkedHashMap<>();
 
     private record Request(Layer layer, int[] colors) {}
 
-    // The config a layer bakes as. A RenderType builds it once and hands it to textureId on every draw.
     static String key(int[] colors, double speed, int seed) {
         return CustomGlintRenderer.colorsKey(colors) + "|" + speed + "|" + seed;
     }
 
-    /**
-     * GL texture id of this layer's baked slick, marking the config wanted so {@link #bakeFrame} refreshes it next
-     * frame. Called from the chromatic RenderType's {@code setupRenderState} on every draw, which is also what
-     * keeps the entry warm in the LRU (the map is access-ordered, so the {@code get} counts).
-     *
-     * <p>Returns 0 (no texture bound, so the layer samples black and an additive glint contributes nothing) for
-     * the one frame after a config is first seen. LOAD-BEARING that it does NOT create the target here: this runs
-     * inside a RenderType's {@code setupRenderState}, i.e. mid-pass, and Forge's {@code RenderTarget.createBuffers}
-     * ends in {@code unbindWrite()}, which binds framebuffer 0 rather than main, so the rest of the pass would render
-     * to the default framebuffer. Creation belongs in {@link #bakeFrame}, which rebinds main in its finally.
-     */
+    // 0 (black, which an additive glint adds nothing for) on a config's first frame. It must not create the target
+    // here: this runs mid-pass in setupRenderState, and RenderTarget.createBuffers ends in unbindWrite(), which binds
+    // framebuffer 0 rather than main, so the rest of the pass would draw there. bakeFrame creates it.
     public static int textureId(Layer layer, int[] colors) {
         return textureId(key(colors, layer.speed(), layer.seed()), layer, colors);
     }
@@ -154,10 +131,10 @@ public final class ChromaticTextureBaker {
             // slick and the fsh's UV is the noise domain directly.
             RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0.0f, 1.0f, 0.0f, 1.0f, -1.0f, 1.0f),
                     VertexSorting.ORTHOGRAPHIC_Z);
-            // Blend is deliberately NOT touched here. chromatic.json declares a ONE/ZERO replace blend, and
+            // Blend is deliberately not touched here. chromatic.json declares a ONE/ZERO replace blend, and
             // ShaderInstance.apply() applies it from inside the draw, after anything set here. Letting it own the
             // blend end to end leaves GL's enable state agreeing with BlendMode's static lastApplied, which is the
-            // invariant a save/restore around it would break (see the LOAD-BEARING note in CustomGlintRenderer
+            // invariant a save/restore around it would break (see the blend note in CustomGlintRenderer
             // above CHROMATIC_MODEL_UV_SCALE). Depth/cull off: a screen-space quad into a depth-less target.
             RenderSystem.disableDepthTest();
             RenderSystem.disableCull();
@@ -210,14 +187,11 @@ public final class ChromaticTextureBaker {
         WANTED.clear();
     }
 
-    /** Wraps {@code v} into {@code [0, period)} in double precision, so the float the shader sees stays small no
-     *  matter how long the session has run. The field is periodic, so this is exactly identity on the result. */
     private static float wrap(double v, double period) {
         double m = v % period;
         return (float) (m < 0.0 ? m + period : m);
     }
 
-    /** One config's target plus the payload its bake needs. */
     private static final class Baked {
         private final TextureTarget target;
         private final Layer layer;
@@ -230,8 +204,6 @@ public final class ChromaticTextureBaker {
             this.layer = layer;
             this.palette = palette;
             this.colorCount = colorCount;
-            // Decorrelates every trim's pattern ("no two look alike"). Same derivation the old vsh used, moved to
-            // the CPU now that the seed no longer has to survive a round trip through a spare matrix slot.
             float s = (layer.seed() & 0xFFFF) / 256.0f;
             this.seedX = s * 3.1f;
             this.seedY = s * 6.7f;
@@ -251,8 +223,8 @@ public final class ChromaticTextureBaker {
             return b;
         }
 
-        /** REPEAT so patternScale > 1 tiles, and a mipmap chain so a minified slick filters instead of aliasing.
-         *  TextureTarget builds its colour texture CLAMP_TO_EDGE + LINEAR, so both must be re-set here. */
+        // REPEAT so patternScale > 1 tiles, and mipmaps so a minified slick filters instead of aliasing.
+        // TextureTarget builds its texture CLAMP_TO_EDGE and LINEAR, so both are re-set here.
         private void configureTexture() {
             GlStateManager._bindTexture(target.getColorTextureId());
             GlStateManager._texParameter(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
@@ -291,21 +263,21 @@ public final class ChromaticTextureBaker {
             regenerateMipmaps();
         }
 
-        /** TextureMat as a flat payload, NOT a transform: the bake's UV needs no scaling (the fsh spreads DENSITY
-         *  cells across 0..1 itself), so all 16 slots are free and the vsh reads these as plain uniform elements.
-         *  Layout mirrors the comment block in chromatic.vsh; keep the two in step. */
+        // TextureMat as a flat payload, not a transform: the bake's UV needs no scaling (the fsh spreads DENSITY
+        // cells across 0..1 itself), so all 16 slots are free and the vsh reads these as plain uniform elements.
+        // Layout mirrors the comment block in chromatic.vsh; keep the two in step.
         private Matrix4f payload() {
             double t = (Util.getMillis() / 1000.0) * FLOW_RATE * Math.max(0.05, layer.speed());
             Matrix4f m = new Matrix4f();
-            m.m00(seedX);                                  // [0][0] seed offset x
-            m.m01(seedY);                                  // [0][1] seed offset y
+            m.m00(seedX);
+            m.m01(seedY);
             m.m10(wrap(t * 0.10, PERIOD));                 // [1][0] field-1 flow x
             m.m11(wrap(-t * 0.07, PERIOD));                // [1][1] field-1 flow y
-            // Field 2 is sampled at 2× frequency, so its lattice period is 2× and its flow wraps against that.
+            // Field 2 is sampled at twice the frequency, so its lattice period and flow wrap are doubled too.
             m.m20(wrap(-t * 0.06, PERIOD * 2.0));          // [2][0] field-2 flow x
             m.m21(wrap(-t * 0.04, PERIOD * 2.0));          // [2][1] field-2 flow y
-            m.m30((float) colorCount);                     // [3][0] colour count (0 → rainbow fallback)
-            m.m31(wrap(t * 0.02, 1.0));                    // [3][1] hue phase (the old t*0.02 colour drift)
+            m.m30((float) colorCount);                     // [3][0] colour count (0 is the shader's rainbow fallback)
+            m.m31(wrap(t * 0.02, 1.0));                    // [3][1] hue phase (colour drift)
             return m;
         }
 

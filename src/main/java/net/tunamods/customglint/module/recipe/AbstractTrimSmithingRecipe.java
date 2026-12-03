@@ -45,10 +45,7 @@ public abstract class AbstractTrimSmithingRecipe implements SmithingRecipe {
                 && isAdditionIngredient(pContainer.getItem(2));
     }
 
-    /**
-     * JEI ingredient list for a trim smithing recipe. The base and addition slots are identical for every
-     * subclass, so they only supply the template sample.
-     */
+    // For JEI. The base and addition slots are the same for every subclass, so they only supply the template.
     protected NonNullList<Ingredient> ingredientsWithTemplate(ItemStack template) {
         NonNullList<Ingredient> list = NonNullList.create();
         list.add(Ingredient.of(template));

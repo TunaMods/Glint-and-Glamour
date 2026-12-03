@@ -25,28 +25,14 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only compat: LayerDragonArmor is the single convergence point for fire/ice/lightning
- * dragon armor: it composes a per-(dragonType + 4 ordinals) layered texture and renders the dragon
- * model once via RenderType.entityTranslucent(layeredTex). We capture the layered ResourceLocation
- * via @WrapOperation on entityTranslucent (rewriting that RT to armorCutoutNoCull) and unwrap IaF's
- * base-armor getBuffer, then at RETURN re-render MODEL with the glint RTs and draw an outline.
+ * LayerDragonArmor composes one layered texture per dragon type and armor set and draws the dragon model once through
+ * entityTranslucent. That call is wrapped to capture the texture and draw through armorCutoutNoCull on the unwrapped
+ * buffer instead; at RETURN the model is drawn again with the glint and a ring.
  *
- * Masking + body-glint isolation: the dragon body shares the same EntityModel as the armor layer
- * (IaF reuses the parent model with the layered armor texture). Two consequences when the dragon
- * itself is glinted: (1) EntityGlintRender's wrapper auto-fans the body glint onto IaF's entity_*
- * armor draw, and (2) armor and body sit at the same depth so an EQUAL-depth body glint covers the
- * armor. Both are fixed by drawing the base through {@code armorCutoutNoCull} (polygon offset nudges
- * the armor in front, depth-occluding the body glint) on the UNWRAPPED buffer (no fan), then
- * glinting with {@link CustomGlintRenderer#forArmorGlint} (EQUAL + the matching offset) which lands
- * only where the cutout base wrote depth: the armor texture's own alpha cutout is the mask, no
- * stencil pass needed. Mirrors the 1.21.1 CE dragon fix.
- *
- * Source-of-glint resolution: HEAD &gt; CHEST &gt; LEGS &gt; FEET, first stack with a custom glint wins,
- * and supplies both the animated glint and (if also glowing) the outline color. Mixed-glint
- * configurations across slots fall back to the highest-priority slot's glint.
- *
- * The parent model lookup and the glint fan-out are shared with the hippogryph/hippocampus armor
- * mixins; both live in {@link IceAndFireArmorGlint}.
+ * <p>The armor is the dragon's own model at the same depth, so a glinted dragon's body glint would fan onto the armor
+ * draw and an EQUAL body glint would cover it. armorCutoutNoCull's polygon offset puts the armor in front, and
+ * forArmorGlint (EQUAL with the same offset) lands only where the cutout armor wrote depth: the armor texture's alpha
+ * is the mask, with no stencil. The first slot with a glint, HEAD to FEET, supplies the glint and the ring colour.
  */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.entity.layer.LayerDragonArmor", remap = false)
@@ -68,7 +54,6 @@ public class LayerDragonArmorMixin {
         CG_TEX.remove();
     }
 
-    // Capture layered ResourceLocation passed to entityTranslucent
     // Dual SRG/named pair because class-level remap=false leaves vanilla method descriptors as-written.
 
     @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
@@ -89,15 +74,7 @@ public class LayerDragonArmorMixin {
         return RenderType.armorCutoutNoCull(loc);
     }
 
-    // Draw IaF's base armor through the UNWRAPPED buffer (cg_capTex made the RT armorCutoutNoCull)
-    // Two problems when the dragon itself is glinted: (1) EntityGlintRender wraps the buffer and
-    // auto-fans every entity_* RT through the body glint, so IaF's armor draw got the body glint
-    // stamped across the whole model (including empty texture space); (2) the armor reuses the
-    // dragon's own model, so it sits at the SAME depth as the body and the EQUAL-depth body glint
-    // draws over it. cg_capTex above swapped IaF's RT to armorCutoutNoCull (its polygon offset nudges
-    // the armor in front so the body glint is depth-occluded); here we unwrap so the fan can't touch
-    // it. Non-glinted dragons: unwrap returns the same buffer and the offset is sub-pixel → identical.
-    // Dual SRG/named INVOKE targets, require=0 on both.
+    // IaF's base armor draw takes the unwrapped buffer, so the body glint can't fan onto it (see the class doc).
 
     @WrapOperation(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At(value = "INVOKE",
@@ -116,8 +93,6 @@ public class LayerDragonArmorMixin {
             Operation<VertexConsumer> original) {
         return original.call(EntityGlintRender.unwrap(buf), rt);
     }
-
-    // Apply glint + outline at RETURN (base already drawn via unwrap + armorCutoutNoCull)
 
     @Inject(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityDragonBase;FFFFFF)V",
             at = @At("RETURN"), require = 0)
@@ -147,19 +122,11 @@ public class LayerDragonArmorMixin {
         MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
 
         if (glint != null) {
-            // forArmorGlint (EQUAL + armorCutoutNoCull's polygon offset) lands only where IaF's base
-            // armor draw (also routed through armorCutoutNoCull) wrote depth, i.e. the layered
-            // armor texture's opaque texels. The offset sits the armor (and this glint) in front of
-            // the dragon body, so the body glint is depth-occluded there. No stencil mask needed:
-            // the armor texture's own alpha cutout IS the mask. (Chromatic layers take the matching
-            // depth twin inside drawArmorGlint; the armorCutoutNoCull they pair with is the one
-            // cg_capTex above rewrote IaF's RT to.)
             IceAndFireArmorGlint.drawArmorGlint(glint, model, pose, flush, light);
         }
 
-        // Glow outline: trace the dragon model against the composed layered armor texture (its alpha is
-        // the armor shape) into the glow mask. Keyed on the dragon entity (CAT_ARMOR), so the armor ring
-        // fuses with the dragon's body/entity ring into ONE connected ring.
+        // Keyed on the dragon, so the armor and the body form one ring. The composed texture's alpha is the armor's
+        // shape.
         if (glowing) {
             EntityGlintRender.captureModelSilhouette(entity, model, tex, pose, light,
                     CustomGlintRenderer.resolveGlowColor(active), GlowOutlineRenderer.CAT_ARMOR);

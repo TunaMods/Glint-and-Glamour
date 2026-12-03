@@ -12,16 +12,9 @@ import net.tunamods.customglint.common.CustomGlint;
 import java.util.UUID;
 
 /**
- * Client-side init for entity glints. Installs an instance-resolver hook on
- * {@link EntityGlintRender} that reads from the per-instance sync cache, and clears the cache on
- * logout. Invoked from {@code CustomGlintApiMod} on the client dist.
- *
- * Resolution order on the client:
- *  1. {@link EntityGlintCache}, populated by server broadcasts and start-tracking.
- *  2. Fallback: the entity's persistent NBT directly. Covers client-side mutations, entities
- *     reconstructed from saved NBT (capture/release mods, replay), and previews: anywhere the
- *     server packet path didn't run. On miss-with-NBT we populate the cache so the next frame
- *     hits the fast path; subsequent server broadcasts overwrite as expected.
+ * The resolver reads {@link EntityGlintCache} first, then the entity's own persistent NBT. That covers
+ * client-side changes, entities rebuilt from saved NBT (capture mods, replays) and previews: anywhere the server
+ * packet never ran. A hit there fills the cache for the next frame.
  */
 public final class EntityGlintClientInit {
     private EntityGlintClientInit() {}
@@ -56,9 +49,8 @@ public final class EntityGlintClientInit {
         EntityGlintCache.clear();
     }
 
-    /** Evict per-entity cache entries as their entities leave the client level, so the UUID→glint map
-     *  stays bounded by currently-loaded entities instead of growing for the whole session. A re-tracked
-     *  entity is repopulated by the resolver fallback / next server broadcast. */
+    // Keeps the cache bounded by loaded entities. A re-tracked entity is filled again by the resolver fallback or
+    // the next broadcast.
     @SubscribeEvent
     public static void onEntityLeave(EntityLeaveLevelEvent event) {
         if (event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity le)

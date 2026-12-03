@@ -17,25 +17,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Client-only helper for the Epic Fight glow-outline compat. Epic Fight cancels vanilla
- * {@code LivingEntityRenderer.render} through {@code RenderLivingEvent.Pre} and draws its own
- * skinned mesh in {@code PatchedLivingEntityRenderer.render}, so our core
- * {@code LivingEntityRendererMixin} (the in-phase body tee that feeds the glow silhouette) never
- * fires for patched entities, so the outline just vanishes.
- *
- * This re-establishes the glow capture on Epic Fight's own render path. {@link PatchedLivingEntityRendererMixin}
- * wraps the {@code MultiBufferSource} arg at HEAD with a {@link CaptureSource}; every triangle-mode
- * {@code entity_*} draw (body mesh + patched armor / cape / eyes layers) is teed into a record-only
- * buffer, and at RETURN the accumulated silhouettes are queued into {@link GlowOutlineRenderer} keyed
- * so the whole figure composes as ONE ring.
- *
- * <p>Epic Fight meshes are drawn through {@code EpicFightRenderTypes.getTriangulated(...)}, a
- * TRIANGLES-mode RenderType, so the capture is queued via {@link GlowOutlineRenderer#queueModelOutlineTriangles}
- * (the default queue replays in QUADS order and would scramble a triangle-list stream).
- *
- * <p>Known limitation: Epic Fight's optional GPU-skinning path ("activate compute shader") transforms
- * vertices on the GPU and never touches the CPU {@code VertexConsumer}, so the silhouette can't be
- * captured there. That path is off by default; the outline reappears with it disabled.
+ * Epic Fight cancels vanilla LivingEntityRenderer.render and draws its own triangle-list mesh, so the core body tee
+ * never runs for a patched entity. Here every entity_* draw is teed into a recorder and queued as one ring per figure
+ * through queueModelOutlineTriangles. Epic Fight's GPU skinning ("activate compute shader", off by default) never
+ * touches the CPU consumer, so it can't be captured.
  */
 public final class EpicFightEntityGlow {
     private EpicFightEntityGlow() {}

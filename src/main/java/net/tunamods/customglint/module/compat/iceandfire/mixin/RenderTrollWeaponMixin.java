@@ -21,13 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Standalone-only compat: troll weapon BEWLR calls MultiBufferSource.getBuffer(RenderType) directly,
- * bypassing ItemRenderer.getFoilBuffer, so ItemRendererMixin never fires for glint. At RETURN of
- * renderByItem, re-renders MODEL with glint render types.
- *
- * Cannot @Shadow MODEL: the field's runtime descriptor is Lcom/.../ModelTrollWeapon; (an IaF type we
- * cannot reference at compile time since IaF is not a compileOnly dep). Shadowing as Model fails the
- * descriptor match at field resolution. We resolve MODEL via reflection lazily instead.
+ * The troll weapon BEWLR takes buffers straight from the source, skipping getFoilBuffer, so MODEL is drawn again at
+ * RETURN with the glint. MODEL is found by reflection: its declared type is IaF's ModelTrollWeapon, and shadowing it
+ * as Model fails the descriptor match.
  */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.tile.RenderTrollWeapon", remap = false)

@@ -18,25 +18,12 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 
 /**
- * Two hooks on {@code LivingEntityRenderer.render}:
- *
- *  1. {@link ModifyVariable} at HEAD on the MultiBufferSource arg, wraps it with a
- *     GlintWrappingBufferSource so every {@code entity_*} RenderType the renderer or any RenderLayer
- *     (StrayClothingLayer, EyesLayer, VillagerProfessionLayer, …) requests gets a glint pass. No-op when the
- *     entity has no glint data.
- *  2. {@link WrapOperation} on the body {@code model.renderToBuffer} call: the IN-PHASE TEE. Instead of
- *     re-rendering the body model a second time to capture its glow silhouette (a full extra model walk per
- *     glowing entity every frame), it records the silhouette DURING the single real body draw. No-op
- *     capture-wise when the entity doesn't glow (it just forwards the draw). A wrap rather than a redirect,
- *     so other mods hooking the same body draw (Nothing Things' cursed tint) chain with it instead of one
- *     of the two failing to apply.
- *
- * Dual SRG/named, require=0 on every hook: same pattern as the armor-layer mixins.
+ * The body draw is wrapped to record the glow silhouette during the real draw, instead of walking the model a
+ * second time. A wrap rather than a redirect, so other mods hooking the same draw (Nothing Things' cursed tint)
+ * chain with it instead of one failing to apply.
  */
 @Mixin(LivingEntityRenderer.class)
 public class LivingEntityRendererMixin {
-
-    // HEAD: wrap buffer source so every entity_* RT picks up the glint fan-out
 
     @ModifyVariable(method = "m_7392_", at = @At("HEAD"), argsOnly = true, require = 0)
     private MultiBufferSource cg_wrapBuf_srg(MultiBufferSource original,

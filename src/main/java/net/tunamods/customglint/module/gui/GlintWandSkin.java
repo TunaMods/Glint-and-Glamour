@@ -8,10 +8,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import java.util.Locale;
 
 /**
- * A Glint Wand (editor) skin: a background PNG plus a palette for everything the screen draws over it
- * (buttons, swatches, labels, the channel fields). The window frame, column divider and preview recess
- * live in the PNG; the palette colours the rest so the same draw code reads on a light or dark theme. Add a
- * skin by appending it to {@link #ALL} with its palette and a matching {@code glint_wand_<name>.png}; the
+ * Add a skin by appending it to {@link #ALL} with its palette and a matching {@code glint_wand_<name>.png}; the
  * in-window button cycles them and the choice persists.
  */
 class GlintWandSkin extends SkinBase {
@@ -24,14 +21,11 @@ class GlintWandSkin extends SkinBase {
     int chR, chG, chB;
     int costOk, costBad;
 
-    // Layer-tab faces + the selection ring.
     int tabActive, tabIdle, ring;
 
     GlintWandSkin(String name) {
         super(name);
     }
-
-    // Skins
 
     static final GlintWandSkin DEFAULT = new GlintWandSkin("Default");
     static final GlintWandSkin DARK = new GlintWandSkin("Dark");

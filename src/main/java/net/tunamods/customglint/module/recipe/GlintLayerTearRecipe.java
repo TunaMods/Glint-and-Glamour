@@ -16,7 +16,6 @@ import net.tunamods.customglint.module.item.GlintLayerTearItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/** Layer Tear + two colored trims → the first trim carrying both trims' layers stacked, capped at MAX_LAYERS. */
 public class GlintLayerTearRecipe extends CustomRecipe {
 
     public static final SimpleCraftingRecipeSerializer<GlintLayerTearRecipe> SERIALIZER =

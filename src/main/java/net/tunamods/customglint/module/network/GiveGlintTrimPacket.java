@@ -14,10 +14,6 @@ import net.tunamods.customglint.module.item.ModItems;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: the wand editor's "give a trim" button. Mints a Glint Trim carrying the editor's current build and
- * puts it in the sender's inventory. Holding a wand is the gate.
- */
 public class GiveGlintTrimPacket {
 
     public final CustomGlint.Layer[] layers;

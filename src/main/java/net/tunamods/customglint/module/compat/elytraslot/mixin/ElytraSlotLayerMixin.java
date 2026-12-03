@@ -29,23 +29,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Standalone-only ElytraSlot compat. ElytraSlot adds a dedicated Curios slot (id {@code elytra},
- * or sometimes {@code back} when its compatibility provider routes through Curios' back slot)
- * and renders the equipped elytra via its own {@code ElytraSlotLayer}. Vanilla's
- * {@code ElytraLayer} (which our {@code ElytraLayerMixin} hooks) only checks the chestplate
- * slot, so the glint never fires for Curios-slot elytras.
- *
- * Inject at TAIL of {@code ElytraSlotLayer.lambda$render$0} (the per-elytra render body invoked
- * from {@code Optional.ifPresent}). The lambda has just executed: {@code pushPose} →
- * {@code translate(0, 0, 0.125)} → {@code copyPropertiesTo} → {@code setupAnim} →
- * {@code renderToBuffer} → {@code popPose}. At TAIL the pose is restored, so we re-apply the same
- * (0, 0, 0.125) offset before drawing our glint / outline. The {@code elytraModel} field still
- * holds the setupAnim state from the prior call (model rotations aren't pose state), so there's no need
- * to re-run setupAnim.
- *
- * {@code ElytraRenderResult} is referenced only via {@code @Coerce Object} + reflection so this
- * compat class has zero compile/runtime dep on ElytraSlot. Same soft-compat pattern as our other
- * standalone-only mixins.
+ * ElytraSlot draws a Curios-slot elytra through its own ElytraSlotLayer, which ElytraLayerMixin never sees. Injected
+ * at TAIL of lambda$render$0, the per-elytra body, which has popped its (0, 0, 0.125) translate, so the offset is
+ * applied again; elytraModel keeps its setupAnim state. ElytraRenderResult is reached through @Coerce Object and
+ * reflection, so there is no ElytraSlot dep.
  */
 @Pseudo
 @Mixin(targets = "com.illusivesoulworks.elytraslot.client.ElytraSlotLayer", remap = false)

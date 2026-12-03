@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * See {@link EntityHippogryphArmorSyncMixin}. Hippocampus inventory field is `inventory`, and
  * IaF reacts to inventory changes by overriding ContainerListener.containerChanged (vanilla
  * m_5757_) directly rather than exposing a custom refreshInventory. Dual SRG/named injection
- * because containerChanged IS a vanilla method (remapped between obf production and deobf dev),
+ * because containerChanged is a vanilla method (remapped between obf production and deobf dev),
  * even though the class itself is remap=false.
  */
 @Pseudo

@@ -47,8 +47,12 @@ import java.util.Optional;
  * 2. GLINT: render glint passes with stencil test EQUAL slot; glint only appears on that
  *    decoration's opaque texels. LEQUAL depth handles occlusion.
  * Each {@code applyDecorationGlint} call takes a fresh slot from {@code CustomGlintRenderer.nextStencilSlot()}
- * so overlapping decorations don't cross-contaminate. There are three dispatch paths (shaders on / off /
- * absent); {@link #clearCaches()} releases the per-slot caches on reload and on logout.
+ * so overlapping decorations don't cross-contaminate. There are two dispatch paths (a shader pack active, or
+ * not); {@link #clearCaches()} releases the per-slot caches on reload and on logout.
+ *
+ * <p>The glint RenderTypes themselves are built by the core ({@link CustomGlintRenderer#buildModelGlint},
+ * {@link CustomGlintRenderer#buildChromaticStencilGlint}) with this class's depth test and layering, so a
+ * decoration scrolls, tints, draws its simultaneous colors and is evicted exactly like every other surface.
  */
 public final class EpicKnightsGlintRT extends RenderStateShard {
     private EpicKnightsGlintRT() { super("", () -> {}, () -> {}); }
@@ -76,7 +80,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     }
 
     // A value key, since these are looked up per layer per color every frame. The whole layer is in it, so two
-    // layers that differ only in interpolation or simultaneity no longer share a RenderType and its color.
+    // layers that differ only in interpolation or simultaneity don't share a RenderType and its color.
     // slot is -1 for the shader-pack cache, colorIdx -1 for chromatic.
     private record DecoKey(int slot, CustomGlint.Layer layer, int layerIdx, int colorIdx) {}
 
@@ -155,7 +159,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         return rt;
     }
 
-    /** Per-slot GLINT layering: VIEW_OFFSET_Z polygon offset + stencil EQUAL v. */
+    // stencil EQUAL v, with vanilla VIEW_OFFSET_Z's polygon offset (-1, -10)
     private static RenderStateShard.LayeringStateShard ekGlintStencilTestLayeringSlot(final int v) {
         return new RenderStateShard.LayeringStateShard(
                 "custom_glint_ek_glint_stencil_test_slot_v" + v,
@@ -256,7 +260,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
             return null;
         }
         // Existence check avoids triggering the missing-texture pink fallback (which has
-        // full alpha → would write stencil over the entire decoration cuboid).
+        // full alpha, so it would write stencil over the entire decoration cuboid).
         return Minecraft.getInstance().getResourceManager().getResource(sibling).isPresent() ? sibling : null;
     }
 

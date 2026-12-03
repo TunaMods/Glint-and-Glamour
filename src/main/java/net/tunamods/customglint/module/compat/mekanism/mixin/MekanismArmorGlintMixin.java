@@ -13,16 +13,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only Mekanism special-armor compat. Every {@code ICustomArmor} implementation (MekaSuit,
- * Jetpack, Free Runners and their armored variants, Scuba tank/mask) draws its geometry through
- * {@code ItemRenderer.getFoilBufferDirect}. We arm {@link MekanismArmorGlint} for the span of one
- * {@code ICustomArmor.render} so {@code FoilBufferMixin} fans the glint onto that method's return only
- * for Mekanism special armor. The plain Hazmat suit stays on the vanilla armor path our core mixin
- * already handles. RETURN flushes the recorded glow silhouette.
- *
- * All five share the {@code ICustomArmor.render} descriptor (vanilla types only), so one mixin covers
+ * The five {@code ICustomArmor} classes below share the {@code render} descriptor (vanilla types only), so one mixin covers
  * every piece. The armored Jetpack/Free Runner variants are static instances of the same classes, so
- * they are covered too. {@code remap = false}: the targets are Mekanism-owned.
+ * they are covered too.
  */
 @Pseudo
 @Mixin(targets = {

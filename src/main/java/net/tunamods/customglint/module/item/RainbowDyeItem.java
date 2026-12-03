@@ -13,14 +13,9 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 
-/**
- * A "rainbow" dye: a white-dye sprite carrying a built-in rainbow glint. Used at the Glint Table to set a
- * colour shard to any custom hex (the shard's dye-bar slot opens a hex entry); one rainbow dye is consumed
- * per printed custom-hex colour.
- */
+/** At the Glint Table it sets a colour shard to any custom hex; one is used per printed custom colour. */
 public class RainbowDyeItem extends Item {
 
-    /** The built-in rainbow glint colours (ROYGBIV) shown on the item icon. */
     private static final int[] RAINBOW = {
         0xFFFF0000, 0xFFFF8000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFF8800FF
     };

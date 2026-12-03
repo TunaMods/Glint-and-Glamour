@@ -51,6 +51,6 @@ public class GlintServerBlueprintsSyncPacket {
         });
     }
 
-    /** Drops the mirror on disconnect so a later session can't read the previous server's blueprints. */
+    // On disconnect, so a later session can't read the previous server's data.
     public static void clearClient() { CLIENT_SERVER_BLUEPRINTS.clear(); }
 }

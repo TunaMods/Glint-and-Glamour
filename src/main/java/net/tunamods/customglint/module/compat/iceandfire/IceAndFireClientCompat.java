@@ -4,15 +4,9 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
- * Client-only half of the Ice & Fire compat, reached from {@link IceAndFireCompat#register()} via
- * {@code DistExecutor.safeRunWhenOn(Dist.CLIENT, () -> IceAndFireClientCompat::run)}. Everything
- * that touches the renderer lives in the client mixins ({@code RenderTrollWeaponMixin},
- * {@code RenderDeathWormGauntletMixin}, the three armor layer mixins); all this side does is clear
- * {@link MountArmorCache} on logout.
- *
- * <p>Per-entity-leave eviction covers normal play, but a disconnect or dimension change that
- * doesn't cleanly fire {@code EntityLeaveLevelEvent} for every tracked mount would otherwise leave
- * stale stacks keyed by reusable entity ids.
+ * Clears {@link MountArmorCache} on logout. Per-entity-leave eviction covers normal play, but a disconnect or
+ * dimension change that doesn't fire EntityLeaveLevelEvent for every tracked mount would leave stale stacks under
+ * reusable entity ids. Client only; the rendering is all in the mixins.
  */
 public final class IceAndFireClientCompat {
     private IceAndFireClientCompat() {}

@@ -13,12 +13,8 @@ import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/**
- * Shared shape for the single-property trim modifier recipes: one glint trim plus 1-8 of a modifier item
- * ({@link #modifier()}) → the same trim with one property changed by the count. Scale (slime), speed
- * (redstone), and alpha (glass) each supply only the item and the {@link #apply} step.
- */
 public abstract class AbstractTrimModifierRecipe extends CustomRecipe {
+    // The trim takes one slot of a 3x3 grid, leaving 8.
     protected static final int MAX_MODIFIERS = 8;
 
     protected AbstractTrimModifierRecipe(ResourceLocation id, CraftingBookCategory category) {

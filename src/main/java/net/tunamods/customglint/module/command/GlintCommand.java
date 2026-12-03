@@ -108,7 +108,9 @@ public class GlintCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("glint")
-            .requires(s -> s.hasPermission(2)) // op level 2, the usual bar for world-editing commands
+            .requires(s -> s.hasPermission(2))
+            // apply <design> <colors> [speed] [smooth] [scale] [simultaneous]: one executor at every depth,
+            // which reads each optional argument or takes its default.
             .then(Commands.literal("apply")
                 .then(Commands.argument("design", StringArgumentType.word())
                     .suggests(SUGGEST_DESIGNS)
@@ -138,6 +140,7 @@ public class GlintCommand {
                     .executes(ctx -> export(ctx.getSource(),
                         StringArgumentType.getString(ctx, "name")))))
             .then(GlintRuleCommand.node())
+            // entity <targets> apply <design> <colors> [glowing] [speed] [smooth] [scale] [simultaneous]
             .then(Commands.literal("entity")
                 .then(Commands.argument("targets", EntityArgument.entities())
                     .then(Commands.literal("apply")
@@ -241,9 +244,6 @@ public class GlintCommand {
         return 1;
     }
 
-    /** Unlocks every Glint Table design at once: stores all built-in designs (+ the Glow Trim) into the
-     *  player's design library so the whole left palette is usable, instead of depositing each trim one by
-     *  one from creative. */
     private static int cheat(CommandSourceStack source) {
         ServerPlayer player = requirePlayer(source);
         if (player == null) return 0;
@@ -370,8 +370,6 @@ public class GlintCommand {
         return CustomGlint.designFromName(key);
     }
 
-    /** Parses a comma-separated color-name list to ARGB (capped at MAX_COLORS_PER_LAYER, since the renderer
-     *  fans out one draw per color), or reports the offending name and returns null. */
     private static int[] parseColors(CommandSourceStack source, String colorsArg) {
         String[] parts = colorsArg.split(",");
         if (parts.length > CustomGlint.MAX_COLORS_PER_LAYER)

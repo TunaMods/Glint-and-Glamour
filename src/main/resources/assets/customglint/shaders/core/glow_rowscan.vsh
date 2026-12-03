@@ -1,8 +1,7 @@
 #version 150
 
 // glow_composite.vsh, for glow_rowscan. A copy rather than a shared program so each core shader owns its stages.
-// Keep the two identical. Fullscreen quad: Position.xy arrives in [0,1] and is remapped to NDC, and UV0 passes
-// straight through as the screen texCoord.
+// Keep the two identical.
 
 in vec3 Position;
 in vec2 UV0;

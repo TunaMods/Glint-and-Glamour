@@ -15,14 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 
-/**
- * S→C: the server's item glint rules ({@code /glint rule item}), sent on join and after every rule change or
- * reload. The client swaps them into {@link CustomGlint#setRuleItemGlints}, which the render paths read through
- * {@code CustomGlint.readCached}. Only item rules travel: loot and drop rules are applied on the server.
- */
 public class GlintRulesSyncPacket {
 
-    /** Sanity cap on the wire count; one rule per item, so a real set is far smaller. */
+    // Sanity cap; one rule per item.
     private static final int MAX_RULES = 4096;
 
     private final Map<ResourceLocation, CompoundTag> rules;

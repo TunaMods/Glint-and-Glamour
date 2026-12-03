@@ -16,20 +16,10 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 
 /**
- * Folds entity-surface render layers into the body glow outline. {@code renderColoredCutoutModel} is the
- * single chokepoint every cutout-overlay layer draws through, directly (SheepFurLayer wool, SaddleLayer,
- * MushroomCowMushroomLayer, …) and via {@code coloredCutoutModelCopyLayerRender} (StrayClothingLayer,
- * DrownedOuterLayer, VillagerProfessionLayer, …).
- *
- * <p>The capture is an IN-PHASE TEE: a {@link WrapOperation} on the surface model's {@code renderToBuffer} routes
- * the single real draw through a recording consumer when the entity glows, tracing each surface against its
- * own texture under the entity's shared CAT_ENTITY id (so wool/saddle/clothing merge into the figure's one
- * ring). No second model render; the real surface still draws unchanged, and a non-glowing entity pays one
- * extra method call.
- *
- * <p>Dual SRG/named @WrapOperation, both {@code remap=false} so exactly one resolves per environment. A wrap
- * rather than a redirect, so a mod that redirects the same draw (Mo' Bends' bent outer layer) chains with it,
- * and its draw is the one captured.
+ * renderColoredCutoutModel is the one call every cutout-overlay layer draws through (wool, saddles, stray and
+ * drowned clothing, villager professions), so wrapping its draw records each surface into the figure's glow ring
+ * during the real draw. A wrap rather than a redirect, so a mod redirecting the same draw (Mo' Bends' bent outer
+ * layer) chains with it and its draw is the one captured.
  */
 @Mixin(RenderLayer.class)
 public class RenderLayerMixin {

@@ -26,7 +26,6 @@ import java.util.function.Supplier;
 
 public class GlintTrimLootModifier extends LootModifier {
 
-    /** Patterns matching the loot origin's biome category get this weight multiplier. */
     private static final float BIOME_MATCH_BONUS = 3.0f;
 
     public static final Supplier<Codec<GlintTrimLootModifier>> CODEC =
@@ -35,8 +34,7 @@ public class GlintTrimLootModifier extends LootModifier {
 
     private static final Map<String, Float> PATTERN_WEIGHTS = buildWeights();
 
-    /** Biome-category predicate paired with the pattern names that get {@link #BIOME_MATCH_BONUS} in that
-     *  biome. Checked in order; a pattern belongs to at most one category, so order does not affect results. */
+    // A pattern belongs to at most one category, so the order doesn't matter.
     private static final List<BiomeCategory> BIOME_CATEGORIES = List.of(
         new BiomeCategory(GlintTrimLootModifier::isNetherBiome, Set.of("fire", "ember", "plasma", "oil", "smoke")),
         new BiomeCategory(GlintTrimLootModifier::isEndBiome, Set.of("glitch", "matrix", "static", "vanilla", "arcs", "pulse")),
@@ -57,20 +55,17 @@ public class GlintTrimLootModifier extends LootModifier {
 
     private static Map<String, Float> buildWeights() {
         Map<String, Float> weights = new HashMap<>();
-        // Nether
         weights.put("fire", 10.0f);
         weights.put("ember", 10.0f);
         weights.put("plasma", 10.0f);
         weights.put("oil", 8.0f);
         weights.put("smoke", 8.0f);
-        // The End
         weights.put("glitch", 10.0f);
         weights.put("matrix", 10.0f);
         weights.put("static", 10.0f);
         weights.put("vanilla", 8.0f);
         weights.put("arcs", 8.0f);
         weights.put("pulse", 8.0f);
-        // Ocean
         weights.put("tide", 10.0f);
         weights.put("wave", 10.0f);
         weights.put("ripple", 10.0f);
@@ -78,19 +73,16 @@ public class GlintTrimLootModifier extends LootModifier {
         weights.put("scales", 9.0f);
         weights.put("silk", 8.0f);
         weights.put("net", 8.0f);
-        // Desert
         weights.put("dunes", 10.0f);
         weights.put("sand", 10.0f);
         weights.put("solid", 8.0f);
         weights.put("swirl", 8.0f);
-        // Forest
         weights.put("petal", 10.0f);
         weights.put("feather", 10.0f);
         weights.put("blobs", 9.0f);
         weights.put("cascade", 8.0f);
         weights.put("debris", 8.0f);
         weights.put("mosaic", 8.0f);
-        // Mountains
         weights.put("crystal", 10.0f);
         weights.put("diamonds", 10.0f);
         weights.put("vein", 9.0f);
@@ -99,13 +91,10 @@ public class GlintTrimLootModifier extends LootModifier {
         weights.put("mesh", 8.0f);
         weights.put("grid", 8.0f);
         weights.put("tile", 8.0f);
-        // Snow
         weights.put("frost", 10.0f);
         weights.put("aurora", 10.0f);
         weights.put("shimmer", 8.0f);
-        // Swamp
         weights.put("weave", 10.0f);
-        // Plains
         weights.put("stars", 10.0f);
         weights.put("lightning", 10.0f);
         weights.put("halo", 9.0f);
@@ -113,9 +102,6 @@ public class GlintTrimLootModifier extends LootModifier {
         weights.put("glow", 8.0f);
         weights.put("sheen", 8.0f);
         weights.put("sparkle", 8.0f);
-        // Mushroom
-        // (inherits from plains)
-        // Universal fallback
         weights.put("chevron", 1.0f);
         weights.put("checker", 1.0f);
         weights.put("crosshatch", 1.0f);
@@ -138,7 +124,6 @@ public class GlintTrimLootModifier extends LootModifier {
                 .orElse("plains");
         }
 
-        // Weight each pattern once into the array, then walk it to pick.
         List<String> patterns = GlintTrimItem.PATTERNS;
         float[] weights = new float[patterns.size()];
         float totalWeight = 0.0f;
@@ -209,22 +194,21 @@ public class GlintTrimLootModifier extends LootModifier {
         ResourceLocation tableId = context.getQueriedLootTableId();
         if (tableId == null || !tableId.getPath().startsWith("chests/")) return generatedLoot;
 
-        // Trims: cascading rolls (22% for 1st, 12% for 2nd, 8% for 3rd). Safe to cascade now that loot trims
-        // are always blank, same design/type stacks, so extra rolls don't clutter the inventory.
+        // Cascading rolls (22%, then 12%, then 8%). Loot trims are blank and stack, so extra rolls don't clutter.
         int trimCount = 0;
         if (context.getRandom().nextFloat() < 0.22f) trimCount++;
         if (trimCount > 0 && context.getRandom().nextFloat() < 0.12f) trimCount++;
         if (trimCount > 1 && context.getRandom().nextFloat() < 0.08f) trimCount++;
 
         for (int t = 0; t < trimCount; t++) {
-            // Glow trims share this pool as the rarer variant (~1 in 4 trim drops). Both drop blank.
+            // Glow trims share this pool as the rarer variant. Both drop blank.
             if (context.getRandom().nextFloat() < 0.25f) {
                 generatedLoot.add(new ItemStack(ModItems.GLOW_TRIM.get()));
                 continue;
             }
             String pattern = selectPattern(context);
             ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            // designFromName maps "vanilla"→VANILLA and "chromatic"→the CHROMATIC sentinel (no PNG); setPattern
+            // designFromName maps "vanilla" to VANILLA and "chromatic" to the CHROMATIC sentinel (no PNG); setPattern
             // then rolls a chromatic seed. Building the RL inline would mint a dead chromatic.png path.
             GlintTrimItem.setPattern(trim, CustomGlint.designFromName(pattern));
             generatedLoot.add(trim);
@@ -233,8 +217,7 @@ public class GlintTrimLootModifier extends LootModifier {
         ItemStack treasure = BuiltinTrims.rollTreasure(tableId, context.getRandom());
         if (!treasure.isEmpty()) generatedLoot.add(treasure);
 
-        // Tears and rainbow dye stack to 64 and get consumed in bulk, so they keep the cascading rolls (20% /
-        // 10% / 5%). Each type rolls independently.
+        // Tears and rainbow dye stack to 64 and are used up in bulk, so they keep cascading rolls, each type on its own.
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance());
@@ -245,7 +228,6 @@ public class GlintTrimLootModifier extends LootModifier {
         return generatedLoot;
     }
 
-    /** Up to three cascading rolls (20% → 10% → 5%) that each add one {@code item} to the loot. */
     private static void rollCascade(LootContext context, ObjectArrayList<ItemStack> loot,
                                     Supplier<ItemStack> item) {
         if (context.getRandom().nextFloat() < 0.20f) {

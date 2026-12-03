@@ -41,7 +41,6 @@ public final class MountArmorSync {
         }
     }
 
-    /** Broadcasts to all players tracking the entity. */
     public static void broadcast(Entity entity, ItemStack stack) {
         if (entity.level().isClientSide) return;
         ModNetworking.CHANNEL.send(
@@ -49,7 +48,6 @@ public final class MountArmorSync {
                 new GlintMountArmorSyncPacket(entity.getId(), stack));
     }
 
-    /** Sends current state to a single newly-tracking player. */
     public static void sendTo(ServerPlayer player, Entity entity, ItemStack stack) {
         ModNetworking.CHANNEL.send(
                 PacketDistributor.PLAYER.with(() -> player),

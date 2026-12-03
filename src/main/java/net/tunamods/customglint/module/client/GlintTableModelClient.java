@@ -32,13 +32,8 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.block.GlintTableBlockEntity;
 import net.tunamods.customglint.module.block.ModBlocks;
 
-/**
- * Makes the placed Glint Table re-skin to match the player's chosen GUI skin (Default / Dark / Forge), a
- * purely client-side cosmetic tied to {@link GlintGuiConfig#tableSkin()}. Each (skin, facing) pair has its
- * own variant model; the block's baked model for every facing is replaced by a delegate that forwards to the
- * variant for the current skin. Cycling the skin calls {@link #refresh()} so the sections holding a table
- * re-mesh. Any baking-API failure falls back to the static (Forge) model rather than crashing.
- */
+/** Re-skins the placed Glint Table with the GUI skin: each facing's baked model is replaced by a delegate that forwards
+ *  to the current skin's variant. A baking failure leaves the static model. */
 public final class GlintTableModelClient {
     private GlintTableModelClient() {}
 
@@ -99,7 +94,6 @@ public final class GlintTableModelClient {
         CLIENT_TABLES.clear();
     }
 
-    /** Re-mesh only the sections that contain a Glint Table so a placed table picks up a just-changed skin. */
     public static void refresh() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -111,7 +105,6 @@ public final class GlintTableModelClient {
         }
     }
 
-    /** Delegating baked model that forwards to the standalone variant for the current GUI skin + its facing. */
     private static final class SkinSwitchModel implements BakedModel {
         private final BakedModel fallback;
         private final Map<String, BakedModel> perSkin;

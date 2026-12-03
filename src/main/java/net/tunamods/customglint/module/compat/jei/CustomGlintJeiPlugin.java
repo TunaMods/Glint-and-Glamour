@@ -120,7 +120,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
     private static class MergeDisplay extends GlintTrimMergeRecipe {
         private final ResourceLocation design;
-        private final int[] colors; // one color per input trim
+        private final int[] colors;
 
         MergeDisplay(ResourceLocation id, ResourceLocation design, int[] colors) {
             super(id, CraftingBookCategory.MISC);
@@ -385,7 +385,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override
         public void setRecipe(IRecipeLayoutBuilder builder, ICraftingGridHelper helper, IFocusGroup focuses) {
             helper.createAndSetInputs(builder, inputs, width, height);
-            helper.createAndSetOutputs(builder, outputs);
+            helper.createAndSetOutputs(builder, outputs); // several stacks in one slot, which JEI cycles
         }
 
         @Override public ResourceLocation getRegistryName() { return id; }
@@ -437,10 +437,10 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override public boolean isSpecial() { return false; }
     }
 
-    // Several single-color Glow Trims → one multi-color Glow Trim (mirrors GlowTrimMergeRecipe / the glint
+    // Several single-color Glow Trims into one multi-color Glow Trim (mirrors GlowTrimMergeRecipe / the glint
     // MergeDisplay). Shapeless, so no category extension: JEI packs the inputs itself.
     private static class GlowMergeDisplay extends GlowTrimMergeRecipe {
-        private final int[] colors; // one color per input trim
+        private final int[] colors;
 
         GlowMergeDisplay(ResourceLocation id, int[] colors) {
             super(id, CraftingBookCategory.MISC);
@@ -468,8 +468,6 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         }
     }
 
-    // Smithing: Glow Trim (template) + base item + Glowstone Dust → the base item carrying a colored glow
-    // outline (mirrors GlowTrimSmithingRecipe; leaves any existing glint on the base untouched).
     private static class GlowSmithingDisplay extends SmithingTransformRecipe {
         private final int[] colors;
         private final Item base;
@@ -656,11 +654,9 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         glowTrimDisplays.add(new GlowTrimDisplay(CustomGlint.res("jei_glow_2"), aurora,  0xFFFFDD00));
         registration.addRecipes(RecipeTypes.CRAFTING, glowTrimDisplays);
 
-        // Glow Trim + dye → colored Glow Trim (one entry; the dye slot cycles all 16).
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new GlowDyeDisplay(CustomGlint.res("jei_glow_dye"))));
 
-        // Glow Trim merge: several single-color Glow Trims → one multi-color Glow Trim (stacks like the glint merge).
         int[] glowMergeColors = { 0xFFFF0000, 0xFF0000FF, 0xFF00FFFF, 0xFFFFFF00, 0xFF8800CC, 0xFF00FF00, 0xFFFF8000, 0xFFFF80A0 };
         List<CraftingRecipe> glowMergeDisplays = new ArrayList<>();
         for (int n = 2; n <= 8; n++) {

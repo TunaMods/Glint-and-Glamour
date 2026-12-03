@@ -8,11 +8,7 @@ import net.tunamods.customglint.module.item.GlintWandItem;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: the wand editor's Import trash icon deletes a shared blueprint from the server's pool
- * ({@link ServerBlueprints}). No op check: the wand is the gate (matching the save path). The server
- * removes the file and re-syncs so the sender's Import list updates.
- */
+/** No op check: holding the wand is the gate, as on the save path. */
 public class GlintWandDeleteBlueprintPacket {
 
     public final String name;
@@ -31,7 +27,6 @@ public class GlintWandDeleteBlueprintPacket {
 
     public static void handle(GlintWandDeleteBlueprintPacket pkt, Supplier<NetworkEvent.Context> ctx) {
         NetHandlers.withSender(ctx, sp -> {
-            // Holding a wand is the only gate, so enforce it server-side (matching the save path).
             if (!GlintWandItem.isHeld(sp)) return;
             ServerBlueprints.delete(pkt.name);
             ServerBlueprints.syncTo(sp);

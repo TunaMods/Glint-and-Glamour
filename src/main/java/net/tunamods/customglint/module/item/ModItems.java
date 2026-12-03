@@ -9,8 +9,6 @@ import net.minecraftforge.registries.RegistryObject;
 import net.tunamods.customglint.CustomGlintMod;
 import net.tunamods.customglint.module.block.ModBlocks;
 
-/** All item registrations for the full standalone mod. The item holders are referenced across the module
- *  (recipes, loot, GUI, command), so they live here rather than inline in {@link CustomGlintMod}. */
 public final class ModItems {
     private ModItems() {}
 
@@ -53,8 +51,7 @@ public final class ModItems {
     public static final RegistryObject<TrimPowderItem> TRIM_POWDER = ITEMS.register("trim_powder",
             () -> new TrimPowderItem(new Item.Properties()));
 
-    /** BlockItem for the Glint Table. The block/BE/menu registries live in module.block / module.menu;
-     *  the block holder resolves at item-registration time (blocks register first). */
+    // Blocks register before items, so the block holder resolves here.
     public static final RegistryObject<BlockItem> GLINT_TABLE_ITEM = ITEMS.register("glint_table",
             () -> new BlockItem(ModBlocks.GLINT_TABLE_BLOCK.get(), new Item.Properties()));
 

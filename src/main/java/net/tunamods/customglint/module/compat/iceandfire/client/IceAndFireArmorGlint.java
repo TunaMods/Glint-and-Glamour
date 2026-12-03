@@ -26,15 +26,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Client-only glue shared by the three IaF armor layer mixins (dragon, hippogryph, hippocampus).
- * All three re-render the layer's parent entity model with our glint render types after IaF has
- * drawn its own base armor pass, and all three have to reach that model and the mount's armor tier
- * reflectively. The mixins keep everything that differs: the injection points, how the armor
- * texture is resolved, and the depth setup of the base draw.
- *
- * EntityModel&lt;?&gt; access: cannot @Shadow getParentEntityModel&lt;?&gt; because the mixin can't declare
- * an extends clause onto RenderLayer&lt;EntityDragonBase, ...&gt; without compile-time access to those
- * types. Resolve via reflection by return-type match on RenderLayer's no-arg method.
+ * Shared by the three IaF armor layer mixins, which all draw the layer's parent model again with the glint and reach
+ * that model and the armor tier reflectively. The parent model is found by return type among RenderLayer's no-arg
+ * methods, since a mixin can't extend RenderLayer over IaF's types to shadow it.
  */
 public final class IceAndFireArmorGlint {
     private IceAndFireArmorGlint() {}

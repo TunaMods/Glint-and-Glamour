@@ -26,20 +26,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Intercepts ElytraLayer.render at RETURN to draw custom glint and (if glowing) stencil outline on the elytra model.
- * Elytra uses armorCutoutNoCull (VIEW_OFFSET_Z_LAYERING), so forArmorGlint works correctly here.
- * Vanilla pops the pose before returning, so the inject re-applies the (0, 0, 0.125) elytra offset.
- */
 @Mixin(ElytraLayer.class)
 public class ElytraLayerMixin {
 
     @Shadow(aliases = {"f_116935_"}) private ElytraModel<?> elytraModel;
 
-    /** Vanilla elytra texture for the glow-outline trace, hoisted so it isn't reallocated per elytra per frame. */
     private static final ResourceLocation CG_ELYTRA_TEX = new ResourceLocation("minecraft", "textures/entity/elytra.png");
 
-    /** SRG target: injects at RETURN of render in obfuscated environments. */
     @Inject(method = "m_6494_", at = @At("RETURN"), require = 0)
     private void cg_elytraGlint_srg(PoseStack poseStack, MultiBufferSource buffer,
             int packedLight, LivingEntity entity, float limbSwing, float limbSwingAmount,
@@ -48,7 +41,6 @@ public class ElytraLayerMixin {
         applyElytraGlint((ElytraLayer<LivingEntity, ?>)(Object)this, poseStack, buffer, packedLight, entity, this.elytraModel);
     }
 
-    /** Named target: injects at RETURN of render in dev/deobf environments. */
     @Inject(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",
         at = @At("RETURN"), require = 0, remap = false

@@ -52,16 +52,10 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-/**
- * The Glint Wand editor: a free-standing (non-container) client screen that builds a multi-layer glint in
- * memory and pushes it to the server as packets. Left column holds the item preview and the action buttons,
- * right column the per-layer controls; three modal overlays (design / import / item pickers) draw on top.
- * Client-only: nothing here is reachable from the server side.
- */
+/** Client-only. The glint lives in memory here and reaches the server only as packets. */
 @OnlyIn(Dist.CLIENT)
 public class GlintEditorScreen extends Screen {
 
-    // Layout constants
     private static final int PANEL_W    = 300;
     private static final int PANEL_H    = 270;
     private static final int PREVIEW_SZ = 80;
@@ -82,7 +76,6 @@ public class GlintEditorScreen extends Screen {
     }
 
     private static ResourceLocation designRL(String name) {
-        // Canonical resolver so the vanilla/chromatic sentinels map correctly (a local copy would miss them).
         return CustomGlint.designFromName(name);
     }
 
@@ -164,13 +157,11 @@ public class GlintEditorScreen extends Screen {
 
     private int editingColorIdx = 0;
 
-    // glow state
     private boolean glowEnabled = false;
     private final List<Integer> glowOverrideColors = new ArrayList<>();
     private boolean editingGlowColor = false;
     private int editingGlowColorIdx = 0;
 
-    // trim name and color
     private String trimName = "";
     private int trimNameColor = 0xFFFFFFFF;
 
@@ -354,8 +345,6 @@ public class GlintEditorScreen extends Screen {
         if (aBox != null) { aBox.setResponder(null); aBox.setValue(String.valueOf(editA)); aBox.setResponder(this::onAChanged); }
     }
 
-    // EditBox responders
-
     private void onHexChanged(String s) {
         if (s.length() != 6) return;
         try {
@@ -369,8 +358,7 @@ public class GlintEditorScreen extends Screen {
         } catch (NumberFormatException ignored) {}
     }
 
-    /** Parse and clamp one 0-255 channel box, apply it, and refresh. syncHex re-derives the hex field from
-     *  R/G/B; alpha skips it since it isn't part of the hex. */
+    // syncHex re-derives the hex field from R, G and B; alpha skips it, being no part of the hex.
     private void onChannelChanged(String s, IntConsumer setChannel, boolean syncHex) {
         try {
             int v = Integer.parseInt(s);
@@ -489,7 +477,6 @@ public class GlintEditorScreen extends Screen {
             }
         }), "screen.customglint.glint_editor.tip.remove_color");
 
-        // Add color [+]
         tip(bevel(px + 100 + currentColors().size() * 18 + 16, py + 50, 14, 14, () -> "+", () -> {
             List<Integer> colors = currentColors();
             if (colors.size() < CustomGlint.MAX_COLORS_PER_LAYER) {
@@ -500,7 +487,6 @@ public class GlintEditorScreen extends Screen {
             }
         }), "screen.customglint.glint_editor.tip.add_color");
 
-        // Hex EditBox
         hexBox = addRenderableWidget(new EditBox(font, px + 136, py + 68, 58, 12, Component.translatable("screen.customglint.glint_editor.hex_field")));
         hexBox.setMaxLength(6);
         hexBox.setValue(String.format("%06X", (editR << 16) | (editG << 8) | editB));
@@ -623,7 +609,7 @@ public class GlintEditorScreen extends Screen {
             }
         }), "screen.customglint.glint_editor.tip.name");
 
-        // Name text field. Re-seed the value from trimName BEFORE wiring the responder, so an init() re-run
+        // Name text field. Re-seed the value from trimName before wiring the responder, so an init() re-run
         // (resize, or the rebuildWidgets that follows loading an import) keeps the name instead of blanking it.
         trimNameBox = addRenderableWidget(new EditBox(font, px + 100, py + 254, 90, 12, Component.translatable("screen.customglint.glint_editor.trim_name")));
         trimNameBox.setMaxLength(32);
@@ -662,12 +648,10 @@ public class GlintEditorScreen extends Screen {
                 rebuildWidgets();
             }), "screen.customglint.glint_editor.tip.glow_mode");
 
-            // Glow color hex input
             glowHexBox = addRenderableWidget(new EditBox(font, px + 248, py + 220, 46, 12, Component.translatable("screen.customglint.glint_editor.glow_hex")));
             glowHexBox.setMaxLength(6);
             syncGlowHexBox();
 
-            // Remove last glow color [−]
             bevel(px + 100 + glowOverrideColors.size() * 18, py + 234, 14, 14, () -> "−", () -> {
                 if (glowOverrideColors.size() > 1) {
                     glowOverrideColors.remove(glowOverrideColors.size() - 1);
@@ -679,7 +663,6 @@ public class GlintEditorScreen extends Screen {
                 }
             });
 
-            // Add glow color [+]
             bevel(px + 100 + glowOverrideColors.size() * 18 + 16, py + 234, 14, 14, () -> "+", () -> {
                 if (glowOverrideColors.size() < CustomGlint.MAX_COLORS_PER_LAYER) {
                     glowOverrideColors.add(0xFFFFFFFF);
@@ -715,8 +698,6 @@ public class GlintEditorScreen extends Screen {
         try {
             Path configDir = ModConfigPaths.TRIMS_DIR;
             if (Files.exists(configDir)) {
-                // try-with-resources: Files.list holds an open directory handle that must be closed, else
-                // each open of the Import picker leaks one OS file descriptor.
                 try (var stream = Files.list(configDir)) {
                     stream.filter(p -> p.toString().endsWith(".json"))
                         .map(p -> p.getFileName().toString().replace(".json", ""))
@@ -724,14 +705,12 @@ public class GlintEditorScreen extends Screen {
                 }
             }
         } catch (Exception e) {
-            // No readable config dir (missing, or an IO error listing it): show no local designs.
         }
         rebuildImportList();
     }
 
-    /** Rebuild the Import list from the personal local trims and the synced server pool, then the built-in
-     *  trims, and re-apply the search filter. Case-insensitive sort; personal entries win a name collision (see
-     *  {@link #localGlints}), and a saved trim under a built-in's name stands in for it. */
+    // Personal trims and the server pool, then the built-ins. A personal entry wins a name clash, and a saved trim
+    // under a built-in's name stands in for it.
     private void rebuildImportList() {
         Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         names.addAll(localGlints);
@@ -762,8 +741,7 @@ public class GlintEditorScreen extends Screen {
         return BuiltinTrims.get(name);
     }
 
-    /** Delete an Import entry: a personal one removes its local file, a shared one asks the server to drop it
-     *  (the wand is the gate) and mirrors the removal locally for instant feedback. Then rebuild the list. */
+    // A shared entry is dropped on the server (holding the wand is the gate) and here at once.
     private void deleteImport(String name) {
         if (localGlints.contains(name)) {
             try {
@@ -902,7 +880,7 @@ public class GlintEditorScreen extends Screen {
                 label, () -> skin.labelHdr, () -> skin.guiFace, b -> onPress.run()));
     }
 
-    /** A skinned button with a live text colour (so toggles can show on/off state). */
+    // A live text colour, so a toggle can show its state.
     private BevelButton bevel(int x, int y, int w, int h, Supplier<String> label, IntSupplier textColor, Runnable onPress) {
         return addRenderableWidget(new BevelButton(x, y, w, h, (h - 8) / 2, false,
                 label, textColor, () -> skin.guiFace, b -> onPress.run()));
@@ -1140,15 +1118,14 @@ public class GlintEditorScreen extends Screen {
             var pose = g.pose();
             pose.pushPose();
             pose.translate(bx + PREVIEW_SZ / 2f, by + PREVIEW_SZ / 2f, 200);
-            // Flat items stay at 5x (unchanged). 3D BEWLR items (the troll weapons etc.) shrink to 4.4x so the
-            // few px of margin inside the 80px recess lets their glow ring show instead of being clipped at the
-            // box edge; flat items don't need it (their ring already clips to the rect the same as before).
+            // 3D BEWLR items shrink to 4.4x so their glow ring fits inside the 80px recess. A flat item stays at 5x;
+            // its ring clips to the rect anyway.
             boolean preview3d = this.minecraft != null && this.minecraft.getItemRenderer()
                     .getModel(previewStack, this.minecraft.level, this.minecraft.player, 0).isCustomRenderer();
             float previewScale = preview3d ? 4.4f : 5.0f;
             pose.scale(previewScale, previewScale, 1.0f);
             // GuiGraphics.renderItem queues the glowing icon's silhouette; the glow-outline drain runs later
-            // (ScreenEvent.Render.Post) but captures THIS scissor at queue time, so the recess box still clips
+            // (ScreenEvent.Render.Post) but captures this scissor at queue time, so the recess box still clips
             // the ring to the preview. The drain sizes the ring off the item's on-screen scale (the 5x/4.4x
             // pose), so the preview ring wraps the whole item.
             g.renderItem(previewStack, -8, -8);
@@ -1156,7 +1133,6 @@ public class GlintEditorScreen extends Screen {
             g.disableScissor();
         }
 
-        // Color swatches
         List<Integer> colors = currentColors();
         for (int i = 0; i < colors.size(); i++) {
             int sx = px + 100 + i * 18;
@@ -1251,7 +1227,6 @@ public class GlintEditorScreen extends Screen {
             }
         }
 
-        // Layer swatch clicks
         if (my >= py + 50 && my < py + 66) {
             List<Integer> colors = currentColors();
             for (int i = 0; i < colors.size(); i++) {
@@ -1267,7 +1242,6 @@ public class GlintEditorScreen extends Screen {
             }
         }
 
-        // Glow override swatch clicks
         if (!glowOverrideColors.isEmpty() && my >= py + 234 && my < py + 250) {
             for (int i = 0; i < glowOverrideColors.size(); i++) {
                 int sx = px + 100 + i * 18;

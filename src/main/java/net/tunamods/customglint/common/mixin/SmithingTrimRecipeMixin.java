@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 // Vanilla's armor trim recipe: a glinted template puts its glint on the new trim alone (the trim glint),
 // and a plain one leaves the new trim plain, since a trim glint belongs to the trim it was put on.
-// Two targets the way CraftingMenuMixin has them, SRG for the built jar and the name for dev runs.
 @Mixin(SmithingTrimRecipe.class)
 public class SmithingTrimRecipeMixin {
 

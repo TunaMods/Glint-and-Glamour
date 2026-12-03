@@ -67,17 +67,10 @@ import net.tunamods.customglint.common.CustomGlint.Data;
 import net.tunamods.customglint.common.CustomGlint.Layer;
 
 /**
- * Client-only rendering backend. Split out of {@link CustomGlint} so that the data-API class
- * remains loadable on dedicated servers (where {@link RenderStateShard} and other client classes
- * are absent). Mods bundling the api jar should call render-pipeline methods through this class;
- * NBT/data API stays on {@link CustomGlint}.
- *
- * <p>Naming: reflective handles and their one-shot lookup flags are UPPER_SNAKE like constants, because
- * they are written once at first use and read-only after; ordinary mutable state stays lowerCamel.
+ * Client-only, split from {@link CustomGlint} so the data API loads on a dedicated server. Reflective handles and
+ * their one-shot flags are UPPER_SNAKE: written once, read-only after.
  */
 public final class CustomGlintRenderer extends RenderStateShard {
-
-    // Texture cache
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<ResourceLocation, ResourceLocation> textureCache = new HashMap<>();
@@ -126,8 +119,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
         SHADER_TT_TAGGED.clear();
         for (Tinted t : TINTED.values()) releaseTinted(t);
         TINTED.clear();
-        grayPixels.clear(); // re-stashed by generateTexture when a design is next asked for
-        ChromaticTextureBaker.release(); // baked slicks are re-created on demand at the next draw
+        grayPixels.clear();
+        ChromaticTextureBaker.release();
         if (whiteTex != null) { mc.getTextureManager().release(whiteTex); whiteTex = null; }
     }
 
@@ -149,7 +142,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         // The texels are kept as well as uploaded: the pre-tinted shader-pack path (see TINTED) rebuilds its
         // coloured copies from these, and re-reading the PNG per colour per frame would be IO per draw.
         int[] texels = new int[w * h];
-        long lumSum = 0; // Σ lum×alpha, 0..255*255 per texel; feeds the design's mean energy (see envelopeDim)
+        long lumSum = 0;
         try {
             for (int y = 0, i = 0; y < h; y++) {
                 for (int x = 0; x < w; x++, i++) {
@@ -180,10 +173,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return loc;
     }
 
-    /** Sampler state every glint design is drawn with: REPEAT so {@code patternScale > 1} tiles, NEAREST
-     *  because that is what the designs' look is calibrated against. The tinted copies
-     *  ({@link #getTintedTexture}) have to match the greyscale originals here or they'd filter differently
-     *  under a shader pack only. */
+    // REPEAT so patternScale > 1 tiles, NEAREST because the designs are calibrated against it. The tinted copies
+    // must match, or they'd filter differently under a shader pack only.
     private static void configureGlintSampler(DynamicTexture tex) {
         tex.bind();
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
@@ -192,82 +183,56 @@ public final class CustomGlintRenderer extends RenderStateShard {
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
     }
 
-    // Pre-tinted design textures (shader-pack only)
+    // A texture glint is the greyscale design in Sampler0 times the layer's colour in ColorModulator. Under a
+    // pack, Iris hands the draw to the pack's own gbuffers_armor_glint. Complementary and BSL multiply by
+    // gl_Color, which Iris feeds from ColorModulator. Photon's armor_glint samples gtexture and nothing else, so
+    // the colour is dropped and every glint renders greyscale. Vanilla's glint carries no colour, so expect other
+    // packs to leave gl_Color out too.
     //
-    // A texture glint is the greyscale design in Sampler0 times the layer's animated colour in ColorModulator,
-    // and off-pack our own copy of vanilla's program multiplies the two (glint.fsh). Under a pack it doesn't:
-    // Iris hands the draw to the pack's own gbuffers_armor_glint, and whether the colour survives is that
-    // pack's business. Complementary and BSL multiply by gl_Color, which Iris feeds from ColorModulator, so
-    // the split works. Photon's armor_glint samples gtexture and nothing else. gl_Color appears in neither of
-    // its stages, so the colour is dropped and every glint renders greyscale. Nothing we can put in
-    // ColorModulator fixes that; it is never read. Vanilla's glint carries no colour, so a pack leaving
-    // gl_Color out of this program is a reasonable thing to write. Expect the next one to do it too.
+    // Every pack reads the texture. So under a pack, bind a design that is already tinted and leave
+    // ColorModulator white: tinted * white == greyscale * colour, so packs that read gl_Color are unaffected.
     //
-    // The one input every pack agrees on is the texture. So under a pack, bind a design that is ALREADY tinted
-    // and leave ColorModulator white: same product the fragment computed before (tinted × white == greyscale ×
-    // colour), so the packs that read gl_Color are unaffected and Photon gets the colour it was dropping.
-    //
-    // Gated on irisShouldOverrideShaders(), the same question resolveGlintShader() asks. Off-pack, and in the
-    // GUI/HUD phase where our own program runs and reads ColorModulator correctly, none of this runs and the
-    // draw is what it always was. That gate also keeps the cache down to what is on screen in the world rather
-    // than every stack in an open chest.
-    //
-    // Baking the tint also gives the brightness calibration somewhere to live. See envelopeDim.
+    // Gated on irisShouldOverrideShaders(), the same question resolveGlintShader() asks: in the GUI/HUD our own
+    // program reads ColorModulator fine, and the cache stays down to what is on screen in the world rather than
+    // every stack in an open chest. The tint is also where envelopeDim's brightness scale is applied.
 
-    /** One design's greyscale texels (ABGR, as {@link #generateTexture} packed them), its dimensions, and the
-     *  under-pack brightness scalar {@link #envelopeDim} derived from its own coverage. */
     private record Gray(int[] px, int w, int h, float dim) {}
 
-    // Vanilla's glint envelope
+    // Mean luminance of vanilla's enchanted_glint_item.png (1.20.1 asset, peak 0.66). Packs that treat glint as
+    // emissive and amplify it are calibrated against this texture.
     //
-    // Mean luminance of vanilla's enchanted_glint_item.png, measured off the 1.20.1 asset. Its peak is 0.66,
-    // so it never goes near white. Packs that treat glint as emissive and amplify it are calibrated against
-    // this texture, which makes it the only contract they all share.
-    //
-    // Our designs don't respect it: solid.png is mean 1.00, grid 0.63, crosshatch 0.54, and a dozen more sit
-    // above vanilla with peaks pinned at 1.0. A pack tuned for vanilla is then handed up to 3x the energy it
-    // expects, amplifies it as designed, and the item blows out to a solid slab with the texture lost
-    // underneath. The pack is not wrong. So scale each design under a pack until its mean energy lands inside
-    // vanilla's envelope, and a pack nobody here has tested is handled too, because our glint now looks like
-    // the one it was tuned against.
+    // Our designs run above it (solid.png mean 1.00, grid 0.63, crosshatch 0.54, a dozen more with peaks at 1.0),
+    // so a pack tuned for vanilla gets up to 3x the energy it expects and blows the item out to a solid slab.
+    // Under a pack each design is scaled until its mean lands inside vanilla's envelope, which also covers packs
+    // nobody here has tested.
     //
     // Deliberately measured against a vanilla asset rather than keyed on Iris.getCurrentPackName(): a table of
     // per-pack scalars was tried first and is not maintainable. Every new pack is a new entry, and the two
     // eyeballed numbers it held (0.6) turned out to be this envelope anyway. Don't reintroduce one.
     private static final float VANILLA_GLINT_MEAN = 0.36f;
 
-    /** Under-pack brightness for a design of this mean energy: enough to bring it into vanilla's envelope,
-     *  never more than 1.0. The clamp matters as much as the scale: sparse designs (sparkle at 0.05, ember at
-     *  0.01) already sit far below vanilla, and scaling those up would blow a few scattered specks into
-     *  something the design never meant to be. */
+    // Under-pack brightness for a design of this mean energy: enough to bring it into vanilla's envelope,
+    // never more than 1.0. The clamp matters as much as the scale: sparse designs (sparkle at 0.05, ember at
+    // 0.01) already sit far below vanilla, and scaling those up would blow a few scattered specks into
+    // something the design never meant to be.
     private static float envelopeDim(float mean) {
-        if (mean <= 0.0f) return 1.0f; // fully transparent or fully black design; nothing to scale
+        if (mean <= 0.0f) return 1.0f;
         return Math.min(1.0f, VANILLA_GLINT_MEAN / mean);
     }
 
-    // Photon compat
-    //
-    // Photon is the one pack that consumes the glint texture through a raw power law, in
-    // program/gbuffers_armor_glint.fsh:
+    // Photon reads the glint texture through a raw power law (program/gbuffers_armor_glint.fsh):
     //     frag_color.rgb = (srgb_eotf_inv(armor_glint) * rec709_to_working_color) * ENCHANTMENT_GLINT_BRIGHTNESS;
-    // srgb_eotf_inv is sRGB to linear, near enough pow(x, 2.2), and nothing walks it back. envelopeDim's scale is
-    // linear, so the two compound instead of composing: a design dimmed to D reaches the screen at D^2.2, not D.
-    // solid (D = 0.36) lands at 0.099 against vanilla's brightest texel at 0.66^2.2 = 0.40, i.e. 4x too dark, and
-    // reads as no glint at all. Sparse designs clamp to D = 1.0, are untouched by the power law, and come out
-    // vivid. That is the whole "some designs are dead, some are vivid" split, ordered by design density, and it
-    // hits every glinted surface (items and armor as much as the slime shell).
+    // srgb_eotf_inv is near enough pow(x, 2.2), so a design dimmed to D by envelopeDim reaches the screen at
+    // D^2.2. solid (D = 0.36) lands at 0.099 against vanilla's brightest texel at 0.40 and reads as no glint,
+    // while sparse designs clamped to D = 1.0 stay vivid. pow(D, 1/2.2) here lands the design at D, the scale
+    // every other pack applies.
     //
-    // Pre-compensating with pow(D, 1/2.2) makes Photon's own pow(2.2) land the design at exactly D, which is the
-    // scale every other pack already applies. This does not tune Photon to taste; it restores the intent.
-    //
-    // VANILLA_GLINT_MEAN's note bans keying on the pack name. What it bans is a table of EYEBALLED per-pack
-    // scalars, which decays the moment a new pack ships. This is a different thing: one gate, an exponent read
-    // out of that pack's own source, and derived arithmetic. Do not grow it into a table. If another pack looks
-    // like it needs an entry, first check that it really does linearise without undoing it. BSL looks like it
-    // qualifies and does not, because ALPHA_BLEND == 0 follows its pow(2.2) with a sqrt for a net pow(1.1).
+    // VANILLA_GLINT_MEAN's note bans a table of eyeballed per-pack scalars. This is one gate with an exponent
+    // read out of the pack's own source. Don't grow it into a table: first check that another pack really
+    // linearises without undoing it. BSL looks like it qualifies and doesn't, because ALPHA_BLEND == 0 follows
+    // its pow(2.2) with a sqrt for a net pow(1.1).
     private static final double PHOTON_GLINT_GAMMA = 2.2;
 
-    /** {@link #envelopeDim}'s scale, corrected for how the active pack consumes it. */
     private static float packCorrectedDim(float dim) {
         if (dim >= 1.0f) return dim; // an unscaled design survives any transfer function unchanged
         if (!packAppliesGlintGamma()) return dim;
@@ -277,11 +242,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static volatile String PACK_GAMMA_LAST_NAME = null;
     private static volatile boolean PACK_GAMMA_LAST_RESULT = false;
 
-    /** True while the active pack raises the glint texture to a power and leaves it there. Photon only. */
     private static boolean packAppliesGlintGamma() {
         String name = currentPackName();
         if (name == null) return false;
-        if (!name.equals(PACK_GAMMA_LAST_NAME)) { // recomputed only when the pack actually changes
+        if (!name.equals(PACK_GAMMA_LAST_NAME)) {
             PACK_GAMMA_LAST_NAME = name;
             PACK_GAMMA_LAST_RESULT = name.toLowerCase(Locale.ROOT).contains("photon");
         }
@@ -298,9 +262,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
         Tinted(ResourceLocation loc, DynamicTexture tex) { this.loc = loc; this.tex = tex; }
     }
 
-    /** One tinted design per glint RenderType key. Bounded for the same reason the model-path RT caches are:
-     *  a scene of many differently-coloured glints would otherwise grow one texture per config for the whole
-     *  session. Access-ordered LRU; eviction frees the texture rather than orphaning it. */
+    // One tinted design per glint RenderType key, LRU-capped like the RT caches; eviction frees the texture.
+    // Never evicts one in the frame's working set (usedRecently): a scene drawing more configs than the cap
+    // evicted textures it was still drawing with and rebuilt them the same frame, a new texture, re-tint and
+    // upload per config per frame. trimTinted brings it back once the working set shrinks.
     private static final int TINT_CACHE_CAP = 256;
     private static int tintSerial;
     private static final Map<String, Tinted> TINTED = new LinkedHashMap<>(16, 0.75f, true) {
@@ -336,11 +301,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return i < 0 ? 0 : Math.min(i, 255);
     }
 
-    /**
-     * Bind Sampler0 and ColorModulator for one texture-glint draw: a pre-tinted design and a white modulator
-     * under a shader pack, the greyscale design and the colour itself everywhere else. {@code boost} scales the
-     * colour on the way in, clamped to 1, so it can only lift a colour that is not already saturated.
-     */
     public static void bindGlintTexture(String key, ResourceLocation design, float[] holder, float boost) {
         float r = Math.min(1.0f, holder[0] * boost);
         float g = Math.min(1.0f, holder[1] * boost);
@@ -362,7 +322,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     /**
      * The design tinted by this colour, re-uploading only when the colour actually moves: a static or
-     * simultaneous layer pays one upload and then nothing, a sequential one pays a 64×64 multiply per frame.
+     * simultaneous layer pays one upload and then nothing, a sequential one pays a 64x64 multiply per frame.
      * Null if the design never generated, which sends the caller back to the greyscale path.
      *
      * <p>The colour is scaled by the design's {@link #envelopeDim} on the way in, so a full-coverage design
@@ -371,7 +331,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *
      * <p>Unlike the chromatic bake this is safe to call mid-pass, which is where every {@code setupRenderState}
      * runs: it uploads to a texture and never touches an FBO, so there is no framebuffer binding to lose (see
-     * the LOAD-BEARING note on {@link ChromaticTextureBaker#textureId}).
+     * the note on {@link ChromaticTextureBaker#textureId}).
      */
     private static ResourceLocation getTintedTexture(String key, ResourceLocation design,
                                                      float r, float g, float b, float a) {
@@ -1230,9 +1190,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
                                  // a static layer fans its colors out along U alone (see scrollAmount)
                                  SU_STATIC_PHASE = {1f, 0f};
     private static final ThreadLocal<float[]> SCROLL_BUF = ThreadLocal.withInitial(() -> new float[2]);
-    /** Reused per-thread texture matrix for the scroll/chromatic shards. These run in a RenderType setup
-     *  lambda once per glint flush per frame, so a fresh Matrix4f each call is needless GC churn. {@code
-     *  translation()} fully overwrites the matrix, so no explicit {@code identity()} is needed. */
+    // Reused, since this runs per glint flush per frame. translation() overwrites the whole matrix, so no
+    // identity() is needed.
     private static final ThreadLocal<Matrix4f> SCROLL_MAT = ThreadLocal.withInitial(Matrix4f::new);
 
     private static float[] scrollUnit(int dir) {
@@ -1249,9 +1208,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
         };
     }
 
-    /** Per-color UV drift for {@code layer} at the current wall-clock time. Animated dirs scroll along
-     *  {@link #scrollUnit}; STATIC freezes at {@code scrollOffset} and fans simultaneous colors out by phase
-     *  (else each color samples the same frozen UV and stacks exactly atop the others). */
+    // STATIC freezes at scrollOffset and fans simultaneous colours out by phase, or every colour would sample the
+    // same frozen UV and stack exactly on the others.
     private static float[] scrollAmount(Layer layer, int colorIdx) {
         float[] out = SCROLL_BUF.get();
         float phase = (float) colorIdx / Math.max(1, layer.colors().length);
@@ -1259,7 +1217,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
             out[0] = layer.scrollOffset() + phase;
             out[1] = 0.0f;
         } else {
-            // 110000/30000 ms periods and the 8× rate mirror vanilla's enchant-glint scroll (GlintTexturing).
+            // 110000/30000 ms periods and the 8x rate mirror vanilla's enchant-glint scroll (GlintTexturing).
             long t = (long) (Util.getMillis() * 8.0 * layer.speed());
             float f  = (float) (t % 110000L) / 110000.0F + phase;
             float f1 = (float) (t % 30000L)  /  30000.0F;
@@ -1270,8 +1228,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return out;
     }
 
-    /** Item-glint directional-drift texture matrix (atlas-calibrated scale). Drift first, then scale about the
-     *  texture centre so growing patternScale doesn't slide the motif off (centre-pivot). */
+    // Drift first, then scale about the texture centre, so a larger patternScale doesn't slide the motif off.
     private static void setItemScrollMatrix(Layer layer, int colorIdx, float scaleU, float scaleV) {
         float[] sc = scrollAmount(layer, colorIdx);
         Matrix4f m = SCROLL_MAT.get().translation(sc[0], sc[1], 0.0F);
@@ -1290,24 +1247,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
         RenderSystem.setTextureMatrix(m);
     }
 
-    // Glint core shader
-    // The texture glints draw through OUR OWN copy of vanilla's rendertype_glint program instead of binding
+    // The texture glints draw through our own copy of vanilla's rendertype_glint program instead of binding
     // vanilla's. The GLSL is identical (assets/customglint/shaders/core/glint.{vsh,fsh} are verbatim copies);
     // only the JSON's declared blend differs, and that difference is the entire reason this exists. See the
-    // LOAD-BEARING note above CHROMATIC_MODEL_UV_SCALE.
+    // blend note above CHROMATIC_MODEL_UV_SCALE.
     private static ShaderInstance glintShader;
 
-    /** Shader shard for every texture-glint RenderType (items, armor, entities, horse/mount armor, and the
-     *  compat builders). Resolved per draw by {@link #resolveGlintShader()}.
-     *
-     *  <p>It also hands {@code BlendMode.lastApplied} back as it found it. Our program's blend is one nobody else
-     *  declares, and our fixed buffers flush near the end of the world pass, so without this it is still the
-     *  "last applied" mode when later code applies a shader. Citadel's post-effect blit (Alex's Caves Raycat
-     *  glow, among others) sets an additive blend and then applies vanilla's blit_screen; apply() only skips
-     *  re-setting blit_screen's srcalpha/1-srcalpha blend when lastApplied already equals it, which is the
-     *  normal state of a vanilla frame. With ours in there, the additive blend was replaced by an alpha blend
-     *  and the effect target's opaque black covered the screen. Third person only, because a first-person
-     *  held item draws after the world pass. */
+    // Hands BlendMode.lastApplied back as it found it. Our program's blend is one nobody else
+    // declares, and our fixed buffers flush near the end of the world pass, so without this it is still the
+    // "last applied" mode when later code applies a shader. Citadel's post-effect blit (Alex's Caves Raycat
+    // glow, among others) sets an additive blend and then applies vanilla's blit_screen; apply() only skips
+    // re-setting blit_screen's srcalpha/1-srcalpha blend when lastApplied already equals it, which is the
+    // normal state of a vanilla frame. With ours in there, the additive blend was replaced by an alpha blend
+    // and the effect target's opaque black covered the screen. Third person only, because a first-person
+    // held item draws after the world pass.
     public static final RenderStateShard.ShaderStateShard GLINT_SHADER_SHARD =
             new RenderStateShard.ShaderStateShard(CustomGlintRenderer::resolveGlintShader) {
                 private BlendMode before; // render thread only, and glint draws never nest
@@ -1323,50 +1276,33 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 }
             };
 
-    /**
-     * LOAD-BEARING: which glint program to bind, decided per draw against Iris's own gate.
-     *
-     * <p>Iris/Oculus hangs BOTH of these on {@code ShaderRenderingPipeline.shouldOverrideShaders()}
-     * (verified in oculus-mc1.20.1-1.8.0):
-     * <ul>
-     *   <li>{@code MixinGameRenderer.iris$overrideGlintShader}: while true, vanilla's
-     *       {@code getRendertypeGlintShader()} returns the PACK's GLINT program (an {@code ExtendedShader}).</li>
-     *   <li>{@code MixinShaderInstance.iris$lockDepthColorState}: while true, {@code ShaderInstance.apply()} on
-     *       any shader that is NOT an {@code ExtendedShader}/{@code FallbackShader} calls
-     *       {@code DepthColorStorage.disableDepthColor()}, i.e. {@code colorMask(false,false,false,false)}.</li>
-     * </ul>
-     *
-     * <p>So the two are exactly complementary. While it is TRUE, our own program would be colour-masked to
-     * nothing, and vanilla's accessor is the only way to get a program Iris will actually draw, so use that.
-     * While it is FALSE (GUI/HUD and off-pack) nothing is overridden or masked, so use ours, and its declared
-     * blend is what keeps the glint from filling the item.
-     *
-     * <p>Ask Iris the same question it asks itself rather than substituting our own {@link #isRenderingWorld()}
-     * flag: the two do not agree at every phase, and a mismatch silently binds the wrong program's blend.
-     */
+    // Decided per draw against Iris's own gate. Iris/Oculus hangs both of these on
+    // ShaderRenderingPipeline.shouldOverrideShaders() (verified in oculus-mc1.20.1-1.8.0):
+    //   - MixinGameRenderer.iris$overrideGlintShader: while true, vanilla's getRendertypeGlintShader() returns
+    //     the pack's GLINT program (an ExtendedShader).
+    //   - MixinShaderInstance.iris$lockDepthColorState: while true, ShaderInstance.apply() on any shader that is
+    //     not an ExtendedShader/FallbackShader calls DepthColorStorage.disableDepthColor(), i.e.
+    //     colorMask(false,false,false,false).
+    //
+    // So the two are exactly complementary. While it is true, our own program would be colour-masked to
+    // nothing, and vanilla's accessor is the only way to get a program Iris will actually draw, so use that.
+    // While it is false (GUI/HUD and off-pack) nothing is overridden or masked, so use ours, and its declared
+    // blend is what keeps the glint from filling the item.
+    //
+    // Ask Iris the same question it asks itself rather than substituting our own isRenderingWorld()
+    // flag: the two do not agree at every phase, and a mismatch silently binds the wrong program's blend.
     private static ShaderInstance resolveGlintShader() {
         if (glintShader == null || irisShouldOverrideShaders()) return GameRenderer.getRendertypeGlintShader();
         return glintShader;
     }
 
-    // Procedural chromatic glint
-    // The chromatic design has no PNG, so a custom core shader (registered via RegisterShadersEvent) synthesises
-    // an oil-slick from value-noise. That shader no longer draws the glint: ChromaticTextureBaker runs it once per
-    // frame into an offscreen texture, and the glint RTs below sample that texture through the ordinary
-    // GLINT_SHADER_SHARD, so chromatic is just design #56 as far as the render path is concerned. Up to 8 colours
-    // ride a 1px palette strip the BAKE reads on Sampler1; the glint draw itself binds only the baked slick. One
-    // RenderType per (colours, speed, scale, seed, surface): a single draw, no per-colour fan-out.
-    //
-    // It used to bind its own program at draw time, which is the root of every workaround this file has since shed:
-    // Iris colour-masks a non-ExtendedShader to nothing during the level pass (see resolveGlintShader), so the draw
-    // had to be captured and replayed after the pack composited, and a post-composite draw is downstream of the
-    // pack's TAA resolve, which is why chromatic was the only thing in the frame that flickered under BSL/Bliss.
+    // The chromatic design has no PNG; this core shader synthesises an oil-slick from value-noise.
+    // ChromaticTextureBaker runs it once per frame into an offscreen texture (why: its header), and the glint RTs
+    // below sample that through the ordinary GLINT_SHADER_SHARD. Up to 8 colours ride a 1px palette strip the
+    // bake reads on Sampler1. One RenderType per (colours, speed, scale, seed, surface).
     private static ShaderInstance chromaticShader;
-    /** Each applied chromatic trim rolls a fresh seed, and the RenderType key includes that seed, so without
-     *  a bound these accumulate one RenderType + BufferBuilder per distinct seed for the whole session. Cap
-     *  with an access-ordered LRU whose eviction unregisters the evicted RT (recycling its builder via
-     *  {@link #unregisterFixedBuffer}), mirroring {@link #clearTextures()}. Never evicts an entry handed out this
-     *  frame, for the same reason as {@link #boundedGlintCache}: its vertices are still waiting in that builder. */
+    // Every chromatic trim rolls its own seed and the key includes it, so unbounded this would keep a RenderType
+    // and builder per seed for the session. Never evicts the frame's working set (see usedRecently).
     private static final int CHROMATIC_CACHE_CAP = 256;
     private static final class ChromaRT {
         final RenderType rt;
@@ -1413,7 +1349,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
-    /** 1×1 opaque-white texture for Sampler0 (declared by the shader pipeline but unused by the fsh). */
+    // For Sampler0, which the pipeline declares and the fsh never reads.
     private static ResourceLocation getWhiteTexture() {
         if (whiteTex != null) return whiteTex;
         NativeImage img = new NativeImage(1, 1, false);
@@ -1425,9 +1361,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return loc;
     }
 
-    /** The chromatic BAKE program, for {@link ChromaticTextureBaker}. Never bound by a glint RenderType any more:
-     *  chromatic draws through {@link #GLINT_SHADER_SHARD} like every other design, and this only ever draws the
-     *  baker's offscreen quad. */
+    // Only ChromaticTextureBaker draws with it; chromatic glints sample the baked texture.
     static ShaderInstance chromaticShader() { return chromaticShader; }
 
     static String colorsKey(int[] colors) {
@@ -1468,11 +1402,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return colors.length == 0 ? CHROMATIC_EMPTY_PALETTE : colors;
     }
 
-    /** Chromatic texture matrix: scales the baked slick about the texture centre exactly like the texture glint's
-     *  scroll matrix does, with no drift. Chromatic's motion is baked into the texture, one frame at a time, so
-     *  the sampler only has to place it. The bake spreads {@code DENSITY} noise cells across the texture, so a
-     *  surface scaled by S shows S x DENSITY cells, the same density the pre-bake shader produced from
-     *  {@code noiseCoord * DENSITY}, which is why every caller's scaleU/scaleV carried over untouched. */
+    // The texture glints' scroll matrix with no drift: chromatic's motion is baked into the texture.
     private static void setChromaticMatrix(Layer layer, float scaleU, float scaleV) {
         Matrix4f m = SCROLL_MAT.get().translation(0.0f, 0.0f, 0.0f);
         m.translate(0.5f, 0.5f, 0.0f);
@@ -1493,11 +1423,9 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private record ChromaKey(String tag, int layerIdx, Layer layer, float scaleU, float scaleV, VertexFormat.Mode mode,
                              boolean late, boolean lateBucket) {}
 
-    // {@code lateBucketTag} tags the RT into the shader-pack LINES bucket (tagAsLateRenderForShaders), for a
-    // surface that must flush AFTER the mod's own draw lands its depth. Epic Knights decorations are the only user:
-    // their glint EQUAL-tests against a depth pre-pass, and without the tag FullyBuffered can schedule the glint
-    // first, leaving EQUAL to compare against clear-depth. Distinct from lateForShaders, which is the slime shell's
-    // OPAQUE_DECAL flag and also flips depth/write-mask/layering.
+    // lateBucketTag puts the type in the shader mod's LINES bucket, for a glint whose EQUAL test needs a depth that
+    // lands first (an Epic Knights decoration's depth pre-pass, a trim cover). lateForShaders is the slime shell's
+    // variant, which also changes the depth test, layering and culling.
     private static RenderType chromaticRT(Layer layer, String tag, int layerIdx, float scaleU, float scaleV,
                                           RenderStateShard.LayeringStateShard layering, VertexFormat.Mode mode,
                                           boolean lateForShaders, boolean lateBucketTag) {
@@ -1540,7 +1468,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 false,
                 false,
                 RenderType.CompositeState.builder()
-                        // The SAME shard the 54 PNG designs use, which is the whole point: under a pack this
+                        // The same shard the 54 PNG designs use, which is the whole point: under a pack this
                         // resolves to the pack's own GLINT program, so chromatic draws in-gbuffer and the pack
                         // TAA-resolves it like everything else. Binding our private program here is what
                         // Iris colour-masked to nothing, and what the post-composite replay existed to undo.
@@ -1586,22 +1514,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // srcalpha zero/one) on both shaders makes apply() either a no-op, leaving the shard's state, or a
     // re-apply of that identical state: same GL either way, in any draw order.
     //
-    // Note lastApplied is static and NOT GL state, so a GL probe in a RenderType shard reads perfectly correct
+    // Note lastApplied is static and not GL state, so a GL probe in a RenderType shard reads perfectly correct
     // blend right up to the broken draw. Do not go looking for this class of bug there.
-    /** Noise UV scale for armor / elytra / horse-armor / entity-body chromatic. */
+    // noise UV scale for armor, elytra, horse armor and entity bodies
     private static final float CHROMATIC_MODEL_UV_SCALE = 8.0f;
 
-    // The slime outer shell is the one surface a glint cannot simply draw onto. Its rules live on the shards in
-    // forHorseArmorGlint; the short version is LINES bucket (on top of the shell), LEQUAL + a lift to clear the
+    // The slime outer shell is the one surface a glint cannot simply draw onto. Its rules are in
+    // buildHorseArmorGlint; the short version is LINES bucket (on top of the shell), LEQUAL + a lift to clear the
     // shell's coplanar depth, CULL so the lift doesn't flicker, and never a depth write.
     //
-    // There used to be a SHELL_GLINT_SHADER_BOOST here, a 2.6x pre-brighten of the shell glint's colour. It
-    // existed because the glint drew UNDER the shell and was attenuated by it, and it never worked: both call
-    // sites clamped at Math.min(1, colour*BOOST), so any bright colour saturated and came out unboosted, which is
-    // why raising 1.6 to 2.6 did nothing. Drawing the glint on top of the shell removes the attenuation it was
-    // compensating for. Do not reintroduce a boost to paper over a dim shell glint; find what is eating it.
+    // No colour boost for the shell glint: it draws on top of the shell, so nothing attenuates it, and a boost
+    // clamped at 1 saturates bright colours without brightening them. A dim shell glint means something is
+    // eating it; find that.
     //
-    // TRIED (do NOT retry): replacing this whole scheme with a stencil two-pass: mask the shell's visible
+    // TRIED (do not retry): replacing this whole scheme with a stencil two-pass: mask the shell's visible
     // pixels in OPAQUE_DECAL, then draw the glint in the LINES bucket with NO_DEPTH_TEST + stencil EQUAL, so it
     // lands on top of the shell undimmed. Dropping the depth write cost the view-independent self-occlusion this
     // RT's COLOR_DEPTH_WRITE provides, and produced exactly what the note above predicts: every face visible
@@ -1612,7 +1538,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // route needs a reserved value, and nextStencilSlot() already hands outlines 1..255 across the whole byte with
     // mount armor holding 0x80, so a third consumer means bit-per-item isolation. The lift needs no stencil.)
 
-    // How far the shell glint rides toward the camera, as a view-space scale, and the ONE knob for this surface.
+    // How far the shell glint rides toward the camera, as a view-space scale, and the one knob for this surface.
     // It has to clear the shell's own depth, and the number is set by a shader pack rather than by us.
     //
     // Complementary Reimagined pulls slimes toward the camera in its entity program (gbuffers_entities.glsl):
@@ -1621,7 +1547,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     //     }
     // gated on FLICKERING_FIX, which its common.glsl defines unconditionally, with entity.50084=slime chicken in
     // entity.properties. The shell picks that shift up. Our glint goes through gbuffers_armor_glint, a bare
-    // ftransform() with no such mutation, so the shell lands IN FRONT of the glint and LEQUAL loses every fragment.
+    // ftransform() with no such mutation, so the shell lands in front of the glint and LEQUAL loses every fragment.
     // BSL, Bliss and Photon have no gl_Position.z mutation at all, which is the whole reason this was ever a
     // Complementary-only bug. Nothing about Iris ignoring VIEW_OFFSET_Z_LAYERING was true: the shard works fine
     // there, it was just outgunned 6 to 1. Any note claiming that shard is "a no-op under Iris" is measuring this.
@@ -1653,28 +1579,16 @@ public final class CustomGlintRenderer extends RenderStateShard {
                         RenderSystem.applyModelViewMatrix();
                     });
 
-    /** Returns the buffer a chromatic layer's geometry should be fed into: a straight {@code src.getBuffer(crt)}
-     *  on every path.
-     *
-     *  <p>It used to hand the geometry to a post-composite replay under an active pack, because a chromatic draw
-     *  bound our own private program, which Iris colour-masks to nothing during the level pass. The slick is a
-     *  baked texture now ({@link ChromaticTextureBaker}), so chromatic binds {@link #GLINT_SHADER_SHARD} like the
-     *  54 PNG designs, resolves to the pack's own GLINT program, and draws in-gbuffer at full strength, with the
-     *  pack's TAA resolving it, which the replay by construction could never do.
-     *
-     *  <p>Kept as the call site every fan-out already routes through (core mixins, EK, Mekanism, backpacks,
-     *  EntityGlintRender) rather than churning them all to {@code getBuffer}, and as the one place to re-introduce
-     *  special handling if a chromatic surface ever needs it again. */
+    // The buffer a chromatic layer's geometry goes into, the same as any glint type's. Public API, unused here.
     public static VertexConsumer chromaticWorldBuffer(MultiBufferSource src, RenderType crt) {
         return glintBuffer(src, crt);
     }
 
-    /** Flat item / 3D held-item chromatic glint (EQUAL depth, no polygon offset). isItem mirrors
-     *  {@link #forGlint}'s atlas-calibrated scale so the slick density matches the texture glints. */
+    // isItem mirrors forGlint's atlas-calibrated scale, so the slick's density matches the texture glints.
     public static RenderType forChromaticGlint(Data glint, int layerIdx, boolean isItem) {
         if (chromaticShader == null) return null;
         // Flat item: uvScale = atlasW/16 (per-axis atlasH/16) cancels the block-atlas sprite compression so a
-        // 16px sprite spans patternScale UV units → identical GUI + world. 3D items (trident) keep uvScale 1.0.
+        // 16px sprite spans patternScale UV units, so GUI and world match. 3D items (trident) keep uvScale 1.0.
         float scaleU = 1.0f, scaleV = 1.0f;
         if (isItem) {
             TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
@@ -1698,17 +1612,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 NO_LAYERING);
     }
 
-    /** Stencil-gated chromatic mount-armor glint (vanilla horse barding / IaF mounts). Chromatic's baked slick is
-     *  one full-colour texture rather than the per-colour grayscale fan-out {@link #forMountArmorGlint} builds, so
-     *  this stays its own factory, but it shares that one's stencil bit 0x80 EQUAL test, so the draw only lands on
-     *  the armor texels {@link #forMountArmorStencilMask} marked. The mask is needed because this geometry is not
-     *  this surface: HorseArmorLayer renders the whole horse model with the barding texture, so the armor mesh is
-     *  also the saddle and body mesh, and only the barding texture's alpha tells them apart.
-     *
-     *  @param armorTex retained for call-site symmetry with {@link #forMountArmorStencilMask}; no longer read. It
-     *                  used to be alpha-tested by the post-composite sibling, which stood in for the stencil bit
-     *                  because that bit does not survive the composite. Chromatic draws in-pass now, so the stencil
-     *                  itself does the gating again, the same way the texture glint always has. */
+    // forMountArmorGlint's stencil test (see forMountArmorStencilMask). armorTex isn't read; it keeps the call sites
+    // symmetric with forMountArmorStencilMask.
     public static RenderType forChromaticMountArmorGlint(Data glint, int layerIdx, ResourceLocation armorTex) {
         if (chromaticShader == null) return null;
         return chromaticRT(glint.layers()[layerIdx], "mount", layerIdx, CHROMATIC_MODEL_UV_SCALE, CHROMATIC_MODEL_UV_SCALE,
@@ -1725,18 +1630,18 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 CHROMATIC_MODEL_UV_SCALE, NO_LAYERING, VertexFormat.Mode.QUADS, false, true);
     }
 
-    /** Chromatic armor-decoration glint for the STENCIL paths (Epic Knights, shaders off / no shader mod).
-     *  {@code layering} carries the decoration's stencil-slot EQUAL test; the caller caches the result and registers
-     *  the fixed buffer, matching the texture-glint factories beside it in EK.
-     *
-     *  <p>Uncached, unlike every other chromatic RT. EK bakes a fresh {@link #nextStencilSlot()} into
-     *  {@code layering} every frame, so the key moves with slot allocation order: through {@link #BY_CHROMATIC}, an
-     *  LRU capped at {@link #CHROMATIC_CACHE_CAP} whose eviction recycles the RT's builder, that rebuilds
-     *  RenderTypes every frame on the hot path.
-     *
-     *  <p>LEQUAL rather than the EQUAL the built-in chromatic RTs use: EK's decoration depth misses EQUAL by an FP
-     *  epsilon, which is why the stencil exists at all (see EpicKnightsGlintRT's header). The stencil does the
-     *  trimming here, not the depth func. */
+    // Chromatic armor-decoration glint for the stencil paths (Epic Knights, shaders off / no shader mod).
+    // layering carries the decoration's stencil-slot EQUAL test; the caller caches the result and registers
+    // the fixed buffer, matching the texture-glint factories beside it in EK.
+    //
+    // Uncached, unlike every other chromatic RT. EK bakes a fresh nextStencilSlot() into
+    // layering every frame, so the key moves with slot allocation order: through BY_CHROMATIC, an
+    // LRU capped at CHROMATIC_CACHE_CAP whose eviction recycles the RT's builder, that rebuilds
+    // RenderTypes every frame on the hot path.
+    //
+    // LEQUAL rather than the EQUAL the built-in chromatic RTs use: EK's decoration depth misses EQUAL by an FP
+    // epsilon, which is why the stencil exists at all (see EpicKnightsGlintRT's header). The stencil does the
+    // trimming here, not the depth func.
     public static RenderType buildChromaticStencilGlint(Layer layer, String key,
                                                         RenderStateShard.LayeringStateShard layering) {
         if (chromaticShader == null) return null;
@@ -1929,38 +1834,25 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return forHorseArmorGlint(glint, layerIdx, frameColor, colorIdx);
     }
 
-    /** TRIANGLES-mode entity-body glint, for renderers that draw through a triangle-list RenderType
-     *  (Epic Fight patched entity meshes). Same render state as {@link #forEntityGlint}; only the
-     *  primitive mode differs, so a triangle vertex stream assembles correctly instead of shattering
-     *  into quads. */
+    // Epic Fight's triangle-list meshes. Only the primitive mode differs from forEntityGlint.
     public static RenderType forEntityGlintTriangles(Data glint, int layerIdx, float[] frameColor, int colorIdx) {
         return forHorseArmorGlint(glint, layerIdx, frameColor, colorIdx, VertexFormat.Mode.TRIANGLES, false);
     }
 
-    /**
-     * Entity glint for a TRANSLUCENT base surface (e.g. the slime's outer shell), under an active shader pack
-     * only. A distinct RT instance from the opaque one, so the opaque path's state is never touched.
-     *
-     * <p>One rule governs this surface, and {@link #forHorseArmorGlint}'s shard comments carry the detail: the
-     * glint draws AFTER the shell (LINES bucket) so the shell cannot dim it, and it earns the right to by
-     * writing no depth at all. Everything else follows from that. LEQUAL then tests against the shell's own
-     * coplanar depth, so it needs the lift to land in front rather than behind, and the lift needs CULL or the
-     * shell's near and far faces flicker against each other.
-     *
-     * <p>Both halves of this were shipped separately and both failed. Drawing before the shell (OPAQUE_DECAL)
-     * gave a stable depth reference and a glint too dim to see. Nudging depth in front of the shell made it
-     * bright and erased the shell on BSL, Bliss and Proton. They are the same mechanism pulling opposite ways,
-     * and drawing late is what stops having to choose.
-     */
+    // The slime's outer shell under a shader pack (see buildHorseArmorGlint).
+    //
+    // Both halves of this were shipped separately and both failed. Drawing before the shell (OPAQUE_DECAL)
+    // gave a stable depth reference and a glint too dim to see. Nudging depth in front of the shell made it
+    // bright and erased the shell on BSL, Bliss and Proton. They are the same mechanism pulling opposite ways,
+    // and drawing late is what stops having to choose.
     public static RenderType forEntityGlintTranslucent(Data glint, int layerIdx, float[] frameColor, int colorIdx,
                                                        boolean triangles) {
         return forHorseArmorGlint(glint, layerIdx, frameColor, colorIdx,
                 triangles ? VertexFormat.Mode.TRIANGLES : VertexFormat.Mode.QUADS, true);
     }
 
-    // Horse armor uses entityCutoutNoCull (no polygon offset / no VIEW_OFFSET_Z_LAYERING).
-    // forArmorGlint uses EQUAL + VIEW_OFFSET_Z_LAYERING: wrong offset → invisible on horses.
-    // This variant keeps EQUAL + NO_LAYERING so depth matches, and scale 1.0 matches forArmorGlint visually.
+    // Entity bodies draw with entityCutoutNoCull, which has no polygon offset, so forArmorGlint's
+    // VIEW_OFFSET_Z_LAYERING would leave the glint invisible. EQUAL + NO_LAYERING matches.
     public static RenderType forHorseArmorGlint(Data glint, int layerIdx, float[] frameColor, int colorIdx) {
         return forHorseArmorGlint(glint, layerIdx, frameColor, colorIdx, VertexFormat.Mode.QUADS, false);
     }
@@ -2114,27 +2006,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return computeAnimatedColor(glint, layerIdx, 0.0f);
     }
 
-    /** As {@link #computeAnimatedColor(Data, int)} but shifts the loop by {@code phaseFraction} of a full
-     *  cycle (0.5 = half a loop). Used by the glow ring so it never shows the glint's own colour. */
+    // phaseFraction shifts the loop by that part of a cycle (0.5 is half).
     public static int computeAnimatedColor(Data glint, int layerIdx, float phaseFraction) {
         Layer layer = glint.layers()[layerIdx];
         return animateColors(layer.colors(), layer.speed(), layer.interpolate(), phaseFraction);
     }
 
-    /** Animates through an int[] color array using game time. Default speed=1, interpolate=true. */
     public static int computeAnimatedGlowColor(int[] colors) {
         return computeAnimatedGlowColor(colors, 1.0f, true);
     }
 
-    /** Animates through an int[] color array using game time, at {@code speed} (a higher speed cycles
-     *  faster, mirroring the glint layer speed) and either blending between colors ({@code interpolate}) or
-     *  stepping hard between them. */
     public static int computeAnimatedGlowColor(int[] colors, float speed, boolean interpolate) {
         return computeAnimatedGlowColor(colors, speed, interpolate, 0.0f);
     }
 
-    /** As {@link #computeAnimatedGlowColor(int[], float, boolean)} but shifts the loop by
-     *  {@code phaseFraction} of a full cycle (0.5 = half a loop). */
     public static int computeAnimatedGlowColor(int[] colors, float speed, boolean interpolate, float phaseFraction) {
         return animateColors(colors, speed, interpolate, phaseFraction);
     }
@@ -2163,21 +2048,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    /** Guards re-entrance during the glow-outline special-item capture: set true while a special / 3D
-     *  BEWLR item is re-rendered into the recording buffer (see {@code ItemRendererMixin}), so the
-     *  re-render's nested {@code ItemRenderer.render} RETURN doesn't recurse into capture and
-     *  {@code applyGlint} routes to the bare recording buffer instead of fanning glint layers. */
+    // Set while a special or 3D item is re-rendered into the glow capture (ItemRendererMixin), so the nested
+    // render's RETURN doesn't capture again and applyGlint hands back the bare recording buffer.
     public static final ThreadLocal<Boolean> IN_OUTLINE = ThreadLocal.withInitial(() -> false);
 
-    /** Phase offset (fraction of a full colour loop) applied to the glow OUTLINE ring so it never shows the
-     *  same colour as the glint's own animated tint at the same instant. Half a cycle = maximum contrast:
-     *  when the inner glint is on one colour, the ring is on the opposite side of the loop. */
+    // Half a cycle, so the glow ring is never the glint's colour at the same moment.
     public static final float GLOW_RING_PHASE_OFFSET = 0.5f;
 
-    /** Glow-outline colour for an item: prefers the Glow Trim colours ({@code glowColors} NBT),
-     *  falls back to glint layer 0, else white. Consumed by the post-process glow outline
-     *  ({@link GlowOutlineRenderer}). The ring is shifted by {@link #GLOW_RING_PHASE_OFFSET} so it stays
-     *  out of phase with the glint's inner tint (which animates at offset 0). */
     public static int resolveGlowColor(ItemStack stack) {
         int[] glow = CustomGlint.getGlowColors(stack);
         if (glow.length > 0)
@@ -2201,23 +2078,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final RenderStateShard.WriteMaskStateShard NO_WRITE =
             new RenderStateShard.WriteMaskStateShard(false, false);
 
-    // Per-glint stencil-slot pool
     // Allocates a unique stencil value (1..255) per glint-mask call so overlapping decoration
     // glints (multiple Epic Knights decorations on one figure) don't share a stencil silhouette.
     private static int stencilSlotCounter = 0;
 
-    /** Reserve a unique stencil slot value (1..255) for this glint-mask call. Wraps if exceeded. */
     public static int nextStencilSlot() {
         stencilSlotCounter++;
         if (stencilSlotCounter > 255) stencilSlotCounter = 1;
         return stencilSlotCounter;
     }
 
-    /** Frame-start reset; called from {@code CustomGlintClientInit}. */
     public static void resetStencilSlots() { stencilSlotCounter = 0; }
 
-    // OutputStateShard that binds the main render target. Exposed for compat glint RTs (Epic Knights
-    // decoration depth pre-write under a shader pack) that need the Oculus-no-pack-safe FBO binding.
+    // For compat glint RTs that need the Oculus-no-pack-safe FBO binding (Epic Knights' decoration depth
+    // pre-write under a shader pack).
     private static final int[] SAVED_FBO = new int[1];
     public static final RenderStateShard.OutputStateShard FORCE_MAIN_TARGET =
             new RenderStateShard.OutputStateShard("custom_glint_force_main_target",

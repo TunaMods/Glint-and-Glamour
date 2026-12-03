@@ -3,7 +3,7 @@
 #moj_import <fog.glsl>
 
 // Byte-for-byte vanilla 1.20.1 rendertype_glint.vsh. We ship our own copy of the program only so we can
-// declare a different blend in glint.json - see the LOAD-BEARING note in CustomGlintRenderer. Keep this in
+// declare a different blend in glint.json (see the blend note in CustomGlintRenderer). Keep this in
 // sync with vanilla if it ever changes; the look is supposed to be identical.
 
 in vec3 Position;

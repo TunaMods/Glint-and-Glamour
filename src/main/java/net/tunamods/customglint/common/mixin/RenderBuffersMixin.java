@@ -12,13 +12,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.SortedMap;
 
-/**
- * Captures the live fixedBuffers map from RenderBuffers so forGlint() can insert per-config RenderTypes into it.
- * Shadow must be SortedMap: vanilla declares it that way; Map causes a runtime field-lookup mismatch.
- */
 @Mixin(RenderBuffers.class)
 public class RenderBuffersMixin {
 
+    // SortedMap, as vanilla declares it: Map fails the field lookup.
     @Shadow(aliases = {"f_110093_"}) public SortedMap<RenderType, BufferBuilder> fixedBuffers;
 
     @Inject(method = "<init>", at = @At("RETURN"))

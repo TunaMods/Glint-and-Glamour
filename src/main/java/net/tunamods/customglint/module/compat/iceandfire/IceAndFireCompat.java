@@ -12,11 +12,9 @@ import net.minecraftforge.fml.ModList;
 import net.tunamods.customglint.module.compat.CompatGate;
 
 /**
- * Standalone-only Ice & Fire compat. Client-side setup goes through {@link IceAndFireClientCompat}
- * behind {@code DistExecutor.safeRunWhenOn}, which only invokes the supplier on the matching dist,
- * so nothing client-only is resolved on a dedicated server. The mount-armor sync listeners
- * (hippogryph/hippocampus) register unconditionally: the server initiates the sync packet when a
- * player begins tracking the mount.
+ * Client setup goes through {@link IceAndFireClientCompat} behind DistExecutor, so nothing client-only resolves on a
+ * dedicated server. The mount-armor sync listeners run on both sides: the server sends a mount's armor when a player
+ * starts tracking it.
  */
 public final class IceAndFireCompat {
     private IceAndFireCompat() {}
@@ -37,7 +35,6 @@ public final class IceAndFireCompat {
         MinecraftForge.EVENT_BUS.addListener(IceAndFireCompat::onEntityLeave);
     }
 
-    /** When a player begins tracking a hippogryph/hippocampus, send them the current armor stack. */
     private static void onStartTracking(PlayerEvent.StartTracking event) {
         Entity target = event.getTarget();
         String cls = target.getClass().getName();
@@ -50,7 +47,6 @@ public final class IceAndFireCompat {
         MountArmorSync.sendTo(sp, target, stack);
     }
 
-    /** Drop client-side cache entries when the entity unloads or dies. No-op on server. */
     private static void onEntityLeave(EntityLeaveLevelEvent event) {
         if (!event.getLevel().isClientSide) return;
         Entity e = event.getEntity();

@@ -11,7 +11,6 @@ import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/** Smithing: Glint Trim (template) + base item + Glowstone Dust → the base item carrying the trim's glint. */
 public class GlintTrimSmithingRecipe extends AbstractTrimSmithingRecipe {
     public static final RecipeSerializer<GlintTrimSmithingRecipe> SERIALIZER =
             new SimpleSmithingSerializer<>(GlintTrimSmithingRecipe::new);

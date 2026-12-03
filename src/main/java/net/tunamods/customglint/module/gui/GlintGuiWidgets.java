@@ -19,13 +19,12 @@ import net.minecraft.client.gui.GuiGraphics;
 final class GlintGuiWidgets {
     private GlintGuiWidgets() {}
 
-    /** Next speed/scale step up: 0.10 below 1×, 0.5 above, rounded to 2 dp, capped at 8. */
+    // Speed and scale steps: 0.10 below 1x, 0.5 above (the costs in CustomGlint.stepCost count the same clicks).
     static float stepUp(float v) {
         float nv = v < 1.0f ? v + 0.10f : v + 0.5f;
         return Math.min(8.0f, Math.round(nv * 100f) / 100f);
     }
 
-    /** Next step down, mirroring {@link #stepUp}, floored at 0.10. */
     static float stepDown(float v) {
         float nv = v <= 1.0f ? v - 0.10f : v - 0.5f;
         return Math.max(0.10f, Math.round(nv * 100f) / 100f);

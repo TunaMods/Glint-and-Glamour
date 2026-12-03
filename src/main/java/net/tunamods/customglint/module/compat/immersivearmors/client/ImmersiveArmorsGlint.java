@@ -24,24 +24,13 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Glue for {@code ArmorPieceMixin}. Given an Immersive Armors {@code Piece} that just finished drawing,
- * re-render its (still-posed) model with our glint render types and, when the stack glows, trace the model
- * silhouette into the glow mask keyed on the wearer + {@code CAT_ARMOR} so it composes with the body ring.
- *
- * The piece's drawn model and its resolved texture are private IA members, reached reflectively (cached per
- * concrete piece class) so there is no dep on Immersive Armors:
- * <ul>
- *   <li>{@code LayerPiece} draws a shared {@code HumanoidModel} exposed via {@code getModel()};</li>
- *   <li>{@code ModelPiece} draws a {@code DecoModel} held in a private {@code model} field.</li>
- * </ul>
- * Both extend {@link Model}, so the same re-render + capture works for either. The texture comes from
- * {@code Piece.getTexture(ExtendedArmorItem, boolean)} (base layer, second-layer flag false).
+ * LayerPiece draws a shared HumanoidModel (getModel()) and ModelPiece a DecoModel in a private model field. Both are
+ * reached reflectively, cached per class, so there is no IA dep. The texture is Piece.getTexture(item, false), the
+ * base layer.
  */
 public final class ImmersiveArmorsGlint {
     private ImmersiveArmorsGlint() {}
 
-    /** How to recover the drawn {@link Model} from a concrete piece class: a {@code getModel()} method
-     *  (LayerPiece) or a {@code model} field (ModelPiece). {@code NONE} marks classes we can't read. */
     private static final class ModelAccess {
         static final ModelAccess NONE = new ModelAccess(null, null);
         final Method method;
@@ -109,8 +98,6 @@ public final class ImmersiveArmorsGlint {
         return ModelAccess.NONE;
     }
 
-    /** {@code Piece.getTexture(ExtendedArmorItem, boolean)} → base-layer ResourceLocation. Resolved once
-     *  by scanning the piece class hierarchy for the private 2-arg {@code getTexture}. */
     private static ResourceLocation resolveTexture(Object piece, ItemStack stack) {
         Method m = textureMethod;
         if (m == null) {

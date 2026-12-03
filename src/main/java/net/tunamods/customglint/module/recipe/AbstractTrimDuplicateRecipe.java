@@ -14,20 +14,13 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/**
- * Shared shape for the 3×3 "duplicate a trim" recipes: trim in the center, glowstone dust at slot 7, diamonds
- * everywhere else, yielding two copies of the trim. The colored and blank variants differ only in whether the
- * center trim must already carry colors ({@link #colorsRequired()}).
- */
 public abstract class AbstractTrimDuplicateRecipe extends CustomRecipe {
     protected AbstractTrimDuplicateRecipe(ResourceLocation id, CraftingBookCategory category) {
         super(id, category);
     }
 
-    /** Colored variant needs the center trim to have ≥1 color; the blank variant needs it to have none. */
     protected abstract boolean colorsRequired();
 
-    /** Colors to show on the JEI preview trim (empty for the blank variant). */
     protected abstract int[] exampleColors();
 
     @Override

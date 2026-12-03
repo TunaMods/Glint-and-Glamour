@@ -13,10 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Per-player Glint Table storage. On NeoForge 1.21.1 this lived in three {@code AttachmentType}s
- * (stored_designs / printed_trims / glint_table_contents); Forge 1.20.1 has no attachment API, so the same
- * three collections ride the player's {@code persistentData} under one {@code customglint_table} compound.
- * persistentData survives death and is saved with the player, matching the attachments' {@code copyOnDeath}.
+ * Lives in the player's persistentData under customglint_table, inside Player.PERSISTED_NBT_TAG: the one part Forge
+ * copies to the new player entity on respawn and on the way back from the End. Anything at the top level of
+ * persistentData is gone the first time they die.
  */
 public final class GlintTablePlayerData {
     private GlintTablePlayerData() {}
@@ -53,8 +52,6 @@ public final class GlintTablePlayerData {
         root(player).put(STORED, list);
     }
 
-    // Printed (painted) trim library
-
     public static List<ItemStack> printedTrims(Player player) {
         List<ItemStack> out = new ArrayList<>();
         ListTag list = root(player).getList(PRINTED, Tag.TAG_COMPOUND);
@@ -71,9 +68,6 @@ public final class GlintTablePlayerData {
         root(player).put(PRINTED, list);
     }
 
-    // Table slot contents
-
-    /** Fills {@code container} with the player's saved table contents (slot-indexed). */
     public static void loadContents(Player player, SimpleContainer container) {
         ListTag list = root(player).getList(CONTENTS, Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -83,7 +77,6 @@ public final class GlintTablePlayerData {
         }
     }
 
-    /** Persists {@code container} back into the player's table contents. */
     public static void saveContents(Player player, Container container) {
         ListTag list = new ListTag();
         for (int i = 0; i < container.getContainerSize(); i++) {

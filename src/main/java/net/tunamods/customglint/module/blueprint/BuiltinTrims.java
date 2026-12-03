@@ -74,7 +74,6 @@ public final class BuiltinTrims {
     // tier is 1 to 5, element one of the column constants.
     public record Entry(String name, int tier, int element, String json, TrimJson trim) {}
 
-    // Loaded on first use, from whichever thread asks first.
     private static final class Holder {
         static final List<Entry> ENTRIES = load();
     }

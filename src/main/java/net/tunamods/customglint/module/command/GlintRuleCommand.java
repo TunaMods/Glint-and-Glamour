@@ -44,7 +44,6 @@ public final class GlintRuleCommand {
             SharedSuggestionProvider.suggestResource(GlintRules.ruleItems(), builder);
 
     static LiteralArgumentBuilder<CommandSourceStack> node() {
-        // remove <item> clears all of the item's rules; remove <item> <kind> narrows it to one kind.
         RequiredArgumentBuilder<CommandSourceStack, ResourceLocation> removeItem =
                 Commands.argument("item", ResourceLocationArgument.id())
                     .suggests(SUGGEST_RULE_ITEMS)

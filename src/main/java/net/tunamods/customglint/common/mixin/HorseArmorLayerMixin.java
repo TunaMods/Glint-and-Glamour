@@ -27,7 +27,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Intercepts HorseArmorLayer.render at RETURN to draw custom glint and (if glowing) stencil outline on horse armor. Dual SRG/named targets, require=0 on both. */
 @Mixin(HorseArmorLayer.class)
 public class HorseArmorLayerMixin {
 
@@ -56,7 +55,6 @@ public class HorseArmorLayerMixin {
         applyHorseArmorGlint(poseStack, buffer, packedLight, entity, this.model);
     }
 
-    /** Named target: injects at RETURN of render in dev/deobf environments. */
     @Inject(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/animal/horse/Horse;FFFFFF)V",
         at = @At("RETURN"), require = 0, remap = false

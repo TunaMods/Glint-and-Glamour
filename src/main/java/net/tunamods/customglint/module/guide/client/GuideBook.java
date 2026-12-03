@@ -261,7 +261,9 @@ public final class GuideBook {
     //endregion
 
     //region Item stacks
-    // A stack spec is an item id, an object (below) or an array of either, which the page cycles through.
+    // A stack spec is an item id, an object (below) or an array of either, which the page cycles through. In an array,
+    // "" or "minecraft:air" is an empty step, so a crafting slot can fill and empty in time with the others (one to
+    // eight Redstone Dust in turn).
     public static List<ItemStack> stacks(@Nullable JsonElement e) {
         List<ItemStack> out = new ArrayList<>();
         if (e == null || e.isJsonNull()) return out;

@@ -9,17 +9,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-/**
- * S→C: the data-pack design names the server knows about, sent on join and on every datapack reload. The
- * client merges them into {@link GlintTrimItem#PATTERNS} and remembers what it added so the next sync can
- * drop the previous server's names instead of stacking them.
- */
+/** The client remembers what it added, so the next sync replaces the previous server's names instead of stacking them. */
 public class GlintDesignSyncPacket {
 
-    /** Sanity cap on the wire count; the real list (builtins + data-pack designs) is far smaller. */
+    // Sanity cap; the real list is far smaller.
     private static final int MAX_DESIGNS = 65536;
 
-    /** Names this client added to PATTERNS from a sync, so a later sync can remove them again. */
     private static final List<String> clientSyncedDesigns = new ArrayList<>();
 
     private final List<String> designs;

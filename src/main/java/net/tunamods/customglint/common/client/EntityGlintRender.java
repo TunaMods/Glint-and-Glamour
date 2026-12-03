@@ -29,16 +29,8 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
-/**
- * Client-only entity glint draw. Called from {@link
- * net.tunamods.customglint.common.mixin.LivingEntityRendererMixin} at the point just before
- * the renderer's outer popPose, so the pose stack is still in entity-local space (matches the
- * vantage of armor/layer renderers).
- *
- * Resolution order: per-instance via the registered {@link InstanceResolver} (the api client init
- * installs one that reads from EntityGlintCache), then {@link CustomGlint#ENTITY_GLINTS} type
- * registry. Mods that bundle only the api jar without a resolver still get type-registry-based glints.
- */
+/** A glint resolves per instance through instanceResolver, then CustomGlint.ENTITY_GLINTS, so a mod bundling only the
+ *  api still gets type-wide glints. */
 public final class EntityGlintRender {
     private EntityGlintRender() {}
 
@@ -137,14 +129,8 @@ public final class EntityGlintRender {
         return new GlintWrappingBufferSource(original, data);
     }
 
-    /**
-     * Unwraps the entity-glint buffer wrapper to the real underlying {@code BufferSource}. The
-     * wrapper auto-fans every {@code entity_*} RenderType through the entity's body glint; a draw
-     * that must NOT pick up that body glint (e.g. IaF mount armor, which reuses the mount's own
-     * model so its {@code entityTranslucent}/{@code entityCutoutNoCull} base would otherwise be
-     * stamped with the body glint across the whole model) routes its base + glint through this.
-     * Returns the buffer unchanged when no wrapper is installed (non-glinted mount).
-     */
+    // For a draw that must not pick up the body glint, such as Ice and Fire mount armor, which reuses the mount's
+    // own model and would otherwise be glinted all over.
     public static MultiBufferSource unwrap(MultiBufferSource buffer) {
         return buffer instanceof GlintWrappingBufferSource w ? w.delegate : buffer;
     }
@@ -162,9 +148,6 @@ public final class EntityGlintRender {
         return CustomGlint.getEntityGlint(entity.getType());
     }
 
-    /** Public view of {@link #resolveData}: the entity's glint data (per-instance NBT, else the
-     *  {@link CustomGlint#ENTITY_GLINTS} type registry), or null. Used by render-path compat (Epic Fight)
-     *  that installs its own glint fan-out and needs the same resolution the core buffer wrapper uses. */
     @Nullable
     public static CustomGlint.Data glintDataFor(LivingEntity entity) {
         return resolveData(entity);
@@ -219,7 +202,6 @@ public final class EntityGlintRender {
         return 0xFFFFFFFF;
     }
 
-    /** Resolved silhouette-capture parameters for a teed surface-layer draw. */
     public static final class OutlineSpec {
         public final Object identity;
         public final ResourceLocation tex;
@@ -229,8 +211,7 @@ public final class EntityGlintRender {
         }
     }
 
-    /** The 1.9.0 form, kept for mods that call it: draws {@code model} itself rather than through a wrapped
-     *  operation. */
+    // The 1.9.0 form, kept for mods that call it.
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, EntityModel model,
                                      PoseStack pose, VertexConsumer consumer, int light, int overlay,
@@ -239,14 +220,14 @@ public final class EntityGlintRender {
                 vc -> model.renderToBuffer(pose, vc, light, overlay, red, green, blue, alpha));
     }
 
-    /** The 1.9.0 form of {@link #teeOutline}, kept for mods that call it: draws {@code model} itself. */
+    // The 1.9.0 form, kept for mods that call it.
     public static void teeOutline(Model model, PoseStack pose, VertexConsumer realVc, int light, int overlay,
                                   float red, float green, float blue, float alpha, @Nullable OutlineSpec spec) {
         teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay, red, green, blue, alpha));
     }
 
-    /** Capture spec for an entity-surface layer (sheep wool, saddle, stray clothing, …), or null when the
-     *  entity isn't glowing / is invisible. CAT_ENTITY + the entity id → folds into the body ring. */
+    // For an entity surface layer (wool, saddle, stray clothing). The entity as identity with CAT_ENTITY folds it
+    // into the body ring.
     @Nullable
     public static OutlineSpec surfaceOutlineSpec(LivingEntity entity, ResourceLocation texture) {
         if (texture == null || entity.isInvisible()) return null;
@@ -305,22 +286,15 @@ public final class EntityGlintRender {
     private static final ThreadLocal<CapturingModelConsumer> CAPTURE_POOL =
             ThreadLocal.withInitial(CapturingModelConsumer::new);
 
-    /** {@link VertexConsumer} for tracing a posed model into a glow silhouette: captures each vertex's
-     *  camera-relative position + UV as {@code [x,y,z,u,v]} and drops everything else. The model's big
-     *  {@code vertex(Matrix4f, …)} convenience method decomposes into {@code vertex(x,y,z)} then {@code uv(u,v)}
-     *  (among others), so we stash the position on {@code vertex} and flush the 5-tuple on {@code uv}.
-     *
-     *  <p>When {@link CapturingModelConsumer#delegate} is set it ALSO forwards every call to that real buffer,
-     *  so a single model walk both DRAWS the entity and RECORDS its silhouette: the in-phase tee. With
-     *  {@code delegate == null} it is record-only. The forwarded position is already pose-transformed (the
-     *  convenience method transforms before calling {@code vertex(x,y,z)}), so the entity renders identically. */
+    /** Records each vertex's camera-relative [x,y,z,u,v] for a glow silhouette. A model's vertex(Matrix4f, ...) call
+     *  breaks into vertex(x,y,z) then uv(u,v), so the position waits on vertex and the 5 floats go in on uv. With
+     *  delegate set it forwards every call too, so one model walk draws the entity and records it. */
     public static final class CapturingModelConsumer implements VertexConsumer {
         public float[] data = new float[4096];
         public int count = 0;
-        public VertexConsumer delegate; // non-null = in-phase tee (forward + record); null = record-only
+        public VertexConsumer delegate;
         private float px, py, pz;
 
-        /** Reset for reuse: drop the recorded vertices + delegate but keep the (already-grown) backing array. */
         public void reset() { count = 0; delegate = null; }
 
         private void put(float u, float v) {
@@ -370,14 +344,9 @@ public final class EntityGlintRender {
     }
 
     /**
-     * MultiBufferSource wrapper that auto-fans every entity-* RenderType request through the
-     * glint render-types of all configured layers. The strategy mirrors what ItemRendererMixin's
-     * getFoilBuffer path does for items: a VertexMultiConsumer of {base, glint_layer0, glint_layer1, …}.
-     *
-     * RenderType filter: only RTs whose toString begins with "entity_" get wrapped. That covers
-     * entityCutoutNoCull / entitySolid / entityTranslucent / itemEntityTranslucentCull / etc.
-     * (used by all stock entity models and overlay layers like StrayClothingLayer), and
-     * excludes text/nametag/particles/our own glint RTs so they pass through untouched.
+     * Fans every entity_* RenderType a render asks for through the entity's glint layers, as ItemRendererMixin's
+     * getFoilBuffer does for items. Only types named entity_* are wrapped: every stock entity model and overlay
+     * layer, and none of text, name tags, particles or our own glint types.
      */
     public static final class GlintWrappingBufferSource implements MultiBufferSource {
         final MultiBufferSource delegate;
@@ -426,9 +395,6 @@ public final class EntityGlintRender {
         // identity equality, so this is an identity map, weak so a dropped RenderType leaves with it.
         private static final Map<RenderType, Byte> SURFACE = Collections.synchronizedMap(new WeakHashMap<>());
 
-        // entity_* covers entity_cutout_no_cull / entity_solid / entity_translucent / etc. Translucent ones
-        // (entity_translucent / entity_translucent_cull / item_entity_translucent_cull) are deferred by the shader
-        // mod to a later pass than our fixed glint buffer, so their glint must be shader-late-tagged.
         private static byte surfaceOf(RenderType rt) {
             Byte known = SURFACE.get(rt);
             if (known != null) return known;

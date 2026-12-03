@@ -84,7 +84,6 @@ public final class ServerBlueprints {
                       }
                   });
         } catch (Exception ignored) {
-            // No dir / unreadable: return whatever we have.
         }
         return out;
     }
@@ -112,8 +111,7 @@ public final class ServerBlueprints {
                 && !name.contains("/") && !name.contains("\\") && !name.contains("..");
     }
 
-    /** Write {@code json} to a unique {@code <base>.json} ({@code base}, {@code base_2}, …). Returns the final
-     *  name, or null if writing failed. {@code baseName} is sanitized to a filesystem-safe slug first. */
+    // base.json, base_2.json, and so on. The final name, or null if the write failed.
     public static String saveUnique(String baseName, String json) {
         String base = sanitize(baseName);
         try {
@@ -154,7 +152,6 @@ public final class ServerBlueprints {
         }
     }
 
-    /** Push the current blueprint set to one player (works on both the integrated and dedicated server). */
     public static void syncTo(ServerPlayer sp) {
         ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> sp),
                 new GlintServerBlueprintsSyncPacket(readAll()));

@@ -8,12 +8,8 @@ import net.minecraft.advancements.critereon.SimpleCriterionTrigger;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
-/**
- * Base for the parameterless "flag" criterion triggers. Each fires when a finished Glint Trim hits a
- * layer/color milestone that no data-only item predicate can express, so the producing path (Glint Table
- * print, color/layer-adding craft) calls {@link #trigger(ServerPlayer)} directly. A subclass is just an ID;
- * the trigger + instance plumbing is identical, so it lives here instead of being copied per milestone.
- */
+/** For milestones no item predicate can express (layer and colour counts), fired directly by the paths that make the
+ *  trim. A subclass is just an id. */
 public abstract class SimpleFlagTrigger extends SimpleCriterionTrigger<SimpleFlagTrigger.Instance> {
 
     private final ResourceLocation id;

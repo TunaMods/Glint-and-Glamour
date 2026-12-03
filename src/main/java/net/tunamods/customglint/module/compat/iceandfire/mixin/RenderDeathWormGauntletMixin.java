@@ -20,14 +20,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Standalone-only compat: death worm gauntlet BEWLR (RenderDeathWormGauntlet), same problem shape
- * as RenderTrollWeapon. One ModelDeathWormGauntlet, three variants (red/white/yellow) selected by
- * item identity → different textures, same combined geometry. We re-render MODEL with glint render
- * types at RETURN of renderByItem.
- *
- * IaF applies translate(0.5, 0.5, 0.5) before rendering MODEL; we re-apply it for glint.
- */
+/** IaF translates (0.5, 0.5, 0.5) before drawing MODEL, so the glint does too. */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.tile.RenderDeathWormGauntlet", remap = false)
 public class RenderDeathWormGauntletMixin {

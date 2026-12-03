@@ -15,7 +15,6 @@ abstract class SkinBase {
     // Frame / bevel palette copied into the screen when a skin is applied.
     int guiFace, guiLight, guiShadow, guiBorder;
 
-    /** Background texture: the window frame and recesses. */
     ResourceLocation bgTexture;
 
     SkinBase(String name) {
@@ -52,7 +51,6 @@ abstract class SkinBase {
         g.blit(bgTexture, x, y, 0f, 0f, w, h, w, h);
     }
 
-    /** A raised button / small panel with the given face color. */
     void raised(GuiGraphics g, int x, int y, int w, int h, int face) {
         g.fill(x, y, x + w, y + h, guiBorder);
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, face);

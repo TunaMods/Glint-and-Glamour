@@ -23,17 +23,9 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only compat: hippocampus armor (vanilla HorseArmorItem variants) is rendered by
- * IaF's LayerHippocampusSaddle, not vanilla HorseArmorLayer, so HorseArmorLayerMixin never
- * fires for it. Same shape as {@link LayerHippogryphArmorMixin}: pick one of three solid textures
- * by entity.getArmor() (1/2/3 = iron/gold/diamond), source the actual ItemStack from the
- * client-synced cache.
- *
- * Glint + outline mechanics identical to the dragon/hippogryph variants (depth-offset
- * armorCutoutNoCull, no stencil mask). See {@link LayerDragonArmorMixin} for the rationale.
- *
- * Armor ItemStack source: {@link MountArmorCache} (synced by EntityHippocampusArmorSyncMixin +
- * StartTracking listener; IaF's SimpleContainer doesn't sync to clients on its own).
+ * Hippocampus armor (vanilla HorseArmorItem variants) is drawn by IaF's LayerHippocampusSaddle, not vanilla
+ * HorseArmorLayer, so HorseArmorLayerMixin never fires for it. The drawing is
+ * {@link IceAndFireArmorGlint#drawTieredMountArmor}'s, as for the hippogryph.
  */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.entity.RenderHippocampus$LayerHippocampusSaddle", remap = false)
@@ -46,9 +38,7 @@ public class LayerHippocampusArmorMixin {
     private static final ResourceLocation CG_TEX_DIAMOND =
             new ResourceLocation("iceandfire", "textures/models/hippocampus/armor_diamond.png");
 
-    /** Same accessory-hull problem as the hippogryph: this layer redraws the parent model once per accessory
-     *  with a mostly-transparent texture, and the wrapper fanned the body glint onto each pass, filling the
-     *  straps in as solid shapes. See {@link LayerHippogryphArmorMixin#cg_unwrapAccessories} for the why. */
+    // The same accessory-hull problem as the hippogryph's (see LayerHippogryphArmorMixin.cg_unwrapAccessories).
     @ModifyVariable(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILcom/github/alexthe666/iceandfire/entity/EntityHippocampus;FFFFFF)V",
             at = @At("HEAD"), argsOnly = true, require = 0)
     private MultiBufferSource cg_unwrapAccessories(MultiBufferSource buffer) {

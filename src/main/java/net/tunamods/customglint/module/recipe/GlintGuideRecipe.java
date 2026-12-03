@@ -15,7 +15,6 @@ import net.minecraft.world.level.Level;
 import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.ModItems;
 
-/** Any Glint Trim or Glow Trim with a Book makes a fresh Glint Guide. */
 public class GlintGuideRecipe extends CustomRecipe {
 
     public static final SimpleCraftingRecipeSerializer<GlintGuideRecipe> SERIALIZER =

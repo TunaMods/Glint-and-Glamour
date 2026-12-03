@@ -243,7 +243,7 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // Draws the page's picture and returns where its text starts.
+    // The result is where the page's text starts.
     private int drawPicture(GuiGraphics g, Page page, int x, int y, int mx, int my) {
         if (page instanceof SpotlightPage p) {
             frame(g, x + PAGE_W / 2 - 22, y, 44, 44);
@@ -451,7 +451,6 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // Back and Contents tabs, sticking out above the top edge.
     private void drawTabs(GuiGraphics g, int mx, int my) {
         if (history.isEmpty()) return;
         int x = 12;
@@ -998,7 +997,8 @@ public class GlintGuideScreen extends Screen {
     }
 
     // An entry's pages as drawn. Each page's text shrinks to fit under its picture; text too long even at the
-    // smallest size keeps that size and runs over onto extra pages, so nothing is cut.
+    // smallest size keeps that size and runs over onto extra pages, so nothing is cut. An advancements page with
+    // more rows than a page holds runs over the same way, its text after the last of them.
     private List<Slice> slicesOf(Entry entry) {
         return slices.computeIfAbsent(entry, en -> {
             List<Slice> out = new ArrayList<>();

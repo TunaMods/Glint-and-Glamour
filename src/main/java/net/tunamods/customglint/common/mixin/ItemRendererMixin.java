@@ -50,7 +50,6 @@ public class ItemRendererMixin {
         cg_onRenderHead(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pBuffer, pCombinedLight, pCombinedOverlay, pModel);
     }
 
-    /** Named target: captures the stack before render begins (dev/deobf environments). */
     @Inject(
         method = "render(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;ZLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IILnet/minecraft/client/resources/model/BakedModel;)V",
         at = @At("HEAD"), require = 0, remap = false
@@ -71,9 +70,6 @@ public class ItemRendererMixin {
         }
     }
 
-    // Stack clear (RETURN)
-
-    /** SRG target: captures the glow-outline silhouette, then clears the captured stack. */
     @Inject(method = "m_115143_", at = @At("RETURN"), require = 0)
     private void cg_clearStack_srg(ItemStack pItemStack, ItemDisplayContext pDisplayContext,
             boolean pLeftHand, PoseStack pPoseStack, MultiBufferSource pBuffer,
@@ -274,7 +270,6 @@ public class ItemRendererMixin {
             mc.getItemRenderer().renderStatic(mc.player, stack, ctx, leftHand, tp, cap, mc.level,
                     LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0);
         } catch (Throwable ignored) {
-            // A throwing BEWLR (modded special renderer) must skip the glow capture, not crash the item render.
             return;
         } finally {
             CustomGlintRenderer.IN_OUTLINE.set(false);
@@ -283,11 +278,10 @@ public class ItemRendererMixin {
         cap.queueGroups(color, modelView, ctx, guiAnchor);
     }
 
-    /** Icon anchor for the GUI glow drain: {@code [x,y,z]} = the OUTER pose translation (the slot/preview
-     *  centre, before the model's display transform), {@code [3]} = the icon's nominal half-size in GUI px
-     *  (½ the pose x-axis scale; 8 for a 16-px slot, 40 for the 5x wand preview), {@code [4]} = the item
-     *  texture's resolution in px (16 / 32 / 64…), read from the model's particle sprite. The drain sizes the
-     *  ring per TEXTURE pixel, so a 32x32 / 64x64 item doesn't get a ring twice / four times too thick. */
+    // [x,y,z]: the outer pose translation (the slot or preview centre, before the display transform). [3]: the
+    // icon's half-size in GUI px (half the pose x scale: 8 for a 16 px slot, 40 for the 5x wand preview). [4]: the
+    // texture's resolution, from the particle sprite. The drain sizes the ring per texture pixel, so a 32 or 64 px
+    // item doesn't ring two or four times too thick.
     private static float[] cg_guiAnchor(PoseStack pose, BakedModel model) {
         Matrix4f m = pose.last().pose();
         float sx = (float) Math.sqrt(m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02());
@@ -335,10 +329,6 @@ public class ItemRendererMixin {
         return out;
     }
 
-    // getFoilBuffer intercepts
-    // getFoilBuffer = batched rendering (world items, item frames). @Inject stacks; isCancelled() yields.
-
-    /** SRG target: intercepts getFoilBuffer in obfuscated environments. */
     @Inject(method = "m_115211_", at = @At("HEAD"), cancellable = true, require = 0)
     private static void cg_onFoilBuffer_srg(MultiBufferSource buffer, RenderType renderType,
             boolean isItem, boolean hasFoil, CallbackInfoReturnable<VertexConsumer> cir) {
@@ -376,7 +366,6 @@ public class ItemRendererMixin {
         if (consumer != null) cir.setReturnValue(consumer);
     }
 
-    /** Returns a VertexMultiConsumer combining all glint layers + base renderType, or null if no glint. */
     private static VertexConsumer applyGlint(MultiBufferSource buffer, RenderType renderType, boolean isItem) {
         // a glint type asked for by another mod's model (a render pass of its own) comes through here as renderType
         CustomGlintRenderer.adopt(buffer, renderType);

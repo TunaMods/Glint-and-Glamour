@@ -34,7 +34,6 @@ public class GlintBagMenu extends AbstractContainerMenu {
         // can't be moved anyway; only a hotbar/main-inventory bag needs locking.
         int lockedIndex = hand == InteractionHand.MAIN_HAND ? inventory.selected : -1;
 
-        // Bag grid (6×9), laid out like a large chest.
         for (int row = 0; row < GlintBagItem.ROWS; row++)
             for (int col = 0; col < GlintBagItem.COLS; col++)
                 addSlot(new SlotItemHandler(handler, col + row * GlintBagItem.COLS, 8 + col * 18, 18 + row * 18));
@@ -55,7 +54,7 @@ public class GlintBagMenu extends AbstractContainerMenu {
         return new Slot(inv, index, x, y) {
             @Override
             public boolean mayPickup(Player p) {
-                return false; // can't pull the open bag out of its slot
+                return false;
             }
         };
     }
@@ -71,10 +70,8 @@ public class GlintBagMenu extends AbstractContainerMenu {
         int invEnd = bagEnd + 36; // 27 main inventory slots + the 9 hotbar slots added after the bag grid
 
         if (index < bagEnd) {
-            // Bag → player inventory.
             if (!moveItemStackTo(stack, bagEnd, invEnd, true)) return ItemStack.EMPTY;
         } else {
-            // Player inventory → bag, storable items only.
             if (!GlintBagItem.canStore(stack)) return ItemStack.EMPTY;
             if (!moveItemStackTo(stack, 0, bagEnd, false)) return ItemStack.EMPTY;
         }
