@@ -33,6 +33,8 @@ public final class ModRecipes {
             RECIPE_SERIALIZERS.register("glint_layer_tear", () -> GlintLayerTearRecipe.SERIALIZER);
     public static final RegistryObject<RecipeSerializer<GlintBlackTearRecipe>> GLINT_BLACK_TEAR_SERIALIZER =
             RECIPE_SERIALIZERS.register("glint_black_tear", () -> GlintBlackTearRecipe.SERIALIZER);
+    public static final RegistryObject<RecipeSerializer<GlintMobTearRecipe>> GLINT_MOB_TEAR_SERIALIZER =
+            RECIPE_SERIALIZERS.register("glint_mob_tear", () -> GlintMobTearRecipe.SERIALIZER);
     public static final RegistryObject<RecipeSerializer<GlintTrimSpeedRecipe>> GLINT_TRIM_SPEED_SERIALIZER =
             RECIPE_SERIALIZERS.register("glint_trim_speed", () -> GlintTrimSpeedRecipe.SERIALIZER);
     public static final RegistryObject<RecipeSerializer<GlintTrimScaleRecipe>> GLINT_TRIM_SCALE_SERIALIZER =
