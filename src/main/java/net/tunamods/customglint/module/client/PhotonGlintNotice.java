@@ -71,19 +71,16 @@ public final class PhotonGlintNotice {
 
         mc.player.displayClientMessage(Component.literal("[Glint & Glamour] ")
                 .withStyle(ChatFormatting.AQUA)
-                .append(Component.literal("Photon draws glints with blending off, so only the last layer of a "
-                                + "multi-layer glint shows. Turn on \"Use Separate Entity Draws\" in Photon's "
-                                + "shader options (Misc) to get them all back.")
-                        .withStyle(ChatFormatting.GRAY)), false);
+                .append(Component.translatable("chat.customglint.photon_notice").withStyle(ChatFormatting.GRAY)), false);
     }
 
-    /** Iris writes each pack's options to shaderpacks/&lt;packname&gt;.txt as plain Properties, and writes nothing at
-     *  all while a pack sits on its defaults. So an absent or unreadable file both mean defaults, and Photon's
-     *  default for this option is off.
-     *
-     *  <p>Read the file rather than Iris's parsed option state: ShaderPack keeps its ShaderPackOptions private,
-     *  so reaching the live value takes three levels of reflection into internals that carry no compatibility
-     *  promise, where a missing file means "defaults" for as long as the format holds. */
+    // Iris writes each pack's options to shaderpacks/<packname>.txt as plain Properties, and writes nothing at
+    // all while a pack sits on its defaults. So an absent or unreadable file both mean defaults, and Photon's
+    // default for this option is off.
+    //
+    // Read the file rather than Iris's parsed option state: ShaderPack keeps its ShaderPackOptions private,
+    // so reaching the live value takes three levels of reflection into internals that carry no compatibility
+    // promise, where a missing file means "defaults" for as long as the format holds.
     private static boolean separateEntityDrawsOn(String pack) {
         Path cfg = Minecraft.getInstance().gameDirectory.toPath().resolve("shaderpacks").resolve(pack + ".txt");
         if (!Files.isRegularFile(cfg)) return false;

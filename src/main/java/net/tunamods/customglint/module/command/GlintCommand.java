@@ -8,6 +8,8 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -23,6 +25,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.network.PacketDistributor;
 import net.tunamods.customglint.CustomGlintMod;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.blueprint.ServerBlueprints;
+import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.common.entity.EntityGlintEvents;
 import net.tunamods.customglint.module.ModConfigPaths;
 import net.tunamods.customglint.module.item.GlintTrimItem;
@@ -41,20 +45,18 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 
-/**
- * The {@code /glint} command. Held-item subcommands act on the sender's main hand; the {@code entity}
- * subcommand acts on selector-matched living entities and broadcasts every change through
- * {@link EntityGlintEvents} so trackers see it; {@code rule} lives in {@link GlintRuleCommand}. Everything
- * here runs on the server, so no client-only class may be referenced from this file.
- */
+/** Runs on the server only: no client class may be referenced here. */
 public class GlintCommand {
 
-    /** Argument bounds for the animation speed multiplier: below 0.25x the glint reads as static. */
+    private static final String LANG = "commands.customglint.glint.";
+
+    // below 0.25x the glint reads as static
     private static final float SPEED_MIN = 0.25f, SPEED_MAX = 8.0f;
-    /** Argument bounds for the pattern scale: past 4x the design tiles too finely to read on an item. */
+    // past 4x the design tiles too finely to read on an item
     private static final float SCALE_MIN = 0.25f, SCALE_MAX = 4.0f;
 
     private static final Map<String, Integer> COLORS = new LinkedHashMap<>();
@@ -80,7 +82,7 @@ public class GlintCommand {
 
     private static final SuggestionProvider<CommandSourceStack> SUGGEST_DESIGNS =
         (ctx, builder) -> {
-            String remaining = builder.getRemaining().toLowerCase();
+            String remaining = builder.getRemaining().toLowerCase(Locale.ROOT);
             for (String name : GlintTrimItem.PATTERNS) {
                 if (name.startsWith(remaining)) builder.suggest(name);
             }
@@ -96,7 +98,7 @@ public class GlintCommand {
             String prefix  = lastComma >= 0 ? inner.substring(0, lastComma + 1) : "";
             String partial = lastComma >= 0 ? inner.substring(lastComma + 1)    : inner;
             for (String name : COLORS.keySet()) {
-                if (name.startsWith(partial.toLowerCase())) {
+                if (name.startsWith(partial.toLowerCase(Locale.ROOT))) {
                     String value = prefix + name;
                     builder.suggest(quoted ? "\"" + value + "\"" : value);
                 }
@@ -112,36 +114,15 @@ public class GlintCommand {
                     .suggests(SUGGEST_DESIGNS)
                     .then(Commands.argument("colors", StringArgumentType.string())
                         .suggests(SUGGEST_COLORS)
-                        .executes(ctx -> apply(ctx.getSource(),
-                            StringArgumentType.getString(ctx, "design"),
-                            StringArgumentType.getString(ctx, "colors"),
-                            1.0f, true, 1.0f, false))
+                        .executes(GlintCommand::applyHeld)
                         .then(Commands.argument("speed", FloatArgumentType.floatArg(SPEED_MIN, SPEED_MAX))
-                            .executes(ctx -> apply(ctx.getSource(),
-                                StringArgumentType.getString(ctx, "design"),
-                                StringArgumentType.getString(ctx, "colors"),
-                                FloatArgumentType.getFloat(ctx, "speed"), true, 1.0f, false))
+                            .executes(GlintCommand::applyHeld)
                             .then(Commands.argument("smooth", BoolArgumentType.bool())
-                                .executes(ctx -> apply(ctx.getSource(),
-                                    StringArgumentType.getString(ctx, "design"),
-                                    StringArgumentType.getString(ctx, "colors"),
-                                    FloatArgumentType.getFloat(ctx, "speed"),
-                                    BoolArgumentType.getBool(ctx, "smooth"), 1.0f, false))
+                                .executes(GlintCommand::applyHeld)
                                 .then(Commands.argument("scale", FloatArgumentType.floatArg(SCALE_MIN, SCALE_MAX))
-                                    .executes(ctx -> apply(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "design"),
-                                        StringArgumentType.getString(ctx, "colors"),
-                                        FloatArgumentType.getFloat(ctx, "speed"),
-                                        BoolArgumentType.getBool(ctx, "smooth"),
-                                        FloatArgumentType.getFloat(ctx, "scale"), false))
+                                    .executes(GlintCommand::applyHeld)
                                     .then(Commands.argument("simultaneous", BoolArgumentType.bool())
-                                        .executes(ctx -> apply(ctx.getSource(),
-                                            StringArgumentType.getString(ctx, "design"),
-                                            StringArgumentType.getString(ctx, "colors"),
-                                            FloatArgumentType.getFloat(ctx, "speed"),
-                                            BoolArgumentType.getBool(ctx, "smooth"),
-                                            FloatArgumentType.getFloat(ctx, "scale"),
-                                            BoolArgumentType.getBool(ctx, "simultaneous"))))))))))
+                                        .executes(GlintCommand::applyHeld))))))))
             .then(Commands.literal("remove")
                 .executes(ctx -> remove(ctx.getSource())))
             .then(Commands.literal("glow")
@@ -164,52 +145,17 @@ public class GlintCommand {
                             .suggests(SUGGEST_DESIGNS)
                             .then(Commands.argument("colors", StringArgumentType.string())
                                 .suggests(SUGGEST_COLORS)
-                                .executes(ctx -> applyEntity(ctx.getSource(),
-                                    EntityArgument.getEntities(ctx, "targets"),
-                                    StringArgumentType.getString(ctx, "design"),
-                                    StringArgumentType.getString(ctx, "colors"),
-                                    1.0f, true, 1.0f, false, false))
+                                .executes(GlintCommand::applyToEntities)
                                 .then(Commands.argument("glowing", BoolArgumentType.bool())
-                                    .executes(ctx -> applyEntity(ctx.getSource(),
-                                        EntityArgument.getEntities(ctx, "targets"),
-                                        StringArgumentType.getString(ctx, "design"),
-                                        StringArgumentType.getString(ctx, "colors"),
-                                        1.0f, true, 1.0f, false,
-                                        BoolArgumentType.getBool(ctx, "glowing")))
+                                    .executes(GlintCommand::applyToEntities)
                                     .then(Commands.argument("speed", FloatArgumentType.floatArg(SPEED_MIN, SPEED_MAX))
-                                        .executes(ctx -> applyEntity(ctx.getSource(),
-                                            EntityArgument.getEntities(ctx, "targets"),
-                                            StringArgumentType.getString(ctx, "design"),
-                                            StringArgumentType.getString(ctx, "colors"),
-                                            FloatArgumentType.getFloat(ctx, "speed"), true, 1.0f, false,
-                                            BoolArgumentType.getBool(ctx, "glowing")))
+                                        .executes(GlintCommand::applyToEntities)
                                         .then(Commands.argument("smooth", BoolArgumentType.bool())
-                                            .executes(ctx -> applyEntity(ctx.getSource(),
-                                                EntityArgument.getEntities(ctx, "targets"),
-                                                StringArgumentType.getString(ctx, "design"),
-                                                StringArgumentType.getString(ctx, "colors"),
-                                                FloatArgumentType.getFloat(ctx, "speed"),
-                                                BoolArgumentType.getBool(ctx, "smooth"), 1.0f, false,
-                                                BoolArgumentType.getBool(ctx, "glowing")))
+                                            .executes(GlintCommand::applyToEntities)
                                             .then(Commands.argument("scale", FloatArgumentType.floatArg(SCALE_MIN, SCALE_MAX))
-                                                .executes(ctx -> applyEntity(ctx.getSource(),
-                                                    EntityArgument.getEntities(ctx, "targets"),
-                                                    StringArgumentType.getString(ctx, "design"),
-                                                    StringArgumentType.getString(ctx, "colors"),
-                                                    FloatArgumentType.getFloat(ctx, "speed"),
-                                                    BoolArgumentType.getBool(ctx, "smooth"),
-                                                    FloatArgumentType.getFloat(ctx, "scale"), false,
-                                                    BoolArgumentType.getBool(ctx, "glowing")))
+                                                .executes(GlintCommand::applyToEntities)
                                                 .then(Commands.argument("simultaneous", BoolArgumentType.bool())
-                                                    .executes(ctx -> applyEntity(ctx.getSource(),
-                                                        EntityArgument.getEntities(ctx, "targets"),
-                                                        StringArgumentType.getString(ctx, "design"),
-                                                        StringArgumentType.getString(ctx, "colors"),
-                                                        FloatArgumentType.getFloat(ctx, "speed"),
-                                                        BoolArgumentType.getBool(ctx, "smooth"),
-                                                        FloatArgumentType.getFloat(ctx, "scale"),
-                                                        BoolArgumentType.getBool(ctx, "simultaneous"),
-                                                        BoolArgumentType.getBool(ctx, "glowing")))))))))))
+                                                    .executes(GlintCommand::applyToEntities)))))))))
                     .then(Commands.literal("remove")
                         .executes(ctx -> removeEntity(ctx.getSource(),
                             EntityArgument.getEntities(ctx, "targets"))))
@@ -220,7 +166,37 @@ public class GlintCommand {
                                 BoolArgumentType.getBool(ctx, "enabled"))))))));
     }
 
-    // Held-item subcommands.
+    // An optional trailing argument, or its default when the command was run without it. Brigadier throws
+    // IllegalArgumentException for an argument the parsed command does not hold.
+    private static float optFloat(CommandContext<CommandSourceStack> ctx, String name, float fallback) {
+        try {
+            return FloatArgumentType.getFloat(ctx, name);
+        } catch (IllegalArgumentException absent) {
+            return fallback;
+        }
+    }
+
+    private static boolean optBool(CommandContext<CommandSourceStack> ctx, String name, boolean fallback) {
+        try {
+            return BoolArgumentType.getBool(ctx, name);
+        } catch (IllegalArgumentException absent) {
+            return fallback;
+        }
+    }
+
+    private static int applyHeld(CommandContext<CommandSourceStack> ctx) {
+        return apply(ctx.getSource(),
+                StringArgumentType.getString(ctx, "design"), StringArgumentType.getString(ctx, "colors"),
+                optFloat(ctx, "speed", 1.0f), optBool(ctx, "smooth", true), optFloat(ctx, "scale", 1.0f),
+                optBool(ctx, "simultaneous", false));
+    }
+
+    private static int applyToEntities(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        return applyEntity(ctx.getSource(), EntityArgument.getEntities(ctx, "targets"),
+                StringArgumentType.getString(ctx, "design"), StringArgumentType.getString(ctx, "colors"),
+                optFloat(ctx, "speed", 1.0f), optBool(ctx, "smooth", true), optFloat(ctx, "scale", 1.0f),
+                optBool(ctx, "simultaneous", false), optBool(ctx, "glowing", false));
+    }
 
     private static int apply(CommandSourceStack source, String designName, String colorsArg,
                               float speed, boolean smooth, float scale, boolean simultaneous) {
@@ -237,36 +213,31 @@ public class GlintCommand {
 
         CustomGlint.Layer layer = new CustomGlint.Layer(design, colors, speed, smooth, scale, simultaneous);
         CustomGlint.write(stack, CustomGlint.ensureChromaticSeeds(new CustomGlint.Layer[]{ layer }));
-        source.sendSuccess(() -> Component.literal("Glint applied"), false);
+        source.sendSuccess(() -> Component.translatable(LANG + "applied"), false);
         return 1;
     }
 
     private static int glow(CommandSourceStack source, boolean enabled) {
-        ServerPlayer player = requirePlayer(source);
-        if (player == null) return 0;
-
-        ItemStack stack = requireHeldItem(source, player);
+        ItemStack stack = requireHeldItem(source);
         if (stack == null) return 0;
 
         CustomGlint.setGlowing(stack, enabled);
-        source.sendSuccess(() -> Component.literal(enabled ? "Glowing outline enabled" : "Glowing outline disabled"), false);
+        source.sendSuccess(() -> Component.translatable(LANG + (enabled ? "glow_on" : "glow_off")), false);
         return 1;
     }
 
     private static int remove(CommandSourceStack source) {
-        ServerPlayer player = requirePlayer(source);
-        if (player == null) return 0;
-
-        ItemStack stack = requireHeldItem(source, player);
+        ItemStack stack = requireHeldItem(source);
         if (stack == null) return 0;
 
-        if (!CustomGlint.has(stack)) {
-            source.sendFailure(Component.literal("Item has no custom glint"));
+        if (!CustomGlint.has(stack) && !CustomGlint.hasTrim(stack)) {
+            source.sendFailure(Component.translatable(LANG + "no_glint"));
             return 0;
         }
 
         CustomGlint.remove(stack);
-        source.sendSuccess(() -> Component.literal("Glint removed"), false);
+        CustomGlint.removeTrim(stack); // the glint on its armor trim is a glint on the item too
+        source.sendSuccess(() -> Component.translatable(LANG + "removed"), false);
         return 1;
     }
 
@@ -289,9 +260,8 @@ public class GlintCommand {
         GlintTableMenu.checkDesignAdvancements(player);
 
         final int n = added;
-        source.sendSuccess(() -> Component.literal(n == 0
-                ? "All Glint Table designs were already unlocked"
-                : "Unlocked " + n + " Glint Table design" + (n == 1 ? "" : "s")), false);
+        source.sendSuccess(() -> n == 0 ? Component.translatable(LANG + "cheat_none")
+                : n == 1 ? Component.translatable(LANG + "cheat_one") : Component.translatable(LANG + "cheat_many", n), false);
         return 1;
     }
 
@@ -302,121 +272,34 @@ public class GlintCommand {
         ItemStack held = requireHeldItem(source, player);
         if (held == null) return 0;
 
-        CustomGlint.Data data = CustomGlint.read(held);
-        if (data == null) {
-            source.sendFailure(Component.literal("Item has no custom glint"));
-            return 0;
-        }
+        CustomGlint.Data data = requireGlint(source, held);
+        if (data == null) return 0;
 
-        CustomGlint.Layer[] layers = data.layers();
-        ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-
-        if (layers.length == 1) {
-            CustomGlint.Layer layer = layers[0];
-            for (int color : layer.colors()) GlintTrimItem.addColor(trim, color);
-            trim.getOrCreateTag().putFloat(GlintTrimItem.SPEED_TAG, layer.speed());
-            trim.getOrCreateTag().putFloat(GlintTrimItem.SCALE_TAG, layer.patternScale());
-            trim.getOrCreateTag().putInt(GlintTrimItem.SCROLL_TAG, layer.scrollDir());
-            trim.getOrCreateTag().putFloat(GlintTrimItem.OFFSET_TAG, layer.scrollOffset());
-            GlintTrimItem.setPattern(trim, layer.design());
-            GlintTrimItem.setGlowing(trim, CustomGlint.isGlowing(held));
-            // setPattern/setGlowing re-emit the preview as a sequential layer; write the real one last so the
-            // simultaneous flag and seed survive (same fix as GiveGlintTrimPacket).
-            CustomGlint.write(trim, layers);
-            GlintTrimItem.setSeed(trim, layer.seed());
-        } else {
-            // Multi-layer: set flat tags from layer 0 for display, then copy the full glint tag verbatim
-            CustomGlint.Layer layer0 = layers[0];
-            for (int color : layer0.colors()) GlintTrimItem.addColor(trim, color);
-            trim.getOrCreateTag().putFloat(GlintTrimItem.SPEED_TAG, layer0.speed());
-            trim.getOrCreateTag().putFloat(GlintTrimItem.SCALE_TAG, layer0.patternScale());
-            trim.getOrCreateTag().putString(GlintTrimItem.PATTERN_TAG, layer0.design().toString());
-            if (held.hasTag() && held.getTag().contains(CustomGlintMod.MOD_ID)) {
-                trim.getOrCreateTag().put(CustomGlintMod.MOD_ID, held.getTag().get(CustomGlintMod.MOD_ID).copy());
-            }
-            // Set glowing and CustomModelData without calling setGlowing (which would clobber the multi-layer tag).
-            // Glowing variants sit in the +1000 CustomModelData band; +1 keeps 0 meaning "no override".
-            boolean glowing = CustomGlint.isGlowing(held);
-            trim.getOrCreateTag().putBoolean(GlintTrimItem.GLOWING_TAG, glowing);
-            String name = layer0.design().equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(layer0.design());
-            int idx = GlintTrimItem.PATTERNS.indexOf(name);
-            if (idx >= 0) trim.getOrCreateTag().putInt("CustomModelData", (glowing ? 1000 : 0) + idx + 1);
-        }
+        // The trim every other path builds, then the held item's glint tag over it as it stands, so the
+        // manual glow colors, the glow speed and each layer's seed all come across, one layer or many.
+        ItemStack trim = GlintTrimItem.finishedTrim(data.layers(), CustomGlint.isGlowing(held),
+                CustomGlint.getGlowColors(held), "", 0);
+        CustomGlint.writeItemTag(trim, CustomGlint.itemGlintTag(held));
 
         if (!player.getInventory().add(trim)) player.drop(trim, false);
-        source.sendSuccess(() -> Component.literal("Glint Trim extracted"), false);
+        source.sendSuccess(() -> Component.translatable(LANG + "extracted"), false);
         return 1;
     }
 
     private static int export(CommandSourceStack source, String name) {
-        ServerPlayer player = requirePlayer(source);
-        if (player == null) return 0;
-
-        ItemStack held = requireHeldItem(source, player);
+        ItemStack held = requireHeldItem(source);
         if (held == null) return 0;
 
-        CustomGlint.Data data = CustomGlint.read(held);
-        if (data == null) {
-            source.sendFailure(Component.literal("Item has no custom glint"));
+        CustomGlint.Data data = requireGlint(source, held);
+        if (data == null) return 0;
+
+        if (!ServerBlueprints.saveNamed(name, TrimJson.toJson(name, data.layers(), held))) {
+            source.sendFailure(Component.translatable(LANG + "export_failed", name));
             return 0;
         }
-
-        try {
-            Path configDir = ModConfigPaths.TRIMS_DIR;
-            Files.createDirectories(configDir);
-
-            JsonObject root = new JsonObject();
-            root.addProperty("name", name);
-            root.addProperty("glowing", CustomGlint.isGlowing(held));
-
-            if (held.hasCustomHoverName()) {
-                Component hover = held.getHoverName();
-                root.addProperty("displayName", hover.getString());
-                TextColor color = hover.getStyle().getColor();
-                if (color != null) {
-                    root.addProperty("nameColor", String.format("0x%06X", color.getValue() & 0xFFFFFF));
-                }
-            }
-
-            JsonArray layersArray = new JsonArray();
-            for (CustomGlint.Layer layer : data.layers()) {
-                JsonObject layerObj = new JsonObject();
-                layerObj.addProperty("design", layer.design().toString());
-
-                JsonArray colorsArray = new JsonArray();
-                for (int color : layer.colors()) {
-                    colorsArray.add(String.format("0x%08X", color));
-                }
-                layerObj.add("colors", colorsArray);
-
-                layerObj.addProperty("speed", layer.speed());
-                layerObj.addProperty("interpolate", layer.interpolate());
-                layerObj.addProperty("patternScale", layer.patternScale());
-                layerObj.addProperty("simultaneous", layer.simultaneous());
-                layerObj.addProperty("scroll", layer.scrollDir());
-                layerObj.addProperty("offset", layer.scrollOffset());
-
-                layersArray.add(layerObj);
-            }
-            root.add("layers", layersArray);
-
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            String json = gson.toJson(root);
-
-            Path file = configDir.resolve(name + ".json");
-            try (BufferedWriter writer = Files.newBufferedWriter(file)) {
-                writer.write(json);
-            }
-
-            source.sendSuccess(() -> Component.literal("Glint trim exported to: " + file.toString()), false);
-            return 1;
-        } catch (Exception e) {
-            source.sendFailure(Component.literal("Failed to export: " + e.getMessage()));
-            return 0;
-        }
+        source.sendSuccess(() -> Component.translatable(LANG + "exported", ModConfigPaths.trimFile(name).toString()), false);
+        return 1;
     }
-
-    // Entity subcommands. Every mutation runs server-side and is broadcast to the entity's trackers.
 
     private static int applyEntity(CommandSourceStack source, Collection<? extends Entity> targets,
                                    String designName, String colorsArg,
@@ -430,65 +313,58 @@ public class GlintCommand {
         CustomGlint.Layer layer = new CustomGlint.Layer(design, colors, speed, smooth, scale, simultaneous);
         CustomGlint.Layer[] layers = CustomGlint.ensureChromaticSeeds(new CustomGlint.Layer[]{ layer });
 
-        int count = forEachLiving(source, targets, "No matching living entities", le -> {
+        int count = forEachLiving(source, targets, LANG + "no_entities", le -> {
             CustomGlint.writeEntity(le, layers);
             CustomGlint.setEntityGlowing(le, glowing);
             EntityGlintEvents.broadcast(le);
             return true;
         });
         if (count == 0) return 0;
-        source.sendSuccess(() -> Component.literal("Glint applied to " + entityCount(count)), false);
+        source.sendSuccess(() -> Component.translatable(LANG + "entity_applied", entityCount(count)), false);
         return count;
     }
 
     private static int removeEntity(CommandSourceStack source, Collection<? extends Entity> targets) {
-        int count = forEachLiving(source, targets, "No matching living entities had a glint", le -> {
+        int count = forEachLiving(source, targets, LANG + "no_glinted_entities", le -> {
             if (!CustomGlint.hasEntity(le)) return false;
             CustomGlint.removeEntity(le);
             EntityGlintEvents.broadcast(le);
             return true;
         });
         if (count == 0) return 0;
-        source.sendSuccess(() -> Component.literal("Glint removed from " + entityCount(count)), false);
+        source.sendSuccess(() -> Component.translatable(LANG + "entity_removed", entityCount(count)), false);
         return count;
     }
 
     private static int glowEntity(CommandSourceStack source, Collection<? extends Entity> targets, boolean enabled) {
-        int count = forEachLiving(source, targets, "No matching living entities", le -> {
+        int count = forEachLiving(source, targets, LANG + "no_entities", le -> {
             CustomGlint.setEntityGlowing(le, enabled);
             EntityGlintEvents.broadcast(le);
             return true;
         });
         if (count == 0) return 0;
-        source.sendSuccess(() -> Component.literal(
-                (enabled ? "Glowing enabled on " : "Glowing disabled on ") + entityCount(count)), false);
+        source.sendSuccess(() -> Component.translatable(LANG + (enabled ? "entity_glow_on" : "entity_glow_off"), entityCount(count)), false);
         return count;
     }
 
-    // Shared helpers.
-
-    /** Runs {@code action} on each living target and counts the ones it reports as changed; sends
-     *  {@code emptyMessage} as a failure when nothing matched. */
     private static int forEachLiving(CommandSourceStack source, Collection<? extends Entity> targets,
-                                     String emptyMessage, Predicate<LivingEntity> action) {
+                                     String emptyKey, Predicate<LivingEntity> action) {
         int count = 0;
         for (Entity e : targets) {
             if (e instanceof LivingEntity le && action.test(le)) count++;
         }
-        if (count == 0) source.sendFailure(Component.literal(emptyMessage));
+        if (count == 0) source.sendFailure(Component.translatable(emptyKey));
         return count;
     }
 
-    private static String entityCount(int n) {
-        return n + (n == 1 ? " entity" : " entities");
+    private static Component entityCount(int n) {
+        return n == 1 ? Component.translatable(LANG + "one_entity") : Component.translatable(LANG + "entities", n);
     }
 
-    /** Resolves a design name to its ResourceLocation, or reports the valid names and returns null. */
     private static ResourceLocation resolveDesign(CommandSourceStack source, String designName) {
-        String key = designName.toLowerCase();
+        String key = designName.toLowerCase(Locale.ROOT);
         if (!GlintTrimItem.PATTERNS.contains(key)) {
-            source.sendFailure(Component.literal(
-                "Unknown design '" + designName + "'. Valid: " + String.join(", ", GlintTrimItem.PATTERNS)));
+            source.sendFailure(Component.translatable(LANG + "unknown_design", designName, String.join(", ", GlintTrimItem.PATTERNS)));
             return null;
         }
         return CustomGlint.designFromName(key);
@@ -502,11 +378,10 @@ public class GlintCommand {
             parts = Arrays.copyOf(parts, CustomGlint.MAX_COLORS_PER_LAYER);
         int[] colors = new int[parts.length];
         for (int i = 0; i < parts.length; i++) {
-            String name = parts[i].trim().toLowerCase();
+            String name = parts[i].trim().toLowerCase(Locale.ROOT);
             Integer c = COLORS.get(name);
             if (c == null) {
-                source.sendFailure(Component.literal(
-                    "Unknown color '" + name + "'. Valid: " + String.join(", ", COLORS.keySet())));
+                source.sendFailure(Component.translatable(LANG + "unknown_color", name, String.join(", ", COLORS.keySet())));
                 return null;
             }
             colors[i] = c;
@@ -514,20 +389,29 @@ public class GlintCommand {
         return colors;
     }
 
-    /** The command sender as a player, or null (after sending "Must be a player") when the source isn't one. */
     private static ServerPlayer requirePlayer(CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
-        if (player == null) source.sendFailure(Component.literal("Must be a player"));
+        if (player == null) source.sendFailure(Component.translatable(LANG + "need_player"));
         return player;
     }
 
-    /** The player's main-hand item, or null (after sending "Hold an item...") when the hand is empty. */
+    private static ItemStack requireHeldItem(CommandSourceStack source) {
+        ServerPlayer player = requirePlayer(source);
+        return player == null ? null : requireHeldItem(source, player);
+    }
+
     private static ItemStack requireHeldItem(CommandSourceStack source, ServerPlayer player) {
         ItemStack stack = player.getItemInHand(InteractionHand.MAIN_HAND);
         if (stack.isEmpty()) {
-            source.sendFailure(Component.literal("Hold an item in your main hand"));
+            source.sendFailure(Component.translatable(LANG + "need_item"));
             return null;
         }
         return stack;
+    }
+
+    private static CustomGlint.Data requireGlint(CommandSourceStack source, ItemStack held) {
+        CustomGlint.Data data = CustomGlint.read(held);
+        if (data == null) source.sendFailure(Component.translatable(LANG + "no_glint"));
+        return data;
     }
 }

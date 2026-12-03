@@ -655,27 +655,27 @@ public class CustomGlintJeiPlugin implements IModPlugin {
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
         registration.addIngredientInfo(new ItemStack(ModItems.GLINT_WAND.get()), VanillaTypes.ITEM_STACK,
-            Component.literal("Right-click to open the Glint Editor and paint animated enchantment glints onto any item."));
+            Component.translatable("jei.customglint.info.glint_wand"));
         List<ItemStack> trimVariants = new ArrayList<>();
         for (String patternName : GlintTrimItem.PATTERNS) {
-            ItemStack trimVariant = new ItemStack(ModItems.GLINT_TRIM.get());
             // designFromName also maps the "chromatic" sentinel, which has no PNG; building the path inline
             // here minted a dead chromatic.png and the info entry rendered untextured.
-            GlintTrimItem.setPattern(trimVariant, CustomGlint.designFromName(patternName));
-            trimVariants.add(trimVariant);
+            trimVariants.add(GlintTrimItem.example(CustomGlint.designFromName(patternName)));
         }
         registration.addIngredientInfo(trimVariants, VanillaTypes.ITEM_STACK,
-            Component.literal("Smithing template carrying a glint design. Craft with dyes to add colors, then apply to any item with Glowstone Dust at a smithing table."));
+            Component.translatable("jei.customglint.info.glint_trim"));
         registration.addIngredientInfo(ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to set all layers to Simultaneous mode. All colors render at once."));
+            Component.translatable("jei.customglint.info.glint_tear_simultaneous"));
         registration.addIngredientInfo(ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to set all layers to Sequential mode. Colors cycle one at a time."));
+            Component.translatable("jei.customglint.info.glint_tear_sequential"));
         registration.addIngredientInfo(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with two Glint Trims to merge their layer arrays into a single multi-layer trim (up to 8 layers)."));
+            Component.translatable("jei.customglint.info.glint_layer_tear"));
         registration.addIngredientInfo(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to strip all glint data from it."));
+            Component.translatable("jei.customglint.info.glint_black_tear"));
+        registration.addIngredientInfo(ModItems.GLINT_MOB_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
+            Component.translatable("jei.customglint.info.glint_mob_tear"));
         registration.addIngredientInfo(ModItems.RAINBOW_DYE.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Use it in the Glint Table to give a color shard any custom hex color. One Rainbow Dye is consumed per custom color."));
+            Component.translatable("jei.customglint.info.rainbow_dye"));
 
         ResourceLocation wave    = CustomGlint.WAVE;
         ResourceLocation stripes = CustomGlint.STRIPES;
@@ -796,11 +796,11 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         registration.addRecipes(RecipeTypes.SMITHING, glowSmithingDisplays);
 
         registration.addIngredientInfo(new ItemStack(ModItems.TRIM_POWDER.get()), VanillaTypes.ITEM_STACK,
-            Component.literal("Recycled from unwanted trims: smelt a Glint or Glow Trim to get it. Craft 4 with 2 Glowstone Dust for a fresh random Glint Trim."));
+            Component.translatable("jei.customglint.info.trim_powder"));
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new TrimPowderDisplay(CustomGlint.res("jei_trim_powder"))));
 
-        registration.addIngredientInfo(new ItemStack(ModItems.GLINT_GUIDE.get()), VanillaTypes.ITEM_STACK,
-            Component.literal("Every player gets one the first time they join a world. Right-click to read it. Craft any Glint or Glow Trim with a Book for another."));
+        registration.addIngredientInfo(ModItems.GLINT_GUIDE.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
+            Component.translatable("jei.customglint.info.glint_guide"));
     }
 }
