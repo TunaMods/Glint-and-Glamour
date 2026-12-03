@@ -1,43 +1,26 @@
 package net.tunamods.customglint.module.compat.mekanism.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexMultiConsumer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.common.CustomGlint;
+import net.minecraftforge.client.extensions.common.IClientItemExtensions;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
-import net.tunamods.customglint.common.client.EntityGlintRender;
-import net.tunamods.customglint.common.client.GlowOutlineRenderer;
-import org.joml.Matrix4f;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Glue for the Mekanism special-armor compat. Mekanism draws the MekaSuit, Jetpacks, Free Runners (and
- * their armored variants) and the Scuba tank/mask through {@code ICustomArmor.render} instead of the
- * vanilla armor layer, so our core {@code HumanoidArmorLayerMixin} never sees them and the plain Hazmat
- * suit (a vanilla {@code ArmorItem}) is the only piece that glints.
+ * Mekanism draws the MekaSuit, Jetpacks, Free Runners and the Scuba set through ICustomArmor.render from a layer of its
+ * own. They are still ArmorItems, so the vanilla armor layer would glint a plain armor model no Mekanism piece uses;
+ * wire has it leave them to this in the world.
  *
- * Every one of those models obtains its draw buffer from
- * {@code ItemRenderer.getFoilBufferDirect} (directly for the MekaSuit's baked quads, via
- * {@code MekanismJavaModel.getVertexConsumer} for the Java models). {@code MekanismArmorGlintMixin} arms
- * this glue for the duration of one {@code ICustomArmor.render} (so only Mekanism special armor is
- * touched, never vanilla armor), and {@code FoilBufferMixin} calls {@link #wrap} on that method's return
- * value while armed, fanning the same geometry across our glint render types and (when glowing) a
- * record-only silhouette. {@link #flush} queues the recorded silhouettes as one glow ring keyed on the
- * wearer + {@code CAT_ARMOR}. All references are vanilla types, so there is no dep on Mekanism.
- *
- * The glint uses {@code forHorseArmorGlint}/{@code forChromaticEntityGlint} (EQUAL + NO_LAYERING), not the
- * armor variants, for the same reason {@code ArtifactGlint} does: Mekanism draws through its own
- * {@code MekanismRenderType} rather than vanilla {@code armorCutoutNoCull}, and that type sets no layering
- * shard, so it writes depth at raw projected depth. {@code forArmorGlint}'s VIEW_OFFSET_Z_LAYERING tests at
- * D-epsilon and never matches, which made every layer (texture and chromatic) vanish on worn Mekanism armor.
+ * <p>ENTITY surface (EQUAL, NO_LAYERING): MekanismRenderType sets no layering shard, so it writes raw depth, and
+ * ARMOR's VIEW_OFFSET_Z_LAYERING tests at D-epsilon and never matches, which made every layer vanish.
  */
 public final class MekanismArmorGlint {
     private MekanismArmorGlint() {}

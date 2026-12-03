@@ -6,6 +6,7 @@ import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.LivingEntity;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -39,6 +40,7 @@ public class LivingEntityRendererMixin {
     private MultiBufferSource cg_wrapBuf_srg(MultiBufferSource original,
                                              LivingEntity entity, float yaw, float partialTicks,
                                              PoseStack pose, MultiBufferSource buffer, int light) {
+        GlintProfiler.enter(GlintProfiler.Stat.ENTITY_RENDER);
         return EntityGlintRender.wrapForEntity(entity, original);
     }
 
@@ -49,6 +51,7 @@ public class LivingEntityRendererMixin {
     private MultiBufferSource cg_wrapBuf_named(MultiBufferSource original,
                                                LivingEntity entity, float yaw, float partialTicks,
                                                PoseStack pose, MultiBufferSource buffer, int light) {
+        GlintProfiler.enter(GlintProfiler.Stat.ENTITY_RENDER);
         return EntityGlintRender.wrapForEntity(entity, original);
     }
 

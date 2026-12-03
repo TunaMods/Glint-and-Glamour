@@ -12,12 +12,17 @@ import net.tunamods.customglint.module.network.GlintPrintedSyncPacket;
 import net.tunamods.customglint.module.network.GlintServerBlueprintsSyncPacket;
 import net.tunamods.customglint.module.network.GlintStoredSyncPacket;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.client.GlintProfilerScreen;
+import net.tunamods.customglint.module.compat.client.CompatProfileScenes;
+import net.tunamods.customglint.module.item.GlintTrimItem;
+import net.minecraft.world.item.ItemStack;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import java.util.Map;
+import java.util.Set;
 
-/** Client-only wiring for the Glint Table and Glint Bag: binds each menu type to its screen, registers the
- *  table's skin-swapping block model, and drops the sync mirrors on disconnect so a later session can't read
- *  stale data from the previous server. */
 public final class GlintTableClientInit {
     private GlintTableClientInit() {}
 

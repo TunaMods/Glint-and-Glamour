@@ -1,36 +1,18 @@
 package net.tunamods.customglint.module.compat.artifacts.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexMultiConsumer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
-import net.tunamods.customglint.common.client.EntityGlintRender;
-import net.tunamods.customglint.common.client.GlowOutlineRenderer;
-import org.joml.Matrix4f;
-
-import java.util.ArrayList;
-import java.util.List;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 
 /**
- * Glue for the Artifacts compat. Artifacts worn in Curios slots (belts, necklaces, gloves, boots, …) are
- * drawn by their own {@code ArtifactRenderer.render} through Curios, never the vanilla armor layer, so
- * our core mixins never see them. Each renderer obtains its draw buffer from
- * {@code ItemRenderer.getFoilBuffer} with an {@code entityCutoutNoCull} render type.
- *
- * {@code ArtifactGlintMixin} arms this glue for the span of one {@code ArtifactRenderer.render} (so only
- * artifacts are touched), and {@code FoilBufferMixin} calls {@link #wrap} on that method's return while
- * armed, fanning the same mesh across our entity-depth glint render types and (when glowing) a record-only
- * silhouette. {@link #flush} queues the recorded silhouettes as one glow ring keyed on the wearer +
- * {@code CAT_ARMOR}. The glint uses {@code forHorseArmorGlint}/{@code forChromaticEntityGlint} (EQUAL +
- * NO_LAYERING) to match {@code entityCutoutNoCull}'s depth; {@code forArmorGlint} would test against the
- * wrong offset and vanish. All references are vanilla types, so there is no dep on Artifacts.
+ * Artifacts draws Curios-worn pieces itself, through getFoilBuffer with entityCutoutNoCull, so the ENTITY surface
+ * (EQUAL, NO_LAYERING) matches their depth; ARMOR tests the wrong offset and vanishes. ArtifactGlintMixin arms this
+ * for one render and FoilBufferMixin wraps the foil buffer while armed.
  */
 public final class ArtifactGlint {
     private ArtifactGlint() {}

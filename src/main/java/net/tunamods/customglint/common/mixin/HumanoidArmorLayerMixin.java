@@ -21,6 +21,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.armortrim.ArmorTrim;
 import net.minecraftforge.client.ForgeHooksClient;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
@@ -44,9 +45,9 @@ public class HumanoidArmorLayerMixin {
             HumanoidModel pModel, CallbackInfo ci) {
         applyArmorGlint((HumanoidArmorLayer<?, ?, ?>) (Object) this,
                 pPoseStack, pBuffer, pLivingEntity, pSlot, pPackedLight, pModel);
+        GlintProfiler.exit(GlintProfiler.Stat.ARMOR_PIECE);
     }
 
-    /** Named target: injects at RETURN of renderArmorPiece in dev/deobf environments. */
     @Inject(
         method = "renderArmorPiece(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/EquipmentSlot;ILnet/minecraft/client/model/HumanoidModel;)V",
         at = @At("RETURN"), require = 0, remap = false
@@ -56,6 +57,7 @@ public class HumanoidArmorLayerMixin {
             HumanoidModel pModel, CallbackInfo ci) {
         applyArmorGlint((HumanoidArmorLayer<?, ?, ?>) (Object) this,
                 pPoseStack, pBuffer, pLivingEntity, pSlot, pPackedLight, pModel);
+        GlintProfiler.exit(GlintProfiler.Stat.ARMOR_PIECE);
     }
 
     private static void applyArmorGlint(HumanoidArmorLayer<?, ?, ?> layer,
@@ -70,10 +72,10 @@ public class HumanoidArmorLayerMixin {
         CustomGlint.Data trimGlint = CustomGlint.readTrimCached(stack);
         boolean glowing = CustomGlint.isGlowing(stack);
         if (glint == null && trimGlint == null && !glowing) return;
+        long started = GlintProfiler.begin();
 
         Model rendererModel = ForgeHooksClient.getArmorModel(entity, stack, slot, model);
-        // A modded IClientItemExtensions.getArmorModel override may return null; fall back to the vanilla
-        // model rather than NPE on the render thread at renderToBuffer / captureModelSilhouette below.
+        // A modded IClientItemExtensions.getArmorModel override can return null.
         if (rendererModel == null) rendererModel = model;
 
         // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a

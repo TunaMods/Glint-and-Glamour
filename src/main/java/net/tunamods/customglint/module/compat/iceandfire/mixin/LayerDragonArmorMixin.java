@@ -10,6 +10,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
@@ -143,9 +144,7 @@ public class LayerDragonArmorMixin {
         EntityModel<?> model = IceAndFireArmorGlint.parentModel(this);
         if (model == null) return;
 
-        // Route through the unwrapped source so the dragon's body glint (auto-fanned onto entity_*
-        // RTs by EntityGlintRender) can't bleed onto the armor glint. Non-glinted dragons: unwrap
-        // returns the same buffer.
+        long started = GlintProfiler.begin();
         MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
 
         if (glint != null) {
@@ -166,5 +165,6 @@ public class LayerDragonArmorMixin {
             EntityGlintRender.captureModelSilhouette(entity, model, tex, pose, light,
                     CustomGlintRenderer.resolveGlowColor(active), GlowOutlineRenderer.CAT_ARMOR);
         }
+        GlintProfiler.end(GlintProfiler.Stat.COMPAT_ICEANDFIRE, started);
     }
 }

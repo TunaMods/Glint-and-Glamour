@@ -1,32 +1,20 @@
 package net.tunamods.customglint.module.compat.geckolib.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexMultiConsumer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
-import net.tunamods.customglint.common.client.EntityGlintRender;
-import net.tunamods.customglint.common.client.GlowOutlineRenderer;
-import org.joml.Matrix4f;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Glue for {@code GeoArmorRendererMixin}. {@link #stash} records the stack/wearer GeckoLib is about to
- * render (captured at {@code prepForRender}); {@link #stashTexture} records the armor texture off the
- * {@code actuallyRender} {@link RenderType} arg; {@link #wrapGlint} wraps the {@link VertexConsumer}
- * GeckoLib is about to draw the Geo mesh into, fanning the same draw across our glint render types and
- * (when glowing) a record-only silhouette capture; {@link #flush} (at {@code actuallyRender} RETURN)
- * queues that silhouette as a glow ring keyed on the wearer + {@code CAT_ARMOR}.
- */
+/** GeckoLib armor draws through vanilla's armor render type, so it takes the ARMOR surface. */
 public final class GeckoArmorGlint {
     private GeckoArmorGlint() {}
 

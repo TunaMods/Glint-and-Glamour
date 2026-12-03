@@ -345,6 +345,7 @@ public final class CustomGlint {
         if (!stack.hasTag()) return null;
         CompoundTag root = stack.getTag();
         if (!root.contains(TAG)) return null;
+        GlintProfiler.count(GlintProfiler.Stat.READ_UNCACHED);
         return readInner(root.getCompound(TAG));
     }
 
@@ -451,6 +452,7 @@ public final class CustomGlint {
         // An empty layer array would write a present-but-unreadable tag (has() true, read() null). Treat it
         // as a removal so the two stay consistent.
         if (layers == null || layers.length == 0) { remove(stack); return; }
+        GlintProfiler.count(GlintProfiler.Stat.NBT_WRITE);
         layers = carryChromaticSeeds(layers, read(stack));
         CompoundTag tag = new CompoundTag();
         carryGlow(stack.hasTag() ? stack.getTag().getCompound(TAG) : null, tag);

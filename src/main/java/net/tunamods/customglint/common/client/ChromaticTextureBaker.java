@@ -16,6 +16,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.CustomGlint.Layer;
+import net.tunamods.customglint.common.GlintProfiler;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;

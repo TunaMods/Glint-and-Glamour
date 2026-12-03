@@ -3,6 +3,7 @@ package net.tunamods.customglint.common.client;
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
 
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.mixin.CompositeRenderTypeAccessor;
 import net.tunamods.customglint.common.mixin.CompositeStateAccessor;
 import net.tunamods.customglint.common.mixin.TextureStateShardAccessor;
@@ -194,16 +195,12 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
     }
 
-    /** Force the main render target's ALPHA channel to fully opaque (1.0), leaving RGB untouched.
-     *
-     *  <p>EnhancedVisuals' blood splatters ({@code VisualTypeParticle} → {@code position_tex_col_smooth},
-     *  a NON-separate {@code srcalpha/1-srcalpha} blend) apply that blend to the ALPHA channel as well, so
-     *  each decal drives the framebuffer alpha under its quad BELOW 1. On a window whose framebuffer is
-     *  alpha-composited that reduced alpha presents as an opaque BLACK box behind each splatter (the RGB is
-     *  correct: an F2 screenshot, which samples main RGB, looks clean; only the composited window shows the
-     *  boxes). A masked clear (glClear honours the colour write mask) writes alpha=1 everywhere without
-     *  touching colour, so the window is opaque again. Cheap; run once at the end of the HUD frame. */
+    // EnhancedVisuals' blood splatters (VisualTypeParticle, position_tex_col_smooth) blend srcalpha/1-srcalpha into
+    // the alpha channel too, so on an alpha-composited window each one shows as a black box (the RGB is right; an
+    // F2 screenshot looks clean). A masked clear sets alpha to 1 without touching colour. Once, at the end of the
+    // HUD frame.
     public static void forceMainAlphaOpaque() {
+        GlintProfiler.count(GlintProfiler.Stat.ALPHA_CLEAR);
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
         main.bindWrite(true);
         RenderSystem.colorMask(false, false, false, true);
@@ -675,6 +672,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         int[] prevBox = PREV_SCISSOR;
         if (prevScissor) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, prevBox);
 
+        long started = GlintProfiler.begin();
         snapshotAmbientState();
         try {
             ensureTarget(main.width, main.height);
@@ -740,6 +738,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             else RenderSystem.disableScissor();
             guiJobs.clear();
             modelGuiJobs.clear();
+            GlintProfiler.end(GlintProfiler.Stat.GLOW_DRAIN_GUI, started);
         }
     }
 
@@ -808,6 +807,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         if (jobs.isEmpty() && models.isEmpty()) return;
         if (silhouetteShader == null || compositeShader == null) { jobs.clear(); models.clear(); return; }
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+        long started = GlintProfiler.begin();
         ensureTarget(main.width, main.height);
         snapshotAmbientState();
         try {
@@ -820,6 +820,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             bindMainAndResetState(main, false);
             jobs.clear();
             models.clear();
+            GlintProfiler.end(GlintProfiler.Stat.GLOW_DRAIN_WORLD, started);
         }
     }
 
@@ -1013,6 +1014,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     private static void compositePass(Box box, float thicknessScale, int targetId, int searchRadius) {
         boolean rowScan = rowScan(box, targetId, searchRadius);
+        GlintProfiler.count(GlintProfiler.Stat.GLOW_COMPOSITE_PASS);
+        if (rowScan) GlintProfiler.count(GlintProfiler.Stat.GLOW_ROW_SCAN);
         RenderSystem.enableScissor(box.x, box.y, box.w, box.h);
         if (uSearchRadius != null) uSearchRadius.set(searchRadius);
         if (uThicknessScale != null) uThicknessScale.set(thicknessScale);

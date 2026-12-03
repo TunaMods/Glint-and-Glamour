@@ -17,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
@@ -380,6 +381,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     public static void captureDecorationOutline(LivingEntity entity, PoseStack pose, ModelPart[] parts,
             ResourceLocation decorationTexture, int light, ItemStack stack) {
         if (CustomGlintRenderer.isInShadowPass()) return;
+        long started = GlintProfiler.begin();
         int color = CustomGlintRenderer.resolveGlowColor(stack);
         EntityGlintRender.capturePartsSilhouette(entity, parts, decorationTexture, pose, light, color,
                 GlowOutlineRenderer.CAT_ARMOR);

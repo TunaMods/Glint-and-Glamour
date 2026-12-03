@@ -24,6 +24,7 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import org.joml.Matrix4f;
 import com.mojang.blaze3d.platform.GlStateManager;
 import org.lwjgl.opengl.GL11;
@@ -520,12 +521,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
             new RenderStateShard.ShaderStateShard(() -> glintMultiShader) {
                 private BlendMode before;
                 @Override public void setupRenderState() {
+                    glintDrawStarted = GlintProfiler.begin();
                     before = BlendMode.lastApplied;
                     super.setupRenderState();
                 }
                 @Override public void clearRenderState() {
                     super.clearRenderState();
                     BlendMode.lastApplied = before;
+                    GlintProfiler.end(GlintProfiler.Stat.GLINT_DRAW, glintDrawStarted);
                 }
             };
 
@@ -577,6 +580,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                                         RenderStateShard.CullStateShard cull, RenderStateShard.DepthTestStateShard depth,
                                         RenderStateShard.LayeringStateShard layering, String texturingName,
                                         Runnable texturing) {
+        GlintProfiler.count(GlintProfiler.Stat.RT_BUILD);
         float[] holder = new float[4];
         ResourceLocation tex = layer.design();
         RenderType rt = RenderType.create(
@@ -801,12 +805,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
             new RenderStateShard.ShaderStateShard(CustomGlintRenderer::resolveGlintShader) {
                 private BlendMode before; // render thread only, and glint draws never nest
                 @Override public void setupRenderState() {
+                    glintDrawStarted = GlintProfiler.begin();
                     before = BlendMode.lastApplied;
                     super.setupRenderState();
                 }
                 @Override public void clearRenderState() {
                     super.clearRenderState();
                     BlendMode.lastApplied = before;
+                    GlintProfiler.end(GlintProfiler.Stat.GLINT_DRAW, glintDrawStarted);
                 }
             };
 
