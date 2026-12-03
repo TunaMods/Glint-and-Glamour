@@ -45,7 +45,6 @@ import net.tunamods.customglint.module.client.PhotonGlintNotice;
 import net.tunamods.customglint.module.command.GlintCommand;
 import net.tunamods.customglint.module.compat.artifacts.ArtifactsCompat;
 import net.tunamods.customglint.module.compat.epicknights.EpicKnightsCompat;
-import net.tunamods.customglint.module.compat.firstperson.FirstPersonCompat;
 import net.tunamods.customglint.module.compat.geckolib.GeckoLibArmorCompat;
 import net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat;
 import net.tunamods.customglint.module.compat.immersivearmors.ImmersiveArmorsCompat;
@@ -104,7 +103,6 @@ public class CustomGlintMod {
 
         ModNetworking.register();
         IceAndFireCompat.register();
-        FirstPersonCompat.register();
         EpicKnightsCompat.register();
         GeckoLibArmorCompat.register();
         ImmersiveArmorsCompat.register();
