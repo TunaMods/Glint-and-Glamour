@@ -18,6 +18,10 @@ config="custom_glint.immersivearmors.mixins.json"
 config="custom_glint.mekanism.mixins.json"
 [[mixins]]
 config="custom_glint.artifacts.mixins.json"
+[[mixins]]
+config="custom_glint.emi.mixins.json"
+[[mixins]]
+config="custom_glint.immediatelyfast.mixins.json"
 
 [[mods]]
 modId="${mod_id}"
