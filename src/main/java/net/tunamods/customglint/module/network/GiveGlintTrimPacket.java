@@ -46,21 +46,17 @@ public class GiveGlintTrimPacket {
         CustomGlint.Layer[] layers = GlintApplyPacket.readLayers(buf, CustomGlint.MAX_LAYERS);
         boolean glowing = buf.readBoolean();
         int[] glowColors = GlintApplyPacket.readCappedColors(buf, CustomGlint.MAX_COLORS_PER_LAYER);
-        String trimName = buf.readUtf(32767);
+        String trimName = buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH);
         int trimNameColor = buf.readInt();
         return new GiveGlintTrimPacket(layers, glowing, glowColors, trimName, trimNameColor);
     }
 
     public static void handle(GiveGlintTrimPacket pkt, Supplier<NetworkEvent.Context> ctx) {
         NetHandlers.withSender(ctx, player -> {
-            // Require the sender to actually hold a wand.
-            boolean holdsWand = player.getItemInHand(InteractionHand.MAIN_HAND).getItem() instanceof GlintWandItem
-                    || player.getItemInHand(InteractionHand.OFF_HAND).getItem() instanceof GlintWandItem;
-            if (!holdsWand) return;
+            if (!GlintWandItem.isHeld(player)) return;
 
-            // The wire packs the name colour as (rgb << 8) | alpha.
             player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
-                    (pkt.trimNameColor >>> 8) & 0xFFFFFF));
+                    GlintApplyPacket.nameRgb(pkt.trimNameColor)));
         });
     }
 }

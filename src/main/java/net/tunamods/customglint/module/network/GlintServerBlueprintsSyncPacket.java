@@ -2,26 +2,20 @@ package net.tunamods.customglint.module.network;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
+import net.tunamods.customglint.module.blueprint.ServerBlueprints;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 
-/**
- * S→C: the dedicated server's shared blueprint trims (the server's own {@code config/glint-and-glamour/trims/*.json}),
- * pushed to the client when a Glint Table opens. These are the admin-curated build targets every player can
- * import but only ops can delete; they are distinct from the player's personal client-side blueprints (which
- * live in the client's own config dir and never round-trip through the server). Sent as name → raw JSON so the
- * client reuses the same parser it uses for local files. The integrated (single-player) server never sends
- * this: there the client's local scan already covers the same directory.
- */
+/** Raw JSON, so the client parses it like its local files. Single-player never sends this: the client's own scan reads
+ *  the same folder. */
 public class GlintServerBlueprintsSyncPacket {
 
-    /** Matches the save path's cap ({@code GlintWandSaveBlueprintPacket.MAX_JSON}). The default writeUtf limit of
-     *  32767 would throw on a larger blueprint and break sync for everyone opening a table. */
-    private static final int MAX_JSON = 64 * 1024;
+    // writeUtf's default 32767 would throw on a larger blueprint and break sync for everyone opening a table.
+    private static final int MAX_JSON = ServerBlueprints.MAX_BLUEPRINT_BYTES;
 
-    /** Client-side mirror of the connected server's shared blueprints (name → raw JSON). Empty in single-player. */
+    // Name to raw JSON. Empty in single-player.
     public static final Map<String, String> CLIENT_SERVER_BLUEPRINTS = new LinkedHashMap<>();
 
     public final Map<String, String> blueprints;

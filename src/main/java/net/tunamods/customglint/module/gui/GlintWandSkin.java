@@ -63,25 +63,6 @@ class GlintWandSkin extends SkinBase {
     static final GlintWandSkin[] ALL = { DEFAULT, DARK, FORGE };
 
     static {
-        // Background PNG per skin: assets/customglint/textures/gui/glint_wand_<name>.png
-        for (GlintWandSkin s : ALL) {
-            s.texture(CustomGlint.res(
-                    "textures/gui/glint_wand_" + s.name.toLowerCase(Locale.ROOT) + ".png"));
-        }
-    }
-
-    /** Warm every skin's background PNG so cycling skins in-menu doesn't cold-load one mid-click. getTexture
-     *  caches, so only the first open of a session does any work. */
-    static void preloadTextures() {
-        for (GlintWandSkin s : ALL) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
-    }
-
-    static GlintWandSkin byIndex(int i) {
-        return ALL[Math.floorMod(i, ALL.length)];
-    }
-
-    static int indexOf(GlintWandSkin s) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
-        return 0;
+        assignTextures(ALL, "glint_wand_");
     }
 }

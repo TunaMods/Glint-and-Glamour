@@ -43,7 +43,7 @@ public class GlintImportPacket {
         CustomGlint.Layer[] layers = GlintApplyPacket.readLayers(buf, CustomGlint.MAX_LAYERS);
         boolean glowing = buf.readBoolean();
         int[] glowColors = GlintApplyPacket.readCappedColors(buf, CustomGlint.MAX_COLORS_PER_LAYER);
-        String name = buf.readUtf();
+        String name = buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH);
         int nameColor = buf.readInt();
         return new GlintImportPacket(layers, glowing, glowColors, name, nameColor);
     }

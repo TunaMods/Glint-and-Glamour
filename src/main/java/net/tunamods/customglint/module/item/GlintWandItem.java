@@ -44,7 +44,7 @@ public class GlintWandItem extends Item {
 
         CompoundTag glintTag = CustomGlint.itemGlintTag(wand);
         if (glintTag.isEmpty()) {
-            player.displayClientMessage(Component.literal("Wand has no glint to apply"), true);
+            player.displayClientMessage(Component.translatable("item.customglint.glint_wand.no_glint"), true);
             return InteractionResult.FAIL;
         }
 
