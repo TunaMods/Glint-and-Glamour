@@ -23,8 +23,10 @@ import net.tunamods.customglint.module.network.ModNetworking;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -170,12 +172,16 @@ public final class GlintRules {
         ModNetworking.CHANNEL.send(PacketDistributor.ALL.noArg(), new GlintRulesSyncPacket(itemRules()));
     }
 
-    // File
+    // Set when the file on disk holds something the rules in memory do not: it would not parse, or an entry
+    // in it was skipped. The next save keeps a copy of that file first, so a hand-edit with one mistake in it
+    // doesn't cost every rule (or the one bad entry) for good.
+    private static boolean fileHasMoreThanMemory;
 
     /** Replaces the in-memory rules with the file's. A missing file means no rules; a bad entry is logged and
      *  skipped, and the rest still load. Returns how many rules loaded. */
     public static int load() {
         RULES.clear();
+        fileHasMoreThanMemory = false;
         Path file = file();
         if (!Files.exists(file)) return 0;
         JsonArray rules;
@@ -183,7 +189,9 @@ public final class GlintRules {
             JsonElement root = JsonParser.parseString(Files.readString(file));
             rules = root.getAsJsonObject().getAsJsonArray("rules");
         } catch (Exception e) {
-            LOGGER.error("Could not read {}: {}", file, e.toString());
+            LOGGER.error("Could not read {}: {}. It is left as it is; a copy is kept if a rule change saves over it.",
+                    file, e.toString());
+            fileHasMoreThanMemory = true;
             return 0;
         }
         if (rules == null) return 0;
@@ -192,6 +200,7 @@ public final class GlintRules {
                 RULES.add(fromJson(rules.get(i).getAsJsonObject()));
             } catch (Exception e) {
                 LOGGER.warn("Skipping rule {} in {}: {}", i + 1, file, e.getMessage());
+                fileHasMoreThanMemory = true;
             }
         }
         return RULES.size();
@@ -204,12 +213,25 @@ public final class GlintRules {
         JsonObject root = new JsonObject();
         root.add("rules", rules);
         Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+        Path file = file();
         try {
-            Files.createDirectories(file().getParent());
-            Files.writeString(file(), gson.toJson(root));
+            Files.createDirectories(file.getParent());
+            if (fileHasMoreThanMemory && Files.exists(file)) {
+                Path kept = file.resolveSibling("rules.unreadable-" + System.currentTimeMillis() + ".json");
+                Files.copy(file, kept, StandardCopyOption.REPLACE_EXISTING);
+                LOGGER.warn("{} had entries that did not load; the file as it was is kept at {}", file, kept);
+            }
+            Path temp = file.resolveSibling("rules.json.tmp");
+            Files.writeString(temp, gson.toJson(root));
+            try {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            fileHasMoreThanMemory = false;
             return true;
         } catch (Exception e) {
-            LOGGER.error("Could not write {}: {}", file(), e.toString());
+            LOGGER.error("Could not write {}: {}", file, e.toString());
             return false;
         }
     }
