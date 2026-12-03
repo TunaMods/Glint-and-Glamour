@@ -56,28 +56,26 @@ import java.util.Map;
 public final class ChromaticTextureBaker {
     private ChromaticTextureBaker() {}
 
-    /** Baked slick resolution. The design PNGs are far smaller; this is the noise, not a sprite, and it is what
-     *  the octave detail has to survive being minified from. */
+    // Far bigger than the design PNGs: the octave detail has to survive being minified from this.
     private static final int SIZE = 256;
 
-    /** Live baked textures. Each is an FBO + RGBA texture plus its mip chain, ~350 KB, so this is capped like the
-     *  RT caches are. One config is a distinct (colours, speed, seed) triple, and every chromatic layer rolls its
-     *  own seed, so an 8-layer chromatic trim is 8 configs and a fully-chromatic player is ~40. Sized to hold that
-     *  plus headroom; past it the LRU churns rather than grows. */
+    // Each baked config is an FBO and RGBA texture with mips, about 350 KB. Every chromatic layer rolls its own
+    // seed, so an 8-layer chromatic trim is 8 configs and a fully chromatic player about 40; this holds that with
+    // headroom.
     private static final int CACHE_CAP = 64;
 
-    /** Noise lattice period, in cells, over one UV unit. Must equal {@code DENSITY} in {@code chromatic.fsh} for
-     *  the bake to tile: the fsh spreads exactly this many cells across the texture and wraps the lattice here. */
+    // Noise cells over one UV unit. Must equal DENSITY in chromatic.fsh, or the bake stops tiling.
     private static final float PERIOD = 7.0f;
 
-    /** Flow rate in noise-cells per second per unit speed. Reproduces the old in-shader rate exactly:
-     *  {@code GameTime} advanced 1/24000 per tick × 20 ticks/s × the old 5000 scale = 5000/1200 units/s. */
+    // Noise cells per second per unit speed: 5000 per day-time unit, which advances 1/24000 a tick at 20 ticks/s.
     private static final double FLOW_RATE = 5000.0 / 1200.0;
 
-    /** Access-ordered LRU; eviction destroys the evicted target's FBO + texture rather than orphaning it. */
+    // Never evicts a config drawn last frame: with more of those on screen than the cap, evicting one only had it
+    // recreated on the next frame, an FBO created and destroyed per frame per config. The cache grows to what is
+    // on screen instead, and bakeFrame trims it back once those go.
     private static final Map<String, Baked> CACHE = new LinkedHashMap<>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Baked> eldest) {
-            if (size() <= CACHE_CAP) return false;
+            if (size() <= CACHE_CAP || WANTED.containsKey(eldest.getKey())) return false;
             eldest.getValue().destroy();
             return true;
         }
@@ -116,20 +114,32 @@ public final class ChromaticTextureBaker {
         return b != null ? b.colorTextureId() : 0;
     }
 
-    /**
-     * Re-bake every config drawn last frame at the current time. Hooked to {@code RenderTickEvent.START}: the
-     * bake binds our own chromatic program, which only draws where Iris is not overriding shaders, and this runs
-     * before the level pass where that gate is false.
-     */
     public static void bakeFrame() {
-        if (WANTED.isEmpty()) return;
+        if (WANTED.isEmpty()) {
+            // Nothing chromatic drew last frame, so whatever the cap was holding back for the screen can go now.
+            // bakeWanted only trims after a bake, and with nothing wanted it never runs. destroyBuffers ends in
+            // unbindWrite (framebuffer 0), and main is already bound for the frame at this point, so put it back.
+            if (trimToCap()) Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
+            return;
+        }
+        long started = GlintProfiler.begin();
+        try {
+            bakeWanted();
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.CHROMA_BAKE, started);
+        }
+    }
+
+    static void registerGauges() {
+        GlintProfiler.gauge("chromatic.baked", CACHE::size);
+        GlintProfiler.gauge("chromatic.bakedKB", () -> CACHE.size() * (long) SIZE * SIZE * 4 * 4 / 3 >> 10);
+    }
+
+    private static void bakeWanted() {
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
 
-        // Save every piece of global state the bake mutates and hand it back in the finally. This runs before the
-        // frame's own rendering, so a leak here would bleed into the whole frame, not just one pass. Same class of
-        // guard GlowOutlineRenderer.bindMainAndResetState and the old replay drain used.
         Matrix4f savedProj = new Matrix4f(RenderSystem.getProjectionMatrix());
-        // setProjectionMatrix also sets RenderSystem's global VertexSorting, and that is NOT GL state; it is read
+        // setProjectionMatrix also sets RenderSystem's global VertexSorting, and that is not GL state; it is read
         // later by MultiBufferSource.endBatch and applied by every sortOnUpload RenderType. It must be handed back
         // with the projection or the frame's item bases re-sort against our ortho and lose their index buffers.
         VertexSorting savedSorting = RenderSystem.getVertexSorting();
@@ -166,6 +176,7 @@ public final class ChromaticTextureBaker {
                 }
                 b.bake();
             }
+            trimToCap();
         } finally {
             WANTED.clear();
             mv.popPose();
@@ -180,7 +191,19 @@ public final class ChromaticTextureBaker {
         }
     }
 
-    /** Destroy every baked target. Hooked into the resource-reload cleanup alongside the glint texture cache. */
+    // True when anything was destroyed, which leaves framebuffer 0 bound (see bakeFrame).
+    private static boolean trimToCap() {
+        boolean any = false;
+        for (var it = CACHE.entrySet().iterator(); CACHE.size() > CACHE_CAP && it.hasNext(); ) {
+            Map.Entry<String, Baked> e = it.next();
+            if (WANTED.containsKey(e.getKey())) continue;
+            e.getValue().destroy();
+            it.remove();
+            any = true;
+        }
+        return any;
+    }
+
     public static void release() {
         for (Baked b : CACHE.values()) b.destroy();
         CACHE.clear();
@@ -222,7 +245,7 @@ public final class ChromaticTextureBaker {
                 return null;
             }
             t.setClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-            Baked b = new Baked(t, layer, CustomGlintRenderer.getPaletteTexture(colors),
+            Baked b = new Baked(t, layer, CustomGlintRenderer.createPaletteTexture(colors),
                     Math.min(colors.length, CustomGlint.MAX_COLORS_PER_LAYER));
             b.configureTexture();
             return b;
@@ -286,6 +309,9 @@ public final class ChromaticTextureBaker {
             return m;
         }
 
-        void destroy() { target.destroyBuffers(); }
+        void destroy() {
+            target.destroyBuffers();
+            Minecraft.getInstance().getTextureManager().release(palette); // its own, from createPaletteTexture
+        }
     }
 }

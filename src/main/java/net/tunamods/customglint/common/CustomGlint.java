@@ -12,10 +12,12 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
-import java.util.HashMap;
+import com.google.common.collect.MapMaker;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
@@ -43,33 +45,32 @@ public final class CustomGlint {
     public static final int SCROLL_STATIC = 0, SCROLL_E = 1, SCROLL_NE = 2, SCROLL_N = 3, SCROLL_NW = 4,
             SCROLL_W = 5, SCROLL_SW = 6, SCROLL_S = 7, SCROLL_SE = 8;
 
-    /** A glint never cycles more than this many colors per layer (the renderer fans out one draw per color
-     *  and loops); every input path enforces it, and readInner clamps hand-authored NBT to it. */
+    // The renderer draws once per colour.
     public static final int MAX_COLORS_PER_LAYER = 8;
-
-    /** Cap on the number of glint layers read from NBT. Every input path (editor, Glint Table, layer-tear
-     *  merge recipe) caps at this, and readInner clamps hand-authored NBT to it. */
     public static final int MAX_LAYERS = 8;
-
-    /** Most-translucent glint alpha (at the 8th glass); 0 glass = fully opaque (255). Shared so the Glint
-     *  Table's opacity↔alpha↔glass mapping matches on both the client (preview/cost) and the server (print). */
+    // Alpha at the last opacity level. Level 0 is opaque (255).
     public static final int GLINT_ALPHA_MIN = 32;
+    private static final float OPACITY_LEVELS = 8f;
 
-    /** Glint-Table material cost of a speed / scale value: the number of ± stepper clicks it sits from the 1×
-     *  default (0.10 per click below 1×, 0.5 per click above), one redstone / slime each. Both sides tally
-     *  this per layer. */
+    // Stepper clicks from 1x, one redstone or slime each.
     public static int stepCost(float value) {
         if (value >= 1.0f) return Math.round((value - 1.0f) / 0.5f);
         return Math.round((1.0f - value) / 0.10f);
     }
 
-    /** Glint-Table glass cost for a colour's alpha: the opacity level (0..8) it encodes, i.e. one glass per
-     *  opacity click. Inverts the opacity→alpha mapping ({@code alpha = 255 - level*(255-MIN)/8}). */
+    // Inverse of opacityAlpha: one glass per opacity level.
     public static int glassCost(int alpha) {
-        return Math.round((255f - alpha) * 8f / (255f - GLINT_ALPHA_MIN));
+        return Math.round((255f - alpha) * OPACITY_LEVELS / (255f - GLINT_ALPHA_MIN));
     }
 
-    // Layer
+    public static int opacityAlpha(int level) {
+        return Math.round(255f - level * (255f - GLINT_ALPHA_MIN) / OPACITY_LEVELS);
+    }
+
+    // Inverse of stepCost above 1x: what that many redstone or slime craft to.
+    public static float stepsAbove(int steps) {
+        return 1.0f + steps * 0.5f;
+    }
 
     public record Layer(ResourceLocation design, int[] colors, float speed, boolean interpolate,
                         float patternScale, boolean simultaneous, int scrollDir, float scrollOffset, int seed) {
@@ -252,16 +253,30 @@ public final class CustomGlint {
         try {
             int c = name.indexOf(':');
             if (c >= 0) {
-                return new ResourceLocation(name.substring(0, c), "textures/glint/" + name.substring(c + 1) + ".png");
+                return new ResourceLocation(name.substring(0, c), DESIGN_PATH_PREFIX + name.substring(c + 1) + DESIGN_PATH_SUFFIX);
             }
-            return res("textures/glint/" + name + ".png");
+            return res(DESIGN_PATH_PREFIX + name + DESIGN_PATH_SUFFIX);
         } catch (Exception e) {
             return VANILLA;
         }
     }
 
-    /** A fresh nonzero seed for a new {@link #CHROMATIC} layer (0 means "no seed / not chromatic"), so two
-     *  chromatic glints never share an oil-slick pattern. */
+    private static final String DESIGN_PATH_PREFIX = "textures/glint/";
+    private static final String DESIGN_PATH_SUFFIX = ".png";
+
+    // Inverse of designFromName. Store, compare and send designs by name only through this pair, on both
+    // sides, so a namespaced design is the same string everywhere.
+    public static String designName(ResourceLocation design) {
+        if (VANILLA.equals(design)) return "vanilla";
+        if (CHROMATIC.equals(design)) return "chromatic";
+        String path = design.getPath();
+        String name = path.startsWith(DESIGN_PATH_PREFIX) && path.endsWith(DESIGN_PATH_SUFFIX)
+                ? path.substring(DESIGN_PATH_PREFIX.length(), path.length() - DESIGN_PATH_SUFFIX.length())
+                : path;
+        return MOD_ID.equals(design.getNamespace()) ? name : design.getNamespace() + ":" + name;
+    }
+
+    // Seed 0 means unseeded.
     public static int randomChromaticSeed() {
         int s;
         do { s = ThreadLocalRandom.current().nextInt(); } while (s == 0);
@@ -349,53 +364,100 @@ public final class CustomGlint {
         return readInner(root.getCompound(TAG));
     }
 
-    /** Per-thread cache of parsed glint {@link Data}, keyed on the {@code customglint} sub-tag. The render loop
-     *  calls this every frame per item / armor piece; a plain {@link #read} re-parses NBT and allocates a fresh
-     *  {@code Layer[]}/{@code int[]}/{@code Data} each call.
-     *
-     *  <p>{@link WeakHashMap} hashes with {@code equals}/{@code hashCode}, and {@link CompoundTag} compares by
-     *  content, so the key is the tag's value, not its instance. Any change to the sub-tag (a layer write, or a
-     *  glow edit in place) changes its hash and misses; two stacks with identical glint NBT share one entry,
-     *  which is correct because they parse to the same Data. Entries drop once the key tag is GC'd; the
-     *  {@link ThreadLocal} avoids locking between the render and integrated-server threads. */
-    private static final ThreadLocal<WeakHashMap<CompoundTag, Data>> DATA_CACHE =
-            ThreadLocal.withInitial(WeakHashMap::new);
+    // Per-thread cache of parsed Data, keyed on the sub-tag by value (CompoundTag compares by content), so any change
+    // to the sub-tag misses and two stacks with the same glint share an entry. Per thread, so the render and
+    // integrated-server threads never lock.
+    private static final ThreadLocal<ParseCache> DATA_CACHE = ThreadLocal.withInitial(ParseCache::new);
 
-    /** Render-side read: the stack's own glint, else the type-wide glint for its item ({@link #getItemGlint}).
-     *  Only the render paths call this. Server logic uses {@link #read}, which never falls back, so a type-wide
-     *  glint is never written into NBT, copied by a recipe, or counted by the Glint Table. */
+    /** {@code byValue} is the cache described on {@link #DATA_CACHE}. {@code byInstance} sits in front of it and
+     *  is keyed by the sub-tag's instance (weakly, so a dropped stack's tag can go): hashing a tag by value walks
+     *  every layer and color, about a kilobyte of iterators, and one item asks several times a frame (the foil hook,
+     *  the render head, the glint, the glow color). An entry is trusted for {@link #RECHECK_FRAMES} frames, then
+     *  checked against {@code byValue} again, so an edit made in place is seen within that.
+     *
+     *  <p>TRIED: emptying the instance cache every frame, so an in-place edit showed on the next frame. That hashed
+     *  every glinted stack by value every frame, 150 KB a frame in a scene of 24 glinted, armored zombies (JFR). Every
+     *  glint writer here replaces the sub-tag, which misses this cache at once; only an in-place edit from outside
+     *  (another mod, a data command) waits for the recheck. */
+    private static final class ParseCache {
+        final WeakHashMap<CompoundTag, Data> byValue = new WeakHashMap<>();
+        final Map<CompoundTag, Seen> byInstance = new MapMaker().weakKeys().makeMap();
+    }
+
+    // What an instance parsed to, and the frame that was last confirmed by value
+    private static final class Seen {
+        Data data;
+        int checked;
+
+        Seen(Data data, int checked) {
+            this.data = data;
+            this.checked = checked;
+        }
+    }
+
+    private static final int RECHECK_FRAMES = 16;
+
+    // 0 until a client starts rendering. A dedicated server never moves it, so nothing there is ever held by
+    // instance.
+    private static volatile int renderFrame;
+
+    // The client calls this at the start of each frame.
+    public static void beginRenderFrame() {
+        renderFrame++;
+    }
+
+    // The calling thread's entries only.
+    public static int parseCacheSize() {
+        return DATA_CACHE.get().byValue.size();
+    }
+
+    // Render paths only. Server logic uses read, which never falls back to the type-wide glint, so that glint is
+    // never written into NBT, copied by a recipe, or counted by the Glint Table.
     @Nullable
     public static Data readCached(ItemStack stack) {
         Data own = readCachedNbt(stack, TAG);
         return own != null ? own : getItemGlint(stack.getItem());
     }
 
+    private static final Data NO_GLINT = new Data(new Layer[0]);
+
     @Nullable
     private static Data readCachedNbt(ItemStack stack, String key) {
         if (!stack.hasTag()) return null;
-        CompoundTag root = stack.getTag();
-        if (!root.contains(key)) return null;
-        CompoundTag sub = root.getCompound(key); // existing nested instance, no allocation when present
-        WeakHashMap<CompoundTag, Data> cache = DATA_CACHE.get();
-        Data hit = cache.get(sub);
-        if (hit != null) return hit;
-        Data parsed = readInner(sub);
-        if (parsed != null) cache.put(sub, parsed); // only cache successful parses; key off a stable instance
-        return parsed;
+        if (!(stack.getTag().get(key) instanceof CompoundTag sub)) return null;
+        GlintProfiler.count(GlintProfiler.Stat.READ_CACHED);
+        ParseCache cache = DATA_CACHE.get();
+        int frame = renderFrame;
+        Seen seen = frame != 0 ? cache.byInstance.get(sub) : null;
+        if (seen != null && frame - seen.checked < RECHECK_FRAMES) return seen.data == NO_GLINT ? null : seen.data;
+        Data parsed = cache.byValue.get(sub);
+        if (parsed == null) {
+            GlintProfiler.count(GlintProfiler.Stat.READ_PARSE);
+            parsed = readInner(sub);
+            if (parsed == null) parsed = NO_GLINT;
+            cache.byValue.put(sub, parsed);
+        }
+        if (seen != null) {
+            seen.data = parsed;
+            seen.checked = frame;
+        } else if (frame != 0) {
+            cache.byInstance.put(sub, new Seen(parsed, frame));
+        }
+        return parsed == NO_GLINT ? null : parsed;
     }
 
-    /** Parses the inner glint CompoundTag (the value stored under {@link #TAG}) into a Data record, or null
-     *  when absent/empty/invalid. Shared by {@link #read(ItemStack)} and {@link #fromTag} so entity reads
-     *  don't have to build a throwaway carrier ItemStack per call. */
+    // NaN passes a plain "<= 0" test.
+    private static float positiveOrOne(float v) {
+        return Float.isFinite(v) && v > 0 ? v : 1.0f;
+    }
+
     @Nullable
     private static Data readInner(CompoundTag tag) {
         if (tag == null || tag.isEmpty()) return null;
 
-        float globalSpeed = tag.contains(SPEED_KEY) ? tag.getFloat(SPEED_KEY) : 1.0f;
-        if (globalSpeed <= 0) globalSpeed = 1.0f;
+        float globalSpeed = tag.contains(SPEED_KEY) ? positiveOrOne(tag.getFloat(SPEED_KEY)) : 1.0f;
         boolean globalInterpolate = !tag.contains(INTERPOLATE_KEY) || tag.getBoolean(INTERPOLATE_KEY);
-        float globalScale = tag.contains(SCALE_KEY) ? tag.getFloat(SCALE_KEY) : 1.0f;
-        if (globalScale <= 0) globalScale = 1.0f;
+        float globalScale = tag.contains(SCALE_KEY) ? positiveOrOne(tag.getFloat(SCALE_KEY)) : 1.0f;
         boolean globalSimultaneous = !tag.contains(SIMULTANEOUS_KEY) || tag.getBoolean(SIMULTANEOUS_KEY);
 
         Layer[] layers;
@@ -409,22 +471,18 @@ public final class CustomGlint {
                 String design = lt.getString(DESIGN_KEY);
                 if (design.isEmpty()) return null;
                 ResourceLocation designRl = ResourceLocation.tryParse(design);
-                if (designRl == null) return null; // malformed design in NBT: don't crash the render loop
+                if (designRl == null) return null;
                 boolean chromatic = isChromatic(designRl);
                 int[] colors = lt.getIntArray(COLORS_KEY);
-                // Chromatic layers are allowed to carry an empty palette (the shader falls back to a
-                // greyscale slick); every other design needs at least one color.
                 if (colors.length == 0 && !chromatic) return null;
-                // Clamp: the renderer draws once per color, so cap the palette read from NBT.
                 if (colors.length > MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
-                float speed = lt.contains(SPEED_KEY) ? lt.getFloat(SPEED_KEY) : globalSpeed;
-                if (speed <= 0) speed = 1.0f;
+                float speed = lt.contains(SPEED_KEY) ? positiveOrOne(lt.getFloat(SPEED_KEY)) : globalSpeed;
                 boolean interpolate = lt.contains(INTERPOLATE_KEY) ? lt.getBoolean(INTERPOLATE_KEY) : globalInterpolate;
-                float patternScale = lt.contains(SCALE_KEY) ? lt.getFloat(SCALE_KEY) : globalScale;
-                if (patternScale <= 0) patternScale = 1.0f;
+                float patternScale = lt.contains(SCALE_KEY) ? positiveOrOne(lt.getFloat(SCALE_KEY)) : globalScale;
                 boolean simultaneous = lt.contains(SIMULTANEOUS_KEY) ? lt.getBoolean(SIMULTANEOUS_KEY) : globalSimultaneous;
                 int scrollDir = lt.contains(SCROLL_KEY) ? lt.getInt(SCROLL_KEY) : SCROLL_E;
                 float scrollOffset = lt.contains(OFFSET_KEY) ? lt.getFloat(OFFSET_KEY) : 0.0f;
+                if (!Float.isFinite(scrollOffset)) scrollOffset = 0.0f;
                 int seed = lt.contains(SEED_KEY) ? lt.getInt(SEED_KEY) : 0;
                 layers[i] = new Layer(designRl, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
             }
@@ -571,9 +629,10 @@ public final class CustomGlint {
         return getGlowColors(stack).length > 0;
     }
 
-    /** Sets glowColors AND glowing=true. Independent of any glint Data on the stack. */
+    // Also sets glowing. A null array clears the colours and leaves glowing as it is.
     public static void setGlowColors(ItemStack stack, int[] colors) {
-        if (colors != null && colors.length > MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
+        if (colors == null) { clearGlowColors(stack); return; }
+        if (colors.length > MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
         final int[] capped = colors;
         mutateGlowSubTag(stack, tag -> {
             tag.putIntArray(GLOW_COLORS_KEY, capped);
@@ -644,7 +703,7 @@ public final class CustomGlint {
         if (data != null) write(stack, data.layers());
     }
 
-    public static final Map<Item, Data> CRAFT_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> CRAFT_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerCraftGlint(Item item, ResourceLocation design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         putGlint(CRAFT_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -658,7 +717,7 @@ public final class CustomGlint {
         applyGlint(CRAFT_GLINTS, stack);
     }
 
-    public static final Map<Item, Data> FISHING_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> FISHING_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerFishingGlint(Item item, ResourceLocation design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         putGlint(FISHING_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -672,7 +731,7 @@ public final class CustomGlint {
         applyGlint(FISHING_GLINTS, stack);
     }
 
-    public static final Map<Item, Data> MOB_DROP_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> MOB_DROP_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerMobDropGlint(Item item, ResourceLocation design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         putGlint(MOB_DROP_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -686,12 +745,10 @@ public final class CustomGlint {
         applyGlint(MOB_DROP_GLINTS, stack);
     }
 
-    /** Loot is keyed by table first, then item: GlintLootModifier looks up the rolled table and applies any
-     *  registered glint to the matching drops. */
-    public static final Map<ResourceLocation, Map<Item, Data>> LOOT_GLINTS = new HashMap<>();
+    public static final Map<ResourceLocation, Map<Item, Data>> LOOT_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerLootGlint(ResourceLocation lootTable, Item item, ResourceLocation design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
-        putGlint(LOOT_GLINTS.computeIfAbsent(lootTable, k -> new HashMap<>()), item, design, colors, speed, interpolate, patternScale, simultaneous);
+        putGlint(LOOT_GLINTS.computeIfAbsent(lootTable, k -> new ConcurrentHashMap<>()), item, design, colors, speed, interpolate, patternScale, simultaneous);
     }
 
     public static void registerLootGlint(ResourceLocation lootTable, Item item, ResourceLocation design, int[] colors) {
@@ -708,7 +765,7 @@ public final class CustomGlint {
     // owned by the full mod's /glint rule item command: the server syncs it to each client, which replaces it
     // wholesale through setRuleItemGlints. Rules take precedence, so a pack author can override a mod.
 
-    public static final Map<Item, Data> ITEM_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> ITEM_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerItemGlint(Item item, Data data) {
         ITEM_GLINTS.put(item, data);
@@ -734,17 +791,11 @@ public final class CustomGlint {
         return rule != null ? rule : ITEM_GLINTS.get(item);
     }
 
-    // Entity glint API
-    //
-    // Per-instance: NBT lives in the LivingEntity's persistent data under TAG (same schema as
-    // items). Server writes; a client-side sync packet (GlintEntitySyncPacket) pushes the tag to
-    // tracking players and the client renderer (EntityGlintRender) reads from the cache.
-    //
-    // Type-wide: ENTITY_GLINTS is a server-safe registry; the client renderer falls back to it
-    // when no per-instance NBT exists, so all entities of the type render with the same glint
-    // with no per-entity storage or sync.
+    // Per entity, the glint lives in its persistent data under TAG, same schema as items, and reaches clients
+    // only after EntityGlintEvents.broadcast(entity). ENTITY_GLINTS is the type-wide fallback for an entity
+    // with none, with no storage or sync.
 
-    public static final Map<EntityType<?>, Data> ENTITY_GLINTS = new HashMap<>();
+    public static final Map<EntityType<?>, Data> ENTITY_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerEntityGlint(EntityType<?> type, Data data) {
         ENTITY_GLINTS.put(type, data);
@@ -810,11 +861,10 @@ public final class CustomGlint {
         return getEntityGlowColors(entity).length > 0;
     }
 
-    /** Sets glowColors AND glowing=true on the entity. Call
-     *  {@code EntityGlintEvents.broadcast(entity)} afterwards to push the change to tracking
-     *  clients (the api jar registers the sync channel, no extra wiring needed). */
+    // Also sets glowing.
     public static void setEntityGlowColors(LivingEntity entity, int[] colors) {
-        if (colors != null && colors.length > MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
+        if (colors == null) { clearEntityGlowColors(entity); return; }
+        if (colors.length > MAX_COLORS_PER_LAYER) colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
         CompoundTag pd = entity.getPersistentData();
         CompoundTag glintTag = pd.contains(TAG) ? pd.getCompound(TAG) : new CompoundTag();
         glintTag.putIntArray(GLOW_COLORS_KEY, colors);

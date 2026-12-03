@@ -20,6 +20,7 @@
     "ItemStackFoilMixin",
     "LevelRendererMixin",
     "LivingEntityRendererMixin",
+    "ModelCubeMixin",
     "RenderBuffersMixin",
     "RenderLayerMixin",
     "SlimeOuterLayerMixin",

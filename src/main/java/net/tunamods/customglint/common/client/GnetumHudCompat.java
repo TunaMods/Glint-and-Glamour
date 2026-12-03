@@ -15,32 +15,24 @@ import java.lang.invoke.MethodType;
 public final class GnetumHudCompat {
     private GnetumHudCompat() {}
 
-    private static volatile boolean lookupDone = false;
-    private static volatile Method disableCaching = null;
+    // null without Gnetum, or with its API renamed
+    private static final MethodHandle DISABLE_CACHING = lookup();
 
-    /** Tell gnetum not to cache the HUD element it is currently rendering (the hotbar, when a glinted /
-     *  glowing item draws into it). No-op if gnetum isn't loaded, isn't mid-HUD-render, or already dropped
-     *  that element. */
-    public static void disableHudCachingForCurrentElement() {
-        if (!lookupDone) {
-            synchronized (GnetumHudCompat.class) {
-                if (!lookupDone) {
-                    try {
-                        Class<?> gnetum = Class.forName("me.decce.gnetum.Gnetum");
-                        disableCaching = gnetum.getMethod("disableCachingForCurrentElement", String.class);
-                    } catch (Throwable ignored) {
-                        // Gnetum absent or API renamed → stay a no-op for the session.
-                        disableCaching = null;
-                    }
-                    lookupDone = true;
-                }
-            }
-        }
-        if (disableCaching == null) return;
+    private static MethodHandle lookup() {
         try {
-            disableCaching.invoke(null, "customglint: animated glint / glow outline");
+            Class<?> gnetum = Class.forName("me.decce.gnetum.Gnetum");
+            return MethodHandles.lookup().unreflect(gnetum.getMethod("disableCachingForCurrentElement", String.class))
+                    .asType(MethodType.methodType(void.class, String.class));
         } catch (Throwable ignored) {
-            // A throwing gnetum internal must not break item rendering.
+            return null;
         }
+    }
+
+    public static void disableHudCachingForCurrentElement() {
+        if (DISABLE_CACHING == null) return;
+        GlintProfiler.count(GlintProfiler.Stat.GNETUM_CALL);
+        try {
+            DISABLE_CACHING.invokeExact("customglint: animated glint / glow outline");
+        } catch (Throwable ignored) {}
     }
 }

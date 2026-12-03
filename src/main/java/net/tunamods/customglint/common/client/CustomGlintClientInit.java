@@ -11,6 +11,7 @@ import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.tunamods.customglint.common.CustomGlintApiMod;
 
@@ -23,22 +24,19 @@ import net.tunamods.customglint.common.CustomGlintApiMod;
 public final class CustomGlintClientInit {
     private CustomGlintClientInit() {}
 
-    /** Invoked via {@code () -> CustomGlintClientInit::run} from the API mod constructor on client only. */
     public static void run() {
         FMLJavaModLoadingContext.get().getModEventBus().addListener(CustomGlintClientInit::onRegisterClientReloadListeners);
-        // Glow-outline core shaders (silhouette + composite): mod-bus event, client only.
         FMLJavaModLoadingContext.get().getModEventBus().addListener(GlowOutlineRenderer::registerShaders);
-        // Procedural chromatic glint core shader: mod-bus event, client only.
         FMLJavaModLoadingContext.get().getModEventBus().addListener(CustomGlintRenderer::registerShaders);
 
-        // Release the glow-outline offscreen target on resource reload so it isn't pinned for the session.
         CustomGlintRenderer.additionalReloadCleanup.add(GlowOutlineRenderer::release);
 
-        // Once-per-frame reset. Arms the glint stencil masks (mount-armor glint via
-        // forMountArmorStencilMask, Epic Knights decoration glint via the per-slot stencil pool), lowers
-        // the renderingWorld flag, and clears the glow-outline per-frame capture queue.
-        // RenderTickEvent.START fires once per rendered frame regardless of shader pack or
-        // batched-render plumbing.
+        GlintProfilerClient.init();
+        CustomGlintRenderer.registerGauges();
+        GlowOutlineRenderer.registerGauges();
+        ChromaticTextureBaker.registerGauges();
+
+        // RenderTickEvent.START fires once per rendered frame, whatever the shader pack or batching.
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent event) -> {
             if (event.phase == TickEvent.Phase.START) {
                 CustomGlintRenderer.pendingFrameStencilClear = true;
@@ -46,7 +44,8 @@ public final class CustomGlintClientInit {
                 CustomGlintRenderer.beginGlintFrame();
                 CustomGlintRenderer.setRenderingWorld(false);
                 GlowOutlineRenderer.beginFrame();
-                // Re-bake each chromatic slick drawn last frame at the current time. HAS to be here rather than
+                EntityGlintRender.beginFrame();
+                // Re-bake each chromatic slick drawn last frame at the current time. Has to be here rather than
                 // lazily at first use: the bake binds our own chromatic program, and Iris colour-masks a
                 // non-ExtendedShader to nothing once the level pass owns the phase. This runs before that.
                 ChromaticTextureBaker.bakeFrame();
@@ -85,19 +84,13 @@ public final class CustomGlintClientInit {
                 GlowOutlineRenderer.drainGui());
         MinecraftForge.EVENT_BUS.addListener((ScreenEvent.Render.Post event) ->
                 GlowOutlineRenderer.drainGui());
-        // LOWEST so this HUD drain runs AFTER EnhancedVisuals' own RenderGuiEvent.Post pass (NORMAL). EV
-        // drives its shader visuals through a PostChain that reads + rewrites the main target; if our drain
-        // binds an offscreen FBO earlier in this same event, EV's subsequent PostChain pass turns the whole
-        // screen black. Running last means EV never sees an offscreen target bound during
-        // its pass, and our ring still composites onto the finished HUD. (Container/screen drains fire on
-        // ScreenEvent/ContainerScreenEvent; while a screen is open EV's RenderGuiEvent.Post doesn't run,
-        // so they don't need this.)
+        // LOWEST, after EnhancedVisuals' own RenderGuiEvent.Post: its PostChain rewrites the main target, and an
+        // offscreen target bound before it turns the screen black.
+        boolean enhancedVisuals = ModList.get().isLoaded("enhancedvisuals");
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST,
                 (RenderGuiEvent.Post event) -> {
                     GlowOutlineRenderer.drainGui();
-                    // Last thing before the frame blits: restore main-target alpha to opaque so EnhancedVisuals'
-                    // alpha-reducing blood splatters don't present as black boxes on an alpha-composited window.
-                    GlowOutlineRenderer.forceMainAlphaOpaque();
+                    if (enhancedVisuals) GlowOutlineRenderer.forceMainAlphaOpaque();
                 });
         MinecraftForge.EVENT_BUS.addListener((RenderTooltipEvent.Pre event) ->
                 GlowOutlineRenderer.drainGui());

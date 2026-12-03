@@ -68,59 +68,7 @@ public class ElytraLayerMixin {
         // Honor the layer's own shouldRender so subclass layers (e.g. Mekanism's MekanismElytraLayer,
         // which only renders HDPE elytra) don't double-draw glint/outline on a vanilla elytra.
         if (!((ElytraLayer)self).shouldRender(stack, entity)) return;
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        boolean glowing = CustomGlint.isGlowing(stack);
-        if (glint == null && !glowing) return;
-
-        VertexConsumer combined = null;
-        if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-
-            List<VertexConsumer> list = new ArrayList<>();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                    continue;
-                }
-                int[] colors = layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        CustomGlintRenderer.fillPremul(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                        if (rt != null) list.add(buffer.getBuffer(rt));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    CustomGlintRenderer.fillPremul(buf, color);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            }
-            if (!list.isEmpty()) {
-                combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-            }
-        }
-        if (combined == null && !glowing) return;
-        // Vanilla's render pops the pose before returning, so re-apply the elytra's (0, 0, 0.125) offset.
-        poseStack.pushPose();
-        poseStack.translate(0.0f, 0.0f, 0.125f);
-        try {
-            if (combined != null) {
-                elytraModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            }
-            // Glow outline: re-render the elytra model into the glow mask under this offset pose, traced against
-            // the vanilla elytra texture. Keyed on the elytra ItemStack (NOT the wearer) so the elytra gets its
-            // OWN ring distinct from the body/armor ring, rather than merging into the figure's one ring.
-            if (glowing) {
-                EntityGlintRender.captureModelSilhouette(stack, (Model) elytraModel, CG_ELYTRA_TEX, poseStack, packedLight,
-                        CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
-            }
-        } finally {
-            poseStack.popPose();
-        }
+        EntityGlintRender.renderElytra(stack, (Model) elytraModel, CG_ELYTRA_TEX, poseStack, buffer, packedLight);
     }
 
 }

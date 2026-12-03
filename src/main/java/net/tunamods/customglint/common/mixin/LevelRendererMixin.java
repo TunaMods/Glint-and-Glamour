@@ -45,17 +45,14 @@ public class LevelRendererMixin {
     private void cg_markWorldRenderStart_srg(PoseStack pose, float partialTick, long finishNano,
             boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture light,
             Matrix4f projection, CallbackInfo ci) {
-        CustomGlintRenderer.setRenderingWorld(true);
+        cg_worldStart();
     }
 
     @Inject(method = "m_109599_", at = @At("RETURN"), require = 0)
     private void cg_drainGlowUnderShaders_srg(PoseStack pose, float partialTick, long finishNano,
             boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture light,
             Matrix4f projection, CallbackInfo ci) {
-        CustomGlintRenderer.setRenderingWorld(false);
-        if (CustomGlintRenderer.isShaderPackActive()) {
-            GlowOutlineRenderer.drainWorldShaderPack();
-        }
+        cg_worldEnd();
     }
 
     @Inject(
@@ -64,7 +61,7 @@ public class LevelRendererMixin {
     private void cg_markWorldRenderStart_named(PoseStack pose, float partialTick, long finishNano,
             boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture light,
             Matrix4f projection, CallbackInfo ci) {
-        CustomGlintRenderer.setRenderingWorld(true);
+        cg_worldStart();
     }
 
     @Inject(
@@ -73,6 +70,16 @@ public class LevelRendererMixin {
     private void cg_drainGlowUnderShaders_named(PoseStack pose, float partialTick, long finishNano,
             boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture light,
             Matrix4f projection, CallbackInfo ci) {
+        cg_worldEnd();
+    }
+
+    private static void cg_worldStart() {
+        CustomGlintRenderer.setRenderingWorld(true);
+        GlintProfiler.enter(GlintProfiler.Stat.LEVEL_RENDER);
+    }
+
+    private static void cg_worldEnd() {
+        GlintProfiler.exit(GlintProfiler.Stat.LEVEL_RENDER);
         CustomGlintRenderer.setRenderingWorld(false);
         if (CustomGlintRenderer.isShaderPackActive()) {
             GlowOutlineRenderer.drainWorldShaderPack();
