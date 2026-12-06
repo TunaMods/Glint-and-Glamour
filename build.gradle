@@ -45,9 +45,14 @@ base {
 // Mojang ships Java 21 to end users in 1.21.1, so mods should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+sourceSets {
+    sodiumApi
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
+    addModdingDependenciesTo(sourceSets.sodiumApi)
 
     parchment {
         mappingsVersion = project.parchment_mappings_version
@@ -130,9 +135,9 @@ dependencies {
     compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
     localRuntime "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
-    // Sodium's VertexBufferWriter, for the glow recorders it would otherwise refuse (common/sodium/mixin). Compile
-    // only: those mixins apply only with Sodium installed (SodiumMixinPlugin), and nothing else references it.
-    compileOnly files('libs/sodium-neoforge-0.8.14-beta.3-mc1.21.1.jar')
+    // The signatures of Sodium's VertexBufferWriter (src/sodiumApi), for the glow recorders Sodium would otherwise
+    // refuse (common/sodium/mixin). Compile only: those mixins apply only with Sodium installed (SodiumMixinPlugin).
+    compileOnly sourceSets.sodiumApi.output
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
