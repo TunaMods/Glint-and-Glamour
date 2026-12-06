@@ -10,11 +10,6 @@ import net.tunamods.customglint.common.CustomGlint;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * S→C: the player's "printed" trim library, the finished, painted (colored / glow) trims shown in the
- * Glint Table's right panel. Sent when the table opens and whenever a trim is deposited. The client
- * mirror {@link #CLIENT_PRINTED} drives the right grid.
- */
 public record GlintPrintedSyncPacket(List<ItemStack> trims) implements CustomPacketPayload {
 
     public static final Type<GlintPrintedSyncPacket> TYPE =
@@ -37,7 +32,6 @@ public record GlintPrintedSyncPacket(List<ItemStack> trims) implements CustomPac
                     }
             );
 
-    /** Client-side mirror of the local player's printed-trim library. Read by the Glint Table screen. */
     public static final List<ItemStack> CLIENT_PRINTED = new ArrayList<>();
 
     /** Drops the mirror on disconnect so a later session can't briefly read the previous server's library. */

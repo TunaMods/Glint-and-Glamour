@@ -12,42 +12,17 @@ import java.util.Locale;
  * (buttons, the scrolling grid cells, selection rings, labels). The window, recesses and fixed slot wells
  * are part of the PNG; the palette only colours what isn't in the image.
  */
-class GlintTableSkin {
+class GlintTableSkin extends SkinBase {
 
-    final String name;
-
-    // Palette for the code-drawn overlays (copied into the screen by applySkin).
-    int guiFace, guiLight, guiShadow, guiBorder;
+    // Palette for the code-drawn overlays beyond the shared frame colors (copied into the screen by applySkin).
     int slotFace, slotDark;
     int labelHdr, costOk, costBad;
     int ringMain, ringDonor;
     int dimGhost, dimPreview;
     int colorUnset, btnDisabled, hoverTint, btnHover;
 
-    /** Background texture: the window, recesses and fixed slot wells. */
-    ResourceLocation bgTexture;
-
     GlintTableSkin(String name) {
-        this.name = name;
-    }
-
-    void texture(ResourceLocation t) {
-        this.bgTexture = t;
-    }
-
-    /** Blit the background PNG over the full window. */
-    void windowPanel(GuiGraphics g, int x, int y, int w, int h) {
-        g.blit(bgTexture, x, y, 0f, 0f, w, h, w, h);
-    }
-
-    /** A raised button / small panel with the given face color. */
-    void raised(GuiGraphics g, int x, int y, int w, int h, int face) {
-        g.fill(x, y, x + w, y + h, guiBorder);
-        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, face);
-        g.fill(x + 1, y + 1, x + w - 1, y + 2, guiLight);
-        g.fill(x + 1, y + 1, x + 2, y + h - 1, guiLight);
-        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, guiShadow);
-        g.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, guiShadow);
+        super(name);
     }
 
     /** A sunken 18×18 slot well at (sx, sy). */
@@ -65,7 +40,6 @@ class GlintTableSkin {
         g.fill(x + s - 1, y, x + s, y + s, guiLight);
     }
 
-    // ── Skins ─────────────────────────────────────────────────────────────────
 
     static final GlintTableSkin DEFAULT = new GlintTableSkin("Default");
     static final GlintTableSkin DARK = new GlintTableSkin("Dark");
@@ -100,24 +74,6 @@ class GlintTableSkin {
     static final GlintTableSkin[] ALL = { DEFAULT, DARK, FORGE };
 
     static {
-        for (GlintTableSkin s : ALL) {
-            s.texture(CustomGlint.res(
-                    "textures/gui/glint_table_" + s.name.toLowerCase(Locale.ROOT) + ".png"));
-        }
-    }
-
-    /** Warm every skin's background PNG so cycling skins in-menu doesn't cold-load one mid-click. Idempotent:
-     *  getTexture caches, so this only does work the first time the table is opened in a session. */
-    static void preloadTextures() {
-        for (GlintTableSkin s : ALL) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
-    }
-
-    static GlintTableSkin byIndex(int i) {
-        return ALL[Math.floorMod(i, ALL.length)];
-    }
-
-    static int indexOf(GlintTableSkin s) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
-        return 0;
+        assignTextures(ALL, "glint_table_");
     }
 }

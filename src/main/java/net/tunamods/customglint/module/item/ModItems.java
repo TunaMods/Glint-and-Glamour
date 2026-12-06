@@ -37,6 +37,9 @@ public final class ModItems {
     public static final DeferredItem<GlintBlackTearItem> GLINT_BLACK_TEAR = ITEMS.register("glint_black_tear",
             () -> new GlintBlackTearItem(new Item.Properties().stacksTo(64)));
 
+    public static final DeferredItem<GlintMobTearItem> GLINT_MOB_TEAR = ITEMS.register("glint_mob_tear",
+            () -> new GlintMobTearItem(new Item.Properties().stacksTo(64)));
+
     public static final DeferredItem<RainbowDyeItem> RAINBOW_DYE = ITEMS.register("rainbow_dye",
             () -> new RainbowDyeItem(new Item.Properties()));
 

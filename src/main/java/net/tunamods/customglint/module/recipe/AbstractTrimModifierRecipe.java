@@ -1,0 +1,102 @@
+package net.tunamods.customglint.module.recipe;
+
+import net.minecraft.core.NonNullList;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.CraftingBookCategory;
+import net.minecraft.world.item.crafting.CustomRecipe;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.Level;
+import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.item.GlintTrimItem;
+
+public abstract class AbstractTrimModifierRecipe extends CustomRecipe {
+    // The trim takes one slot of a 3x3 grid, leaving 8.
+    protected static final int MAX_MODIFIERS = 8;
+
+    protected AbstractTrimModifierRecipe(CraftingBookCategory category) {
+        super(category);
+    }
+
+    protected abstract Item modifier();
+
+    // count is 1 to MAX_MODIFIERS.
+    protected abstract void apply(ItemStack result, int count);
+
+    // Alpha needs a colour to tint; scale and speed don't.
+    protected boolean requiresColors() { return false; }
+
+    // For the JEI preview result.
+    protected void decorateResult(ItemStack result) { }
+
+    public final Item modifierItem() { return modifier(); }
+
+    // Exactly as crafting would.
+    public final void applyCount(ItemStack result, int count) { apply(result, count); }
+
+    @Override
+    public boolean matches(CraftingInput pInv, Level pLevel) {
+        ItemStack trim = ItemStack.EMPTY;
+        int count = 0;
+        for (int i = 0; i < pInv.size(); i++) {
+            ItemStack s = pInv.getItem(i);
+            if (s.isEmpty()) continue;
+            if (s.getItem() instanceof GlintTrimItem && GlintTrimItem.getPattern(s) != null) {
+                if (!trim.isEmpty()) return false;
+                trim = s;
+            } else if (s.is(modifier())) {
+                count++;
+            } else {
+                return false;
+            }
+        }
+        if (trim.isEmpty() || count < 1 || count > MAX_MODIFIERS) return false;
+        // A multi-layer trim keeps each layer's own value; see GlintTrimItem.isMultiLayer.
+        if (GlintTrimItem.isMultiLayer(trim)) return false;
+        return !requiresColors() || GlintTrimItem.getColors(trim).length > 0;
+    }
+
+    @Override
+    public ItemStack assemble(CraftingInput pInv, HolderLookup.Provider pRegistryAccess) {
+        ItemStack trim = ItemStack.EMPTY;
+        int count = 0;
+        for (int i = 0; i < pInv.size(); i++) {
+            ItemStack s = pInv.getItem(i);
+            if (s.isEmpty()) continue;
+            if (s.getItem() instanceof GlintTrimItem) trim = s;
+            else if (s.is(modifier())) count++;
+        }
+        if (trim.isEmpty()) return ItemStack.EMPTY;
+        if (requiresColors() && GlintTrimItem.getColors(trim).length == 0) return ItemStack.EMPTY;
+        ItemStack result = trim.copy();
+        result.setCount(1);
+        apply(result, count);
+        return result;
+    }
+
+    @Override
+    public ItemStack getResultItem(HolderLookup.Provider pRegistryAccess) {
+        ItemStack result = GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000);
+        decorateResult(result);
+        return result;
+    }
+
+    @Override
+    public boolean isSpecial() { return true; }
+
+    @Override
+    public NonNullList<Ingredient> getIngredients() {
+        NonNullList<Ingredient> list = NonNullList.create();
+        list.add(Ingredient.of(GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000)));
+        list.add(Ingredient.of(modifier()));
+        return list;
+    }
+
+    @Override
+    public boolean canCraftInDimensions(int pWidth, int pHeight) {
+        return pWidth * pHeight >= 2;
+    }
+}

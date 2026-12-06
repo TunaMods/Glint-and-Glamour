@@ -1,25 +1,24 @@
 package net.tunamods.customglint.module.recipe;
 
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
-import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
 import net.minecraft.world.level.Level;
-
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/** Glint Black Tear + any glinted item → the item stripped back to bare. A Glint Trim keeps its design and
- *  loses everything else, so the trim stays usable; any other item loses the glint outright. */
-public class GlintBlackTearRecipe extends CustomRecipe {
+/** Black Tear + any glinted item gives the item with its glint and glow stripped. A Glint Trim keeps its design so
+ *  it stays a usable blank; everything else loses the whole tag. */
+public class GlintBlackTearRecipe extends AbstractTearRecipe {
 
     public static final SimpleCraftingRecipeSerializer<GlintBlackTearRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintBlackTearRecipe::new);
@@ -29,38 +28,18 @@ public class GlintBlackTearRecipe extends CustomRecipe {
     }
 
     @Override
-    public boolean matches(CraftingInput pInv, Level pLevel) {
-        boolean hasTear = false;
-        boolean hasGlinted = false;
-        int filled = 0;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            filled++;
-            if (s.getItem() == ModItems.GLINT_BLACK_TEAR.get()) {
-                if (hasTear) return false;
-                hasTear = true;
-            } else if (CustomGlint.has(s)) {
-                if (hasGlinted) return false;
-                hasGlinted = true;
-            } else {
-                return false;
-            }
-        }
-        return filled == 2 && hasTear && hasGlinted;
+    protected boolean isTear(ItemStack stack) {
+        return stack.getItem() == ModItems.GLINT_BLACK_TEAR.get();
+    }
+
+    // The piece's own glint, or the one on its armor trim. Either is something to strip.
+    @Override
+    protected boolean isTarget(ItemStack stack) {
+        return CustomGlint.has(stack) || CustomGlint.hasTrim(stack);
     }
 
     @Override
-    public ItemStack assemble(CraftingInput pInv, HolderLookup.Provider pRegistryAccess) {
-        ItemStack glinted = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (!s.isEmpty() && s.getItem() != ModItems.GLINT_BLACK_TEAR.get() && CustomGlint.has(s)) {
-                glinted = s;
-                break;
-            }
-        }
-        if (glinted.isEmpty()) return ItemStack.EMPTY;
+    protected ItemStack apply(ItemStack tear, ItemStack glinted) {
         ItemStack result = glinted.copy();
         result.setCount(1);
         if (result.getItem() instanceof GlintTrimItem) {
@@ -69,12 +48,13 @@ public class GlintBlackTearRecipe extends CustomRecipe {
                 CustomGlint.Data data = CustomGlint.read(result);
                 if (data != null && data.layers().length > 0) pattern = data.layers()[0].design();
             }
-            // Strip the trim's config (colors/speed/scale/glowing) and glint, then re-set just the pattern.
+            // the whole trim config, so the blank stacks with a fresh one
             GlintTrimItem.clear(result);
             CustomGlint.remove(result);
             if (pattern != null) GlintTrimItem.setPattern(result, pattern);
         } else {
             CustomGlint.remove(result);
+            CustomGlint.removeTrim(result);
         }
         return result;
     }
@@ -83,9 +63,6 @@ public class GlintBlackTearRecipe extends CustomRecipe {
     public ItemStack getResultItem(HolderLookup.Provider pRegistryAccess) {
         return new ItemStack(Items.DIAMOND_SWORD);
     }
-
-    @Override
-    public boolean isSpecial() { return true; }
 
     @Override
     public NonNullList<Ingredient> getIngredients() {
@@ -98,11 +75,6 @@ public class GlintBlackTearRecipe extends CustomRecipe {
             CustomGlint.glinted(Items.BOOK, CustomGlint.PULSE, new int[]{0xFF8800CC})
         ));
         return list;
-    }
-
-    @Override
-    public boolean canCraftInDimensions(int pWidth, int pHeight) {
-        return pWidth * pHeight >= 2;
     }
 
     @Override

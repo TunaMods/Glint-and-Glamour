@@ -154,6 +154,7 @@ public class GlintTrimLootModifier extends LootModifier {
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance());
+        rollCascade(context, generatedLoot, () -> ModItems.GLINT_MOB_TEAR.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.RAINBOW_DYE.get().getDefaultInstance());
 
         return generatedLoot;

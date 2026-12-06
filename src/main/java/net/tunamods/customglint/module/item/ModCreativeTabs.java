@@ -11,6 +11,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.tunamods.customglint.CustomGlintMod;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.guide.GlintGuide;
 
 public final class ModCreativeTabs {
     private ModCreativeTabs() {}
@@ -22,31 +23,28 @@ public final class ModCreativeTabs {
             .title(Component.translatable("itemGroup.customglint.glint_tab"))
             .icon(() -> {
                 ItemStack icon = new ItemStack(Items.WOODEN_AXE);
-                CustomGlint.write(icon,
-                        CustomGlint.res("textures/glint/wave.png"),
-                        new int[]{0xFF8844EE, 0xFF00BBBB, 0xFFFFAA00},
+                CustomGlint.write(icon, CustomGlint.WAVE, new int[]{0xFF8844EE, 0xFF00BBBB, 0xFFFFAA00},
                         0.5f, true, 1.0f, true);
                 return icon;
             })
             .displayItems((parameters, output) -> {
-                output.accept(ModItems.GLINT_GUIDE.get());
+                output.accept(GlintGuide.create());
                 output.accept(ModItems.GLINT_WAND.get());
                 output.accept(ModItems.GLINT_BAG.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance());
+                output.accept(ModItems.GLINT_MOB_TEAR.get().getDefaultInstance());
                 output.accept(ModItems.RAINBOW_DYE.get().getDefaultInstance());
                 output.accept(ModItems.TRIM_POWDER.get());
                 output.accept(new ItemStack(ModItems.GLINT_TABLE_ITEM.get()));
                 output.accept(new ItemStack(ModItems.GLOW_TRIM.get()));
                 for (String pattern : GlintTrimItem.PATTERNS) {
-                    ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
                     // designFromName resolves the vanilla / chromatic sentinels and namespaced names. The
                     // chromatic sentinel maps to the no-PNG CHROMATIC constant, which the old inline path
                     // mis-built as customglint:textures/glint/chromatic.png (a missing texture, so a blank trim).
-                    GlintTrimItem.setPattern(trim, CustomGlint.designFromName(pattern));
-                    output.accept(trim);
+                    output.accept(GlintTrimItem.example(CustomGlint.designFromName(pattern)));
                 }
             })
             .build());

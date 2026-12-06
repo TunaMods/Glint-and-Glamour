@@ -47,8 +47,7 @@ public final class GlintTableModelClient {
     private static final String[] SKINS = { "default", "dark", "forge" };
     private static final Direction[] FACINGS = { Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
 
-    /** Positions of every Glint Table in a loaded client chunk, so {@link #refresh()} can re-mesh just those
-     *  sections. Written from the chunk-event threads, read on the render thread. */
+    // Filled from the block entities' onLoad / setRemoved on the client thread, read on the render thread.
     private static final Set<BlockPos> CLIENT_TABLES = ConcurrentHashMap.newKeySet();
 
     private GlintTableModelClient() {}
@@ -61,8 +60,6 @@ public final class GlintTableModelClient {
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(GlintTableModelClient::onRegisterAdditional);
         modEventBus.addListener(GlintTableModelClient::onModifyBakingResult);
-        NeoForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkLoad);
-        NeoForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkUnload);
     }
 
     private static void onRegisterAdditional(ModelEvent.RegisterAdditional e) {
@@ -94,25 +91,21 @@ public final class GlintTableModelClient {
         }
     }
 
-    private static void onChunkLoad(ChunkEvent.Load e) {
-        if (!e.getLevel().isClientSide()) return;
-        for (BlockPos pos : e.getChunk().getBlockEntitiesPos()) {
-            if (e.getChunk().getBlockEntity(pos) instanceof GlintTableBlockEntity) CLIENT_TABLES.add(pos.immutable());
-        }
+    // A table's block entity came into the client level: with its chunk, or placed in one already loaded.
+    // The chunk-load listener this replaces only saw the first kind, so a table placed afterwards kept its
+    // old skin until the chunk was reloaded.
+    public static void track(BlockPos pos) {
+        CLIENT_TABLES.add(pos.immutable());
     }
 
-    private static void onChunkUnload(ChunkEvent.Unload e) {
-        if (!e.getLevel().isClientSide()) return;
-        int cx = e.getChunk().getPos().x, cz = e.getChunk().getPos().z;
-        // >> 4 is block-to-chunk (16 blocks per chunk); the unloading chunk's tables drop out of the set.
-        CLIENT_TABLES.removeIf(p -> (p.getX() >> 4) == cx && (p.getZ() >> 4) == cz);
+    public static void untrack(BlockPos pos) {
+        CLIENT_TABLES.remove(pos);
     }
 
     public static void clearTracked() {
         CLIENT_TABLES.clear();
     }
 
-    /** Re-mesh only the sections that contain a Glint Table so a placed table picks up a just-changed skin. */
     public static void refresh() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -124,7 +117,6 @@ public final class GlintTableModelClient {
         }
     }
 
-    /** Delegating baked model that forwards to the standalone variant for the current GUI skin + its facing. */
     private static final class SkinSwitchModel implements BakedModel {
         private final Direction facing;
         private final BakedModel fallback;

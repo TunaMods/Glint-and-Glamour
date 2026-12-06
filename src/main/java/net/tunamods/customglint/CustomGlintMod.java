@@ -31,6 +31,8 @@ import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -49,28 +51,25 @@ import net.tunamods.customglint.module.block.ModBlocks;
 import net.tunamods.customglint.module.client.GlintTableClientInit;
 import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.tunamods.customglint.module.command.GlintCommand;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import net.tunamods.customglint.module.compat.epicknights.EpicKnightsCompat;
-import net.tunamods.customglint.module.compat.firstperson.FirstPersonCompat;
 import net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat;
+import net.tunamods.customglint.module.blueprint.FoundTreasures;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModComponents;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.loot.ModLootModifiers;
 import net.tunamods.customglint.module.menu.ModAttachments;
+import net.tunamods.customglint.module.menu.GlintTableMenu;
 import net.tunamods.customglint.module.menu.ModMenuTypes;
 import net.tunamods.customglint.module.network.GlintDesignSyncPacket;
 import net.tunamods.customglint.module.network.ModNetworking;
 import net.tunamods.customglint.module.recipe.ModRecipes;
 import net.tunamods.customglint.module.rule.GlintRules;
 
-/**
- * Full standalone mod entry. Registry content (items, creative tab, recipes, loot modifiers, blocks, block
- * entities, menus, attachments) lives in the {@code Mod*} holder classes under the matching module packages.
- * See {@link ModItems}, {@link ModCreativeTabs}, {@link ModRecipes}, {@link ModLootModifiers}, etc. This
- * class only wires their {@code register(bus)} hooks and owns the data-pack design reload/sync and the glint
- * rule events (load on server start, sync on join, drop rules).
- */
+
 @Mod(CustomGlintMod.MOD_ID)
 public class CustomGlintMod {
     public static final String MOD_ID = "customglint";
@@ -96,13 +95,10 @@ public class CustomGlintMod {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             GlintTableClientInit.register(modEventBus);
             GlintTableModelClient.register(modEventBus);
+            WornGlintTee.wireArmorLayerSkips();
         }
         IceAndFireCompat.register();
-        FirstPersonCompat.register();
         EpicKnightsCompat.register();
-
-        // Entity glint is the synced ENTITY_GLINT attachment (registered by CustomGlintApiMod via
-        // CustomGlintComponents); NeoForge auto-syncs it to trackers, so there is no sync packet to wire.
 
         NeoForge.EVENT_BUS.addListener(this::registerCommands);
         NeoForge.EVENT_BUS.addListener(this::onAddReloadListeners);
@@ -110,12 +106,20 @@ public class CustomGlintMod {
         NeoForge.EVENT_BUS.addListener(this::onItemCrafted);
         NeoForge.EVENT_BUS.addListener(this::onItemPickup);
         NeoForge.EVENT_BUS.addListener(this::onServerStarting);
+        NeoForge.EVENT_BUS.addListener(this::onServerStopped);
         NeoForge.EVENT_BUS.addListener(this::onLivingDrops);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerTick);
     }
 
-    /** Load the glint rules file ({@code /glint rule}) before anyone joins or any loot rolls. */
     private void onServerStarting(ServerStartingEvent event) {
         GlintRules.load();
+    }
+
+    // In single player the integrated server and the client share PATTERNS, so a world's data-pack designs would
+    // stay in the client's palette on the next server it joins.
+    private void onServerStopped(ServerStoppedEvent event) {
+        GlintTrimItem.PATTERNS.removeAll(dataPackDesigns);
+        dataPackDesigns.clear();
     }
 
     /** DROP rules ({@code /glint rule drop}): glint the matching items a mob type drops. Runs after the mob's
@@ -124,8 +128,6 @@ public class CustomGlintMod {
         GlintRules.applyDrops(event.getEntity().getType(), event.getDrops());
     }
 
-    /** Expose the Glint Bag's contents as an item-handler capability, backed by the stack's
-     *  {@code minecraft:container} component (see {@link GlintBagItem#createHandler}). */
     private void registerCapabilities(RegisterCapabilitiesEvent event) {
         event.registerItem(Capabilities.ItemHandler.ITEM,
                 (stack, ctx) -> GlintBagItem.createHandler(stack), ModItems.GLINT_BAG.get());
@@ -134,7 +136,10 @@ public class CustomGlintMod {
     private void commonSetup(FMLCommonSetupEvent event) {
         // Rename the pre-1.7.0 config/customglint/ folder to config/glint-and-glamour/ before anything
         // reads it (blueprint scans, gui.properties). No-op after the first migrated launch.
-        event.enqueueWork(ModConfigPaths::migrateLegacy);
+        event.enqueueWork(() -> {
+            ModConfigPaths.migrateLegacy();
+            ModItemGlints.register();
+        });
     }
 
     /** Route Glint loot items straight into a Glint Bag the player is carrying, so a looting run doesn't fill
@@ -185,16 +190,7 @@ public class CustomGlintMod {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;
         }
-        if (!(event.getCrafting().getItem() instanceof GlintTrimItem)) return;
-        if (GlintTrimItem.getColors(event.getCrafting()).length >= CustomGlint.MAX_COLORS_PER_LAYER) {
-            ModTriggers.EIGHT_COLOR_TRIM.get().trigger(sp);
-        }
-        CustomGlint.Data data = CustomGlint.read(event.getCrafting());
-        int layers = data != null ? data.layers().length : 0;
-        if (layers >= 2) ModTriggers.LAYERED_TRIM.get().trigger(sp);
-        // 8 layers is the layer-tear cap, so this fires on a maxed-out stack (see GlintLayerTearRecipe).
-        if (layers >= 8) ModTriggers.EIGHT_LAYER_TRIM.get().trigger(sp);
-        if (EightByEightTrimTrigger.matches(data)) ModTriggers.EIGHT_BY_EIGHT_TRIM.get().trigger(sp);
+        if (event.getCrafting().getItem() instanceof GlintTrimItem) ModTriggers.triggerTrimMilestones(sp, event.getCrafting());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {
@@ -228,10 +224,15 @@ public class CustomGlintMod {
 
     private void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (!dataPackDesigns.isEmpty()) {
-            PacketDistributor.sendToPlayer(player, new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
-        }
+        // Sent even when empty: the client keeps the last server's data-pack designs until it is told otherwise.
+        PacketDistributor.sendToPlayer(player, new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
         GlintGuide.giveOnFirstJoin(player);
+        FoundTreasures.syncTo(player);
+        GlintTableMenu.syncStoredTo(player);
+    }
+
+    private void onPlayerTick(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player) FoundTreasures.scan(player);
     }
 }

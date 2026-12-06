@@ -1,25 +1,14 @@
 package net.tunamods.customglint.module.recipe;
 
-import net.minecraft.core.HolderLookup;
-import net.minecraft.core.NonNullList;
-import net.minecraft.world.item.DyeItem;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
-import net.minecraft.world.item.crafting.CraftingInput;
-import net.minecraft.world.item.crafting.CustomRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
-import net.minecraft.world.level.Level;
-
-import net.tunamods.customglint.common.CustomGlint;
-import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
-/** Glow Trim + Dye → Glow Trim with one more color appended (cap 8). Mirrors GlintTrimDyeRecipe. */
-public class GlowTrimDyeRecipe extends CustomRecipe {
+public class GlowTrimDyeRecipe extends AbstractTrimDyeRecipe {
     public static final SimpleCraftingRecipeSerializer<GlowTrimDyeRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlowTrimDyeRecipe::new);
 
@@ -28,68 +17,24 @@ public class GlowTrimDyeRecipe extends CustomRecipe {
     }
 
     @Override
-    public boolean matches(CraftingInput pInv, Level pLevel) {
-        ItemStack trim = ItemStack.EMPTY;
-        ItemStack dye  = ItemStack.EMPTY;
-        int filled = 0;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            filled++;
-            if (s.getItem() instanceof GlowTrimItem) {
-                if (!trim.isEmpty()) return false;
-                trim = s;
-            } else if (s.getItem() instanceof DyeItem) {
-                if (!dye.isEmpty()) return false;
-                dye = s;
-            } else {
-                return false;
-            }
-        }
-        return filled == 2 && !trim.isEmpty() && !dye.isEmpty()
-                && GlowTrimItem.getColors(trim).length < CustomGlint.MAX_COLORS_PER_LAYER;
+    protected boolean acceptsTrim(ItemStack stack) {
+        return stack.getItem() instanceof GlowTrimItem;
     }
 
     @Override
-    public ItemStack assemble(CraftingInput pInv, HolderLookup.Provider pRegistryAccess) {
-        ItemStack trim = ItemStack.EMPTY;
-        DyeItem dye = null;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (s.getItem() instanceof GlowTrimItem) trim = s;
-            else if (s.getItem() instanceof DyeItem d) dye = d;
-        }
-        if (trim.isEmpty() || dye == null) return ItemStack.EMPTY;
-        ItemStack result = trim.copy();
-        result.setCount(1);
-        int[] current = GlowTrimItem.getColors(result);
-        int[] next = new int[current.length + 1];
-        System.arraycopy(current, 0, next, 0, current.length);
-        next[current.length] = GlintTrimItem.DYE_COLORS[dye.getDyeColor().ordinal()];
-        GlowTrimItem.setColors(result, next);
-        return result;
+    protected int colorCount(ItemStack trim) {
+        return GlowTrimItem.getColors(trim).length;
+    }
+
+    // addColor also writes glowColors, which is what the preview draws from.
+    @Override
+    protected void addColor(ItemStack trim, int argb) {
+        GlowTrimItem.addColor(trim, argb);
     }
 
     @Override
-    public ItemStack getResultItem(HolderLookup.Provider pRegistryAccess) {
-        return TrimRecipes.exampleGlowTrim(0xFFFF0000);
-    }
-
-    @Override
-    public boolean isSpecial() { return true; }
-
-    @Override
-    public NonNullList<Ingredient> getIngredients() {
-        NonNullList<Ingredient> list = NonNullList.create();
-        list.add(Ingredient.of(TrimRecipes.exampleGlowTrim()));
-        list.add(TrimRecipes.anyDye());
-        return list;
-    }
-
-    @Override
-    public boolean canCraftInDimensions(int pWidth, int pHeight) {
-        return pWidth * pHeight >= 2;
+    protected ItemStack sampleTrim() {
+        return new ItemStack(ModItems.GLOW_TRIM.get());
     }
 
     @Override

@@ -11,12 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * S→C: the dedicated server's shared blueprint trims (the server's own {@code config/glint-and-glamour/trims/*.json}),
- * pushed to the client when a Glint Table opens. These are the admin-curated build targets every player can
- * import but only ops can delete; they are distinct from the player's personal client-side blueprints (which
- * live in the client's own config dir and never round-trip through the server). Sent as name → raw JSON so the
- * client reuses the same parser it uses for local files. The integrated (single-player) server never sends
- * this; there the client's local scan already covers the same directory.
+ * S→C: the server's shared blueprint trims, name to raw JSON, so the client reuses the parser it reads local files
+ * with. In single player the integrated server's pool is the client's own trims folder, so the Import lists treat a
+ * name in both as the personal file.
  */
 public record GlintServerBlueprintsSyncPacket(Map<String, String> blueprints) implements CustomPacketPayload {
 
@@ -29,7 +26,7 @@ public record GlintServerBlueprintsSyncPacket(Map<String, String> blueprints) im
                         buf.writeVarInt(pkt.blueprints.size());
                         for (Map.Entry<String, String> e : pkt.blueprints.entrySet()) {
                             buf.writeUtf(e.getKey());
-                            buf.writeUtf(e.getValue(), ServerBlueprints.MAX_JSON);
+                            buf.writeUtf(e.getValue(), ServerBlueprints.MAX_BLUEPRINT_BYTES);
                         }
                     },
                     buf -> {
@@ -39,7 +36,7 @@ public record GlintServerBlueprintsSyncPacket(Map<String, String> blueprints) im
                         Map<String, String> map = new LinkedHashMap<>();
                         for (int i = 0; i < count; i++) {
                             String name = buf.readUtf();
-                            String json = buf.readUtf(ServerBlueprints.MAX_JSON);
+                            String json = buf.readUtf(ServerBlueprints.MAX_BLUEPRINT_BYTES);
                             map.put(name, json);
                         }
                         return new GlintServerBlueprintsSyncPacket(map);
@@ -49,8 +46,21 @@ public record GlintServerBlueprintsSyncPacket(Map<String, String> blueprints) im
     /** Client-side mirror of the connected server's shared blueprints (name → raw JSON). Empty in single-player. */
     public static final Map<String, String> CLIENT_SERVER_BLUEPRINTS = new LinkedHashMap<>();
 
+    // Moves on every change to the mirror, for the Import lists to rebuild on. Client thread only.
+    private static int clientVersion;
+
+    public static int clientVersion() { return clientVersion; }
+
     /** Drops the mirror on disconnect so a later session can't read the previous server's blueprints. */
-    public static void clearClient() { CLIENT_SERVER_BLUEPRINTS.clear(); }
+    public static void clearClient() {
+        CLIENT_SERVER_BLUEPRINTS.clear();
+        clientVersion++;
+    }
+
+    /** Drop one entry ahead of the server's re-sync, for instant feedback on a delete. */
+    public static void forgetClient(String name) {
+        if (CLIENT_SERVER_BLUEPRINTS.remove(name) != null) clientVersion++;
+    }
 
     @Override
     public Type<? extends CustomPacketPayload> type() {
@@ -61,6 +71,7 @@ public record GlintServerBlueprintsSyncPacket(Map<String, String> blueprints) im
         ctx.enqueueWork(() -> {
             CLIENT_SERVER_BLUEPRINTS.clear();
             CLIENT_SERVER_BLUEPRINTS.putAll(pkt.blueprints);
+            clientVersion++;
         });
     }
 }

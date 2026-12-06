@@ -1,21 +1,13 @@
 package net.tunamods.customglint.module.recipe;
 
-import net.minecraft.core.HolderLookup;
-import net.minecraft.core.NonNullList;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
-import net.minecraft.world.item.crafting.CraftingInput;
-import net.minecraft.world.item.crafting.CustomRecipe;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
-import net.minecraft.world.level.Level;
-
 import net.tunamods.customglint.module.item.GlowTrimItem;
-import net.tunamods.customglint.module.item.ModItems;
 
-/** Two or more Glow Trims → single Glow Trim with merged colors (cap 8). Mirrors GlintTrimMergeRecipe. */
-public class GlowTrimMergeRecipe extends CustomRecipe {
+public class GlowTrimMergeRecipe extends AbstractTrimMergeRecipe {
     public static final SimpleCraftingRecipeSerializer<GlowTrimMergeRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlowTrimMergeRecipe::new);
 
@@ -24,50 +16,20 @@ public class GlowTrimMergeRecipe extends CustomRecipe {
     }
 
     @Override
-    public boolean matches(CraftingInput pInv, Level pLevel) {
-        int trimCount = 0;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (!(s.getItem() instanceof GlowTrimItem)) return false;
-            if (GlowTrimItem.getColors(s).length == 0) return false;
-            trimCount++;
-        }
-        return trimCount >= 2;
+    protected boolean accepts(ItemStack s) {
+        return s.getItem() instanceof GlowTrimItem && GlowTrimItem.getColors(s).length > 0;
     }
 
     @Override
-    public ItemStack assemble(CraftingInput pInv, HolderLookup.Provider pRegistryAccess) {
-        ItemStack result = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (result.isEmpty()) { result = s.copy(); continue; }
-            result = GlowTrimItem.mergeColors(result, s);
-        }
-        return result;
+    protected ItemStack merge(ItemStack into, ItemStack from) {
+        return GlowTrimItem.mergeColors(into, from);
     }
 
-    @Override
-    public ItemStack getResultItem(HolderLookup.Provider pRegistryAccess) {
-        return TrimRecipes.exampleGlowTrim(0xFFFF0000, 0xFF00AAFF);
-    }
+    @Override protected ItemStack sampleFirst() { return GlowTrimItem.example(0xFFFF0000); }
 
-    @Override
-    public boolean isSpecial() { return true; }
+    @Override protected ItemStack sampleSecond() { return GlowTrimItem.example(0xFF00AAFF); }
 
-    @Override
-    public NonNullList<Ingredient> getIngredients() {
-        NonNullList<Ingredient> list = NonNullList.create();
-        list.add(Ingredient.of(TrimRecipes.exampleGlowTrim(0xFFFF0000)));
-        list.add(Ingredient.of(TrimRecipes.exampleGlowTrim(0xFF00AAFF)));
-        return list;
-    }
-
-    @Override
-    public boolean canCraftInDimensions(int pWidth, int pHeight) {
-        return pWidth * pHeight >= 2;
-    }
+    @Override protected ItemStack sampleResult() { return GlowTrimItem.example(0xFFFF0000, 0xFF00AAFF); }
 
     @Override
     public RecipeSerializer<?> getSerializer() {

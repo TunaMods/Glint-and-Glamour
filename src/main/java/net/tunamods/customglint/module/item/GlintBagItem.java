@@ -37,7 +37,7 @@ import java.util.List;
 /**
  * A portable container that holds only Custom Glint items (trims, glow trims, tears, rainbow dye). Right-click
  * opens it; storable items are auto-picked into it while it sits in the inventory (see the pickup hook in
- * {@link net.tunamods.customglint.CustomGlintMod}). Contents live in the stack's {@code minecraft:container}
+ * {@code CustomGlintMod}). Contents live in the stack's {@code minecraft:container}
  * component via an item-handler capability (registered in {@code CustomGlintMod}), so they travel with the bag.
  */
 public class GlintBagItem extends Item {
@@ -103,6 +103,7 @@ public class GlintBagItem extends Item {
                 || item instanceof GlintTearItem
                 || item instanceof GlintLayerTearItem
                 || item instanceof GlintBlackTearItem
+                || item instanceof GlintMobTearItem
                 || item instanceof RainbowDyeItem;
     }
 
@@ -139,9 +140,7 @@ public class GlintBagItem extends Item {
             if (!level.isClientSide) {
                 boolean on = !isAutoCollect(stack);
                 setAutoCollect(stack, on);
-                player.displayClientMessage(Component.literal("Auto-collect: ").withStyle(ChatFormatting.GRAY)
-                        .append(Component.literal(on ? "ON" : "OFF")
-                                .withStyle(on ? ChatFormatting.GREEN : ChatFormatting.RED)), true);
+                player.displayClientMessage(autoCollectLine(on, ChatFormatting.GRAY), true);
             }
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
@@ -167,19 +166,24 @@ public class GlintBagItem extends Item {
         Inventory inv = player.getInventory();
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
-            if (s.isEmpty() || !isAutoCollectable(s)) continue; // glint loot only, never vacuums generic materials
+            if (s.isEmpty() || !isAutoCollectable(s)) continue;
             inv.items.set(i, ItemHandlerHelper.insertItemStacked(handler, s, false));
         }
     }
 
     @Override
-    public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
-        tooltip.add(Component.literal("Holds Glint Trims, Tears and Table materials").withStyle(ChatFormatting.GRAY));
-        boolean on = isAutoCollect(stack);
-        tooltip.add(Component.literal("Auto-collect: ").withStyle(ChatFormatting.DARK_GRAY)
-                .append(Component.literal(on ? "ON" : "OFF").withStyle(on ? ChatFormatting.GREEN : ChatFormatting.RED)));
-        tooltip.add(Component.literal("Shift-right-click to toggle auto-collect").withStyle(ChatFormatting.DARK_GRAY));
-        tooltip.add(Component.literal("Shift-right-click a Glint Table to unload into it").withStyle(ChatFormatting.DARK_GRAY));
+    public void appendHoverText(ItemStack stack, Item.TooltipContext level, List<Component> tooltip, TooltipFlag flag) {
+        tooltip.add(Component.translatable("item.customglint.glint_bag.desc").withStyle(ChatFormatting.GRAY));
+        tooltip.add(autoCollectLine(isAutoCollect(stack), ChatFormatting.DARK_GRAY));
+        tooltip.add(Component.translatable("item.customglint.glint_bag.toggle_hint").withStyle(ChatFormatting.DARK_GRAY));
+        tooltip.add(Component.translatable("item.customglint.glint_bag.unload_hint").withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    // "Auto-collect: ON" with the state green or red.
+    private static Component autoCollectLine(boolean on, ChatFormatting style) {
+        return Component.translatable("item.customglint.glint_bag.auto_collect",
+                Component.translatable(on ? "item.customglint.glint_bag.on" : "item.customglint.glint_bag.off")
+                        .withStyle(on ? ChatFormatting.GREEN : ChatFormatting.RED)).withStyle(style);
     }
 
     /** Item handler that reads from / writes back to the bag stack's {@code minecraft:container} component and

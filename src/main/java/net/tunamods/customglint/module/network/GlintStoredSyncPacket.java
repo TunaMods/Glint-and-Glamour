@@ -11,11 +11,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * S→C: the design names this player has "stored" in a Glint Table (the per-player set persisted via
- * the {@code stored_designs} attachment). Sent when a table menu opens and whenever a new design is
- * stored. The client mirror {@link #CLIENT_STORED} drives which trims show un-ghosted in the grid.
- */
 public record GlintStoredSyncPacket(List<String> designs) implements CustomPacketPayload {
 
     public static final Type<GlintStoredSyncPacket> TYPE =
@@ -35,7 +30,6 @@ public record GlintStoredSyncPacket(List<String> designs) implements CustomPacke
                     }
             );
 
-    /** Client-side mirror of the local player's stored design set. Read by the Glint Table screen. */
     public static final Set<String> CLIENT_STORED = new HashSet<>();
 
     /** Drops the mirror on disconnect so a later session can't briefly read the previous server's set. */

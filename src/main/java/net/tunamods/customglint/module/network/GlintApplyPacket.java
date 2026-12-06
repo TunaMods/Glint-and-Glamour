@@ -16,6 +16,10 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintWandItem;
+import net.tunamods.customglint.module.item.ModItemGlints;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * C→S: the wand editor applied or removed a custom glint. Carries the built layers plus the glow / custom-name
@@ -30,12 +34,21 @@ public class GlintApplyPacket implements CustomPacketPayload {
     public static final StreamCodec<FriendlyByteBuf, GlintApplyPacket> STREAM_CODEC =
             StreamCodec.of(GlintApplyPacket::encode, GlintApplyPacket::decode);
 
-    /** Cap on a wire-declared array size (colors / layers), shared by the layer helpers below. Well above any
-     *  real build, low enough that a crafted count can't drive a huge allocation. */
+    // Well above any real build, low enough that a crafted count can't drive a huge allocation.
     static final int MAX_WIRE_COUNT = 256;
+    static final int MAX_LAYERS = CustomGlint.MAX_LAYERS;
 
-    /** Layers kept from an editor-built glint: 8 is the wand and Glint Table maximum. */
-    static final int MAX_LAYERS = 8;
+    // Longest trim name, in characters: what the name boxes in the editor and the Glint Table accept, and
+    // what every packet carrying a name reads. A name off the wire becomes the stack's hover name, so the
+    // default 32767 let a modified client store a book's worth of text on an item.
+    public static final int MAX_NAME_LENGTH = 32;
+
+    // An item id or a design.
+    public static final int MAX_ID_LENGTH = 256;
+
+    // A trim name colour travels as (rgb << 8) | alpha.
+    public static int packNameColor(int rgb) { return (rgb << 8) | 0xFF; }
+    public static int nameRgb(int packed) { return (packed >>> 8) & 0xFFFFFF; }
 
     public final InteractionHand wandHand;
     public final boolean remove;
@@ -84,7 +97,10 @@ public class GlintApplyPacket implements CustomPacketPayload {
     }
 
     public static GlintApplyPacket decode(FriendlyByteBuf buf) {
-        InteractionHand hand = buf.readEnum(InteractionHand.class);
+        // Bounds-check the hand ordinal ourselves; readEnum() has none.
+        int handOrd = buf.readVarInt();
+        InteractionHand[] hands = InteractionHand.values();
+        InteractionHand hand = (handOrd >= 0 && handOrd < hands.length) ? hands[handOrd] : InteractionHand.MAIN_HAND;
         boolean remove = buf.readBoolean();
         if (remove) {
             boolean wandOnly = buf.readBoolean();
@@ -93,7 +109,7 @@ public class GlintApplyPacket implements CustomPacketPayload {
         // readLayers/readGlowAndName reject a bad count and drain the sender's bytes, so the trailing
         // fields below stay aligned. An empty colour array is still valid.
         CustomGlint.Layer[] layers = readLayers(buf, MAX_LAYERS);
-        String itemId = buf.readUtf();
+        String itemId = buf.readUtf(MAX_ID_LENGTH);
         GlowName gn = readGlowAndName(buf);
         boolean wandOnly = buf.readBoolean();
         return new GlintApplyPacket(hand, false, layers, itemId, gn.glowing(), gn.glowColors(), gn.name(), gn.nameColor(), wandOnly);
@@ -128,7 +144,7 @@ public class GlintApplyPacket implements CustomPacketPayload {
     static GlowName readGlowAndName(FriendlyByteBuf buf) {
         boolean glowing = buf.readBoolean();
         int[] glowColors = readCappedColors(buf);
-        String name = buf.readUtf();
+        String name = buf.readUtf(MAX_NAME_LENGTH);
         int nameColor = buf.readInt();
         return new GlowName(glowing, glowColors, name, nameColor);
     }
@@ -158,24 +174,26 @@ public class GlintApplyPacket implements CustomPacketPayload {
         int sent = buf.readVarInt();
         if (sent < 0 || sent > MAX_WIRE_COUNT) throw new DecoderException("Bad layer count: " + sent);
         int keep = Math.max(0, Math.min(sent, cap));
-        CustomGlint.Layer[] layers = new CustomGlint.Layer[keep];
+        List<CustomGlint.Layer> layers = new ArrayList<>(keep);
         for (int i = 0; i < sent; i++) {
-            String design = buf.readUtf();
+            String design = buf.readUtf(MAX_ID_LENGTH);
             int[] colors = readCappedColors(buf);
             float speed = buf.readFloat();
-            if (speed <= 0) speed = 1.0f;
             boolean interp = buf.readBoolean();
             float scale = buf.readFloat();
             boolean simultaneous = buf.readBoolean();
             int scrollDir = buf.readVarInt();
             float scrollOffset = buf.readFloat();
             int seed = buf.readInt();
-            if (i >= keep) continue; // drained for alignment; not stored
+            if (layers.size() >= keep) continue; // drained for alignment; not stored
             ResourceLocation designRl = ResourceLocation.tryParse(design);
-            if (designRl == null) designRl = CustomGlint.VANILLA;
-            layers[i] = new CustomGlint.Layer(designRl, colors, speed, interp, scale, simultaneous, scrollDir, scrollOffset, seed);
+            // A design with no colors only reads back for chromatic. Any other would make the whole glint
+            // unreadable once written: has() true, read() null, and the materials already spent.
+            if (designRl == null || (colors.length == 0 && !CustomGlint.isChromatic(designRl))) continue;
+            layers.add(new CustomGlint.Layer(designRl, colors, speed, interp, scale, simultaneous, scrollDir,
+                    scrollOffset, seed).sanitized());
         }
-        return layers;
+        return layers.toArray(new CustomGlint.Layer[0]);
     }
 
     public static void handle(GlintApplyPacket pkt, IPayloadContext ctx) {
@@ -184,40 +202,43 @@ public class GlintApplyPacket implements CustomPacketPayload {
             InteractionHand otherHand = pkt.wandHand == InteractionHand.MAIN_HAND
                     ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             ItemStack wand = player.getItemInHand(pkt.wandHand);
-            boolean wandIsWand = !wand.isEmpty() && wand.getItem() instanceof GlintWandItem;
+            // The editor only opens from a wand in that hand. Without it a modified client could glint any held
+            // item for free, past the Glint Table's material cost.
+            if (wand.isEmpty() || !(wand.getItem() instanceof GlintWandItem)) return;
             // Roll a stable oil-slick seed into any unseeded chromatic layer ONCE here, so the applied item
             // (and the wand copy) share the same pattern; the editor sends unseeded layers.
             CustomGlint.Layer[] seeded = CustomGlint.ensureChromaticSeeds(pkt.layers);
             if (pkt.remove) {
                 if (!pkt.wandOnly) {
                     ItemStack target = player.getItemInHand(otherHand);
-                    if (!target.isEmpty()) CustomGlint.remove(target);
+                    if (!target.isEmpty() && !ModItemGlints.keepsOwnLook(target)) CustomGlint.remove(target);
                 }
-                if (wandIsWand) CustomGlint.remove(wand);
+                CustomGlint.remove(wand);
             } else if (pkt.itemId.isEmpty()) {
                 if (!pkt.wandOnly) {
                     ItemStack target = player.getItemInHand(otherHand);
-                    if (!target.isEmpty()) applyAll(pkt, target, seeded);
+                    if (!target.isEmpty() && !ModItemGlints.keepsOwnLook(target)) applyAll(pkt, target, seeded);
                 }
-                if (wandIsWand) applyAll(pkt, wand, seeded);
+                applyAll(pkt, wand, seeded);
             } else {
-                // Item-grant path: only honored when the player actually holds the wand that opens
-                // the editor. Without this gate any client could request the server spawn arbitrary
-                // items into their inventory.
-                if (!wandIsWand && !player.hasPermissions(2)) return;
+                // Give-item path: the sender must also be someone who could have had the item anyway. The id comes
+                // off the wire and names any item in the game; the wand is handed to survival players as a glint
+                // editor, not as a creative inventory.
+                if (!player.getAbilities().instabuild && !player.hasPermissions(2)) return;
                 ResourceLocation itemRl = ResourceLocation.tryParse(pkt.itemId);
                 if (itemRl == null) return;
                 Item item = BuiltInRegistries.ITEM.getOptional(itemRl).orElse(null);
                 if (item == null) return;
+                // An item that keeps its own look is handed over as it comes, its own glint and all.
                 ItemStack given = new ItemStack(item);
-                applyAll(pkt, given, seeded);
+                if (ModItemGlints.keepsOwnLook(given)) given = item.getDefaultInstance();
+                else applyAll(pkt, given, seeded);
                 player.addItem(given);
-                if (wandIsWand) applyAll(pkt, wand, seeded);
+                applyAll(pkt, wand, seeded);
             }
         });
     }
 
-    /** Write layers + glow + custom name onto one stack (the wand copy and the target share this). */
     private static void applyAll(GlintApplyPacket pkt, ItemStack stack, CustomGlint.Layer[] seeded) {
         CustomGlint.write(stack, seeded);
         applyGlow(pkt, stack);
@@ -235,7 +256,7 @@ public class GlintApplyPacket implements CustomPacketPayload {
     static void applyCustomName(ItemStack stack, String name, int packedColor) {
         if (name.isEmpty()) return;
         Component displayName = Component.literal(name)
-                .withStyle(s -> s.withColor(TextColor.fromRgb((packedColor >>> 8) & 0xFFFFFF)));
+                .withStyle(s -> s.withColor(TextColor.fromRgb(nameRgb(packedColor))));
         stack.set(DataComponents.CUSTOM_NAME, displayName);
     }
 }

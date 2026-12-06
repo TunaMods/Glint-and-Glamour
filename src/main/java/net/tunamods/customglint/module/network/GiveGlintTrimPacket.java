@@ -65,7 +65,7 @@ public class GiveGlintTrimPacket implements CustomPacketPayload {
 
             // trimNameColor is packed RGBA; drop the low alpha byte to the 0xRRGGBB TextColor expects.
             player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
-                    (pkt.trimNameColor >>> 8) & 0xFFFFFF));
+                    GlintApplyPacket.nameRgb(pkt.trimNameColor)));
         });
     }
 }

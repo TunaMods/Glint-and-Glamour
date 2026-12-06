@@ -51,7 +51,7 @@ public record GlintPrintPacket(String design, float speed, float scale, int opac
                 for (int[] shard : pkt.glowShardDyes) buf.writeVarIntArray(shard);
             },
             buf -> new GlintPrintPacket(buf.readUtf(), buf.readFloat(), buf.readFloat(), buf.readVarInt(),
-                    buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean(),
+                    buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH), buf.readBoolean(),
                     buf.readVarInt(), buf.readFloat(), buf.readBoolean(),
                     buf.readInt(), readShardDyes(buf),
                     GlintApplyPacket.readLayers(buf, MAX_EXTRA_LAYERS),
