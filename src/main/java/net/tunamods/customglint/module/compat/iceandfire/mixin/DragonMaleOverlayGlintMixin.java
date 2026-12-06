@@ -32,7 +32,7 @@ public class DragonMaleOverlayGlintMixin {
             require = 0)
     private VertexConsumer cg_unwrapMaleOverlay(MultiBufferSource src, RenderType rt,
             Operation<VertexConsumer> original) {
-        if (CustomGlintRenderer.isShaderPackActive()) src = EntityGlintRender.unwrap(src);
+        if (CustomGlintRenderer.irisOverridesShaders()) src = EntityGlintRender.unwrap(src);
         return original.call(src, rt);
     }
 }

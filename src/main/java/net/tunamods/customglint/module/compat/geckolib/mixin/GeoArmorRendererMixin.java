@@ -7,7 +7,8 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.module.compat.geckolib.client.GeckoArmorGlint;
+import net.minecraft.world.entity.LivingEntity;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -67,23 +68,29 @@ public class GeoArmorRendererMixin {
     private void cg_captureStack(Entity entity, ItemStack stack, EquipmentSlot slot, HumanoidModel baseModel,
             MultiBufferSource bufferSource, float red, float green, float blue, float partialTick, float packedLight,
             CallbackInfo ci) {
-        GeckoArmorGlint.stash(entity, stack);
+        WornGlintTee.GECKOLIB.arm(entity instanceof LivingEntity living ? living : null, stack);
     }
+
+    // actuallyRender's RenderType, which the wrap below traces the silhouette against.
+    private static final ThreadLocal<RenderType> CG_ARMOR_TYPE = new ThreadLocal<>();
 
     @ModifyVariable(method = ACTUALLY_RENDER, at = @At("HEAD"), argsOnly = true, ordinal = 0,
             require = 0, remap = false)
     private RenderType cg_stashArmorTexture(RenderType renderType) {
-        return GeckoArmorGlint.stashTexture(renderType);
+        CG_ARMOR_TYPE.set(renderType);
+        return renderType;
     }
 
     @ModifyVariable(method = ACTUALLY_RENDER, at = @At("HEAD"), argsOnly = true, ordinal = 0,
             require = 0, remap = false)
     private VertexConsumer cg_wrapGlintBuffer(VertexConsumer buffer) {
-        return GeckoArmorGlint.wrapGlint(buffer);
+        RenderType rt = CG_ARMOR_TYPE.get();
+        return rt == null ? buffer : WornGlintTee.GECKOLIB.wrap(buffer, rt);
     }
 
     @Inject(method = ACTUALLY_RENDER, at = @At("RETURN"), require = 0, remap = false)
     private void cg_flushArmorGlow(CallbackInfo ci) {
-        GeckoArmorGlint.flush();
+        CG_ARMOR_TYPE.set(null);
+        WornGlintTee.GECKOLIB.flush(false);
     }
 }

@@ -8,6 +8,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.module.compat.epicknights.EpicKnightsGlintRT;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,8 +30,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Uses {@code EpicKnightsGlintRT#applyDecorationGlint} rather than {@code CustomGlintRenderer.forArmorGlint}: a
  * plain EQUAL armor glint leaves the decoration glint invisible (EK's decoration pass writes depth that doesn't
  * match), and an unmasked LEQUAL bleeds through the decoration's transparent texels. applyDecorationGlint clips
- * the glint to the decoration's opaque texels instead: per-fragment off pack, via a depth self-mask under a
- * shader pack.
+ * the glint to the decoration's opaque texels instead: per-fragment off pack, through the post-Iris overlay under
+ * a shader pack.
  */
 @Pseudo
 @Mixin(targets = "com.magistuarmory.client.render.entity.layer.ArmorDecorationLayer", remap = false)
@@ -48,16 +49,17 @@ public class ArmorDecorationLayerMixin {
             EquipmentSlot slot, int light, CallbackInfo ci) {
         CG_STACK.set(entity.getItemBySlot(slot));
         CG_ENTITY.set(entity);
-        CG_LAST_PARTS.remove();
+        CG_LAST_PARTS.set(null);
     }
 
     @Inject(method = "renderPiece(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/EquipmentSlot;I)V",
             at = @At("RETURN"), require = 0)
     private void cg_clearStack(PoseStack pose, MultiBufferSource buf, LivingEntity entity,
             EquipmentSlot slot, int light, CallbackInfo ci) {
-        CG_STACK.remove();
-        CG_ENTITY.remove();
-        CG_LAST_PARTS.remove();
+        // Set to null, not removed: a set after a remove makes a new thread-local entry, every piece every frame.
+        CG_STACK.set(null);
+        CG_ENTITY.set(null);
+        CG_LAST_PARTS.set(null);
     }
 
     /**
@@ -85,15 +87,20 @@ public class ArmorDecorationLayerMixin {
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         boolean glowing = CustomGlint.hasGlowEffect(stack);
         if (glint == null && !glowing) return;
-        // Capture the glow-outline silhouette for the decoration (no generic tee reaches EK's
-        // ModelPart-based draw); runs for a glow-only decoration too, not just glinted ones.
-        LivingEntity entity = CG_ENTITY.get();
-        if (glowing && entity != null) {
-            EpicKnightsGlintRT.captureDecorationOutline(entity, pose, light, parts, texture,
-                    CustomGlintRenderer.resolveGlowColor(stack));
-        }
-        if (glint != null) {
-            EpicKnightsGlintRT.applyDecorationGlint(entity, pose, buffer, light, overlay, parts, texture, glint);
+        long started = GlintProfiler.begin();
+        try {
+            // Capture the glow-outline silhouette for the decoration (no generic tee reaches EK's
+            // ModelPart-based draw); runs for a glow-only decoration too, not just glinted ones.
+            LivingEntity entity = CG_ENTITY.get();
+            if (glowing && entity != null) {
+                EpicKnightsGlintRT.captureDecorationOutline(entity, pose, light, parts, texture,
+                        CustomGlintRenderer.resolveGlowColor(stack));
+            }
+            if (glint != null) {
+                EpicKnightsGlintRT.applyDecorationGlint(entity, pose, buffer, light, overlay, parts, texture, glint);
+            }
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_EPICKNIGHTS, started);
         }
     }
 }

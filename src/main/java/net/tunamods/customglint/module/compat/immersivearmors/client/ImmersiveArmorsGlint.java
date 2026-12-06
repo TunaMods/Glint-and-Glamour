@@ -9,8 +9,10 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
@@ -18,6 +20,7 @@ import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,13 +47,14 @@ public final class ImmersiveArmorsGlint {
     private static final ThreadLocal<LivingEntity> CURRENT_ENTITY = new ThreadLocal<>();
     private static final ThreadLocal<Object> CURRENT_PIECE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> CURRENT_NO_OFFSET = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> CURRENT_TRANSLUCENT = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     /** HEAD of {@code Piece.render}: record the piece being drawn so the {@code renderParts} wrap can fan
      *  its glint, and RETURN can queue its glow ring. Only arms when the stack has glint or glow. */
     public static void begin(Object piece, LivingEntity entity, ItemStack stack) {
-        CURRENT_STACK.remove();
-        CURRENT_ENTITY.remove();
-        CURRENT_PIECE.remove();
+        CURRENT_STACK.set(null);
+        CURRENT_ENTITY.set(null);
+        CURRENT_PIECE.set(null);
         if (stack == null || stack.isEmpty()) return;
         if (CustomGlint.readForRender(stack) == null && !CustomGlint.hasGlowEffect(stack)) return;
         CURRENT_STACK.set(stack);
@@ -58,7 +62,9 @@ public final class ImmersiveArmorsGlint {
         CURRENT_PIECE.set(piece);
         // Match IA's per-piece depth offset: translucent (entityTranslucent) and IA-glowing (beaconBeam)
         // pieces draw with NO polygon offset, plain pieces with armorCutoutNoCull (VIEW_OFFSET_Z_LAYERING).
-        CURRENT_NO_OFFSET.set(readBool(piece, "isTranslucent") || readBool(piece, "isGlowing"));
+        boolean translucent = readBool(piece, "isTranslucent");
+        CURRENT_TRANSLUCENT.set(translucent);
+        CURRENT_NO_OFFSET.set(translucent || readBool(piece, "isGlowing"));
     }
 
     /** For the wrap on {@code EntityModel.renderToBuffer} inside {@code renderParts}: the buffer to draw the
@@ -67,38 +73,41 @@ public final class ImmersiveArmorsGlint {
         ItemStack stack = CURRENT_STACK.get();
         CustomGlint.Data glint = stack == null ? null : CustomGlint.readForRender(stack);
         if (glint == null) return base;
+        long started = GlintProfiler.begin();
+        try {
+            return fan(base, glint);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_IMMERSIVE_ARMORS, started);
+        }
+    }
+
+    private static VertexConsumer fan(VertexConsumer base, CustomGlint.Data glint) {
         boolean noOffset = CURRENT_NO_OFFSET.get();
+        // The slime set's entityTranslucent under a pack is deferred and re-sorted there, so an opaque EQUAL glint
+        // flushed before the piece and vanished. TRIED: the slime shell's variant (forEntityGlintTranslucent), whose
+        // LEQUAL passed through the layers' empty texels and put the glint on the wearer's skin; see
+        // forWornTranslucentGlint.
+        boolean translucent = CURRENT_TRANSLUCENT.get() && CustomGlintRenderer.irisOverridesShaders();
         MultiBufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
         CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
         List<VertexConsumer> list = new ArrayList<>();
         list.add(base);
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
             if (CustomGlint.isChromatic(layers[layerIdx])) {
                 // Under a pack chromatic is captured for the post-Iris overlay (see finish), not in-phase.
-                if (!CustomGlintRenderer.isShaderPackActive()) {
+                if (!CustomGlintRenderer.irisOverridesShaders()) {
                     RenderType crt = noOffset
                             ? CustomGlintRenderer.forChromaticEntityGlint(glint, layerIdx)
                             : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(bufferSource.getBuffer(crt));
+                    if (crt != null) list.add(CustomGlintRenderer.glintBuffer(bufferSource, crt));
                 }
                 continue;
             }
-            int[] colors = layers[layerIdx].colors().length == 0
-                    ? CustomGlintRenderer.WHITE_COLOR : layers[layerIdx].colors();
-            if (layers[layerIdx].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    packColor(buf, colors[i]);
-                    RenderType rt = glintRt(glint, layerIdx, buf, i, noOffset);
-                    if (rt != null) list.add(bufferSource.getBuffer(rt));
-                }
-            } else {
-                packColor(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
-                RenderType rt = glintRt(glint, layerIdx, buf, 0, noOffset);
-                if (rt != null) list.add(bufferSource.getBuffer(rt));
-            }
+            CustomGlintRenderer.fanLayerBuffers(list, bufferSource, glint, layerIdx,
+                    (l, c, i) -> glintRt(glint, l, c, i, noOffset, translucent));
         }
-        return list.size() == 1 ? base : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+        VertexConsumer combined = CustomGlintRenderer.combine(list);
+        return combined != null ? combined : base;
     }
 
     /** The 1.9.0 form, kept for mods that call it: draws {@code model} into {@link #fanGlint(VertexConsumer)}'s
@@ -113,11 +122,20 @@ public final class ImmersiveArmorsGlint {
         ItemStack stack = CURRENT_STACK.get();
         LivingEntity entity = CURRENT_ENTITY.get();
         Object piece = CURRENT_PIECE.get();
-        CURRENT_STACK.remove();
-        CURRENT_ENTITY.remove();
-        CURRENT_PIECE.remove();
+        CURRENT_STACK.set(null);
+        CURRENT_ENTITY.set(null);
+        CURRENT_PIECE.set(null);
         if (stack == null || entity == null || piece == null) return;
         if (!EntityGlintRender.needsArmorCapture(stack)) return;
+        long started = GlintProfiler.begin();
+        try {
+            capture(pose, light, stack, entity, piece);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_IMMERSIVE_ARMORS, started);
+        }
+    }
+
+    private static void capture(PoseStack pose, int light, ItemStack stack, LivingEntity entity, Object piece) {
         Model model = MODEL_ACCESS.computeIfAbsent(piece.getClass(), ImmersiveArmorsGlint::buildAccess).get(piece);
         if (model == null) return;
         ResourceLocation tex = resolveTexture(piece, stack);
@@ -127,7 +145,7 @@ public final class ImmersiveArmorsGlint {
                     CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR, 0);
         }
         // Under a pack the in-phase chromatic is hijacked; re-render the piece into the post-Iris overlay.
-        if (CustomGlintRenderer.isShaderPackActive()) {
+        if (CustomGlintRenderer.irisOverridesShaders()) {
             CustomGlint.Data glint = CustomGlint.readForRender(stack);
             if (glint != null) {
                 CustomGlint.Layer[] cls = glint.layers();
@@ -140,23 +158,15 @@ public final class ImmersiveArmorsGlint {
         }
     }
 
-    private static void packColor(float[] buf, int color) {
-        float a = ((color >> 24) & 0xFF) / 255.0f;
-        buf[0] = ((color >> 16) & 0xFF) / 255.0f * a;
-        buf[1] = ((color >>  8) & 0xFF) / 255.0f * a;
-        buf[2] = ( color        & 0xFF) / 255.0f * a;
-        buf[3] = 1.0f;
-    }
-
     /** EQUAL-depth glint RT matching the piece's polygon offset: NO_LAYERING (horse/entity factory) for
      *  translucent / IA-glowing pieces, VIEW_OFFSET_Z_LAYERING (armor factory) for plain armorCutoutNoCull. */
-    private static RenderType glintRt(CustomGlint.Data glint, int layerIdx, float[] buf, int colorIdx, boolean noOffset) {
+    private static RenderType glintRt(CustomGlint.Data glint, int layerIdx, float[] buf, int colorIdx, boolean noOffset,
+            boolean translucent) {
+        if (translucent) return CustomGlintRenderer.forWornTranslucentGlint(glint, layerIdx, buf, colorIdx);
         return noOffset
                 ? CustomGlintRenderer.forHorseArmorGlint(glint, layerIdx, buf, colorIdx)
                 : CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, colorIdx);
     }
-
-    // ── Reflection into IA members (cached; no compile/runtime dep on Immersive Armors) ──────────────
 
     /** How to recover the drawn {@link Model} from a concrete piece class: a {@code getModel()} method
      *  (LayerPiece) or a {@code model} field (ModelPiece). {@code NONE} marks classes we can't read. */
@@ -168,7 +178,7 @@ public final class ImmersiveArmorsGlint {
 
         Model get(Object piece) {
             try {
-                Object m = method != null ? method.invoke(piece) : field != null ? field.get(piece) : null;
+                Object m = method != null ? method.invoke(piece, NO_ARGS) : field != null ? field.get(piece) : null;
                 return m instanceof Model ? (Model) m : null;
             } catch (ReflectiveOperationException e) {
                 return null;
@@ -177,6 +187,10 @@ public final class ImmersiveArmorsGlint {
     }
 
     private static final Map<Class<?>, ModelAccess> MODEL_ACCESS = new ConcurrentHashMap<>();
+    // Method.invoke's varargs, made once: a bare invoke(piece) builds an empty array on every call, per piece per
+    // frame. TEXTURE_ARGS is filled per call; render thread only, and invoke doesn't keep it.
+    private static final Object[] NO_ARGS = new Object[0];
+    private static final Object[] TEXTURE_ARGS = { null, Boolean.FALSE };
     private static volatile boolean textureLookupTried = false;
     private static Method textureMethod;
     /** Sentinel for "this piece class has no such getter", so a failed lookup caches a miss instead of
@@ -196,7 +210,7 @@ public final class ImmersiveArmorsGlint {
         }
         if (m == NO_METHOD) return false;
         try {
-            return Boolean.TRUE.equals(m.invoke(piece));
+            return Boolean.TRUE.equals(m.invoke(piece, NO_ARGS));
         } catch (ReflectiveOperationException e) {
             return false;
         }
@@ -258,10 +272,22 @@ public final class ImmersiveArmorsGlint {
             }
             if (m == null) return null;
         }
+        Item item = stack.getItem();
+        Map<Item, ResourceLocation> known = TEXTURES.computeIfAbsent(piece, p -> new IdentityHashMap<>());
+        ResourceLocation tex = known.get(item);
+        if (tex != null) return tex;
         try {
-            return (ResourceLocation) m.invoke(piece, stack.getItem(), Boolean.FALSE);
+            TEXTURE_ARGS[0] = item;
+            tex = (ResourceLocation) m.invoke(piece, TEXTURE_ARGS);
         } catch (ReflectiveOperationException | ClassCastException e) {
             return null;
         }
+        if (tex != null) known.put(item, tex);
+        return tex;
     }
+
+    // Piece.getTexture joins the material's name and the piece's texture name into a string and looks that up, on
+    // every call (per piece per frame, JFR). Both names are set in constructors (javap, 1.7.7), so the answer for a
+    // piece and an item never changes. Render thread only.
+    private static final Map<Object, Map<Item, ResourceLocation>> TEXTURES = new IdentityHashMap<>();
 }

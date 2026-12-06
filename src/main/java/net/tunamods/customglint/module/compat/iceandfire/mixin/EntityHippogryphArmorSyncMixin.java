@@ -16,8 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * but Community Edition dropped that method and exposes no {@code containerChanged} hook on
  * HippogryphEntity, so we sync from {@code tick()} RETURN with change detection instead: read the
  * armor at slot 2 and broadcast only when it differs from the last value sent for this entity id.
- * New trackers are covered separately by {@link net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat}
- * onStartTracking, so a no-change tick is just a cheap early-return.
+ * New trackers are covered separately by {@code IceAndFireCompat.onStartTracking}, so a no-change tick is just a cheap early-return.
  */
 @Pseudo
 @Mixin(targets = "com.iafenvoy.iceandfire.entity.HippogryphEntity", remap = false)

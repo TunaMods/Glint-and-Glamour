@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.tunamods.customglint.module.compat.mekanism.client.MekanismArmorGlint;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Wraps {@code ItemRenderer.getFoilBufferDirect} at RETURN so a Mekanism special armor's mesh also feeds
- * our glint render types. The wrap only fires while {@link MekanismArmorGlint#isArmed()} (inside an
+ * our glint render types. The wrap only fires while {@link WornGlintTee#isArmed()} (inside an
  * {@code ICustomArmor.render}, armed by {@code MekanismArmorGlintMixin}), so vanilla and every other
  * caller of this method are untouched.
  *
@@ -30,7 +30,7 @@ public class FoilBufferMixin {
     )
     private static void cg_mekaArmorGlint(MultiBufferSource buffer, RenderType renderType,
             boolean noEntity, boolean withGlint, CallbackInfoReturnable<VertexConsumer> cir) {
-        if (!MekanismArmorGlint.isArmed()) return;
-        cir.setReturnValue(MekanismArmorGlint.wrap(cir.getReturnValue(), renderType));
+        if (!WornGlintTee.MEKANISM.isArmed()) return;
+        cir.setReturnValue(WornGlintTee.MEKANISM.wrap(cir.getReturnValue(), renderType));
     }
 }

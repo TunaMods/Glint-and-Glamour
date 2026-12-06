@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "net.tunamods.customglint.module.compat.artifacts.mixin",
   "compatibilityLevel": "JAVA_21",
+  "plugin": "net.tunamods.customglint.module.compat.CompatMixinPlugin",
   "client": [
     "ArtifactGlintMixin",
     "FoilBufferMixin"

@@ -9,8 +9,8 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.client.ClientHooks;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
@@ -58,38 +58,31 @@ public final class EpicFightArmorGlint {
     // renderArmor RETURN flush (which queues it once the mesh walk has populated it). Null = nothing to queue.
     private static final ThreadLocal<PendingGlow> PENDING = new ThreadLocal<>();
 
-    private static final class PendingGlow {
-        final EntityGlintRender.CapturingModelConsumer cap;
-        final ResourceLocation tex;
-        final int color;
-        final int key;
-        PendingGlow(EntityGlintRender.CapturingModelConsumer cap, ResourceLocation tex, int color, int key) {
-            this.cap = cap; this.tex = tex; this.color = color; this.key = key;
-        }
-    }
+    private record PendingGlow(EntityGlintRender.CapturingModelConsumer cap, ResourceLocation tex, int color, int key) {}
 
     // The chromatic silhouette recorder for the current piece, held from the wrap to the renderArmor RETURN
     // (shader-pack path only). The captured triangle mesh is queued once per chromatic layer for the overlay.
     private static final ThreadLocal<PendingChroma> PENDING_CHROMA = new ThreadLocal<>();
 
-    private static final class PendingChroma {
-        final EntityGlintRender.CapturingModelConsumer cap;
-        final ResourceLocation tex;
-        final CustomGlint.Data glint;
-        final int[] layerIdxs;
-        PendingChroma(EntityGlintRender.CapturingModelConsumer cap, ResourceLocation tex,
-                      CustomGlint.Data glint, int[] layerIdxs) {
-            this.cap = cap; this.tex = tex; this.glint = glint; this.layerIdxs = layerIdxs;
-        }
-    }
+    private record PendingChroma(EntityGlintRender.CapturingModelConsumer cap, ResourceLocation tex,
+                                 CustomGlint.Data glint) {}
 
-    /** {@code getArmorModel} HEAD: remember this piece's wearer/stack/slot and clear the once-per-piece guard. */
     public static void beginPiece(LivingEntity entity, ItemStack stack, EquipmentSlot slot) {
         Ctx c = CTX.get();
         c.entity = entity;
         c.stack = stack;
         c.slot = slot;
         c.drawn = false;
+    }
+
+    /** Leaving a world: the context would otherwise keep the last wearer, and through it the whole client level. */
+    public static void clear() {
+        Ctx c = CTX.get();
+        c.entity = null;
+        c.stack = null;
+        c.slot = null;
+        PENDING.set(null);
+        PENDING_CHROMA.set(null);
     }
 
     /** {@code renderArmor} {@code @ModifyVariable}: wrap the buffer source so the armor mesh walk also feeds
@@ -110,47 +103,38 @@ public final class EpicFightArmorGlint {
     /** {@code renderArmor} RETURN: queue the glow silhouette + any deferred chromatic slick captured during
      *  the mesh walk (once per piece). */
     public static void flushGlow() {
+        long started = GlintProfiler.begin();
+        try {
+            flushPending();
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_EPICFIGHT, started);
+        }
+    }
+
+    private static void flushPending() {
         PendingGlow p = PENDING.get();
         if (p != null) {
-            PENDING.remove();
-            if (p.cap.count > 0) {
+            PENDING.set(null);
+            if (p.cap().count > 0) {
                 // All of one wearer's armor + its body share the entity's glow id, so the figure composes as
                 // ONE ring. The armor draw is triangulated, so the recorded vertices are a triangle list.
-                GlowOutlineRenderer.queueModelOutlineTriangles(p.cap.data, p.cap.count, p.tex,
-                        p.color, p.key, GlowOutlineRenderer.CAT_ARMOR, 0);
+                GlowOutlineRenderer.queueModelOutlineTriangles(p.cap().data, p.cap().count, p.tex(),
+                        p.color(), p.key(), GlowOutlineRenderer.CAT_ARMOR, 0);
             }
         }
         PendingChroma pc = PENDING_CHROMA.get();
         if (pc != null) {
-            PENDING_CHROMA.remove();
-            if (pc.cap.count > 0) {
+            PENDING_CHROMA.set(null);
+            if (pc.cap().count > 0) {
                 // Same captured triangle mesh, queued per chromatic layer (each layer = its own seed/palette).
-                for (int layerIdx : pc.layerIdxs) {
-                    GlowOutlineRenderer.queueChromaticModel(pc.cap.data, pc.cap.count, pc.tex,
-                            pc.glint, layerIdx, true);
+                CustomGlint.Layer[] layers = pc.glint().layers();
+                for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+                    if (!CustomGlint.isChromatic(layers[layerIdx])) continue;
+                    GlowOutlineRenderer.queueChromaticModel(pc.cap().data, pc.cap().count, pc.tex(),
+                            pc.glint(), layerIdx, true);
                 }
             }
         }
-    }
-
-    /** The base armor-layer texture (layer 0 defines the full shape), through the Forge hook so modded armor
-     *  textures resolve. Drives the silhouette's alpha discard. Mirrors the core {@code HumanoidArmorLayerMixin}. */
-    private static ResourceLocation armorTexture(LivingEntity entity, ItemStack stack, EquipmentSlot slot) {
-        if (!(stack.getItem() instanceof ArmorItem armorItem)) return null;
-        var layers = armorItem.getMaterial().value().layers();
-        if (layers.isEmpty()) return null;
-        boolean inner = slot == EquipmentSlot.LEGS; // matches HumanoidArmorLayer.usesInnerModel
-        return ClientHooks.getArmorTexture(entity, stack, layers.get(0), inner, slot);
-    }
-
-    /** Unpack an ARGB colour into the shader-colour buffer, RGB premultiplied by alpha (the glint RTs
-     *  drive alpha through the transparency state, so slot 3 stays 1.0). */
-    private static void packColor(float[] buf, int color) {
-        float a = ((color >> 24) & 0xFF) / 255.0f;
-        buf[0] = ((color >> 16) & 0xFF) / 255.0f * a;
-        buf[1] = ((color >>  8) & 0xFF) / 255.0f * a;
-        buf[2] = ( color        & 0xFF) / 255.0f * a;
-        buf[3] = 1.0f;
     }
 
     /**
@@ -176,35 +160,40 @@ public final class EpicFightArmorGlint {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
+            // renderArmor draws only the armor mesh, so the first request is the armor.
             if (handled) return delegate.getBuffer(rt);
-            // Epic Fight's renderArmor draws only the armor mesh; its RT carries the armor texture. Only the
-            // armor draw has a texture, so forward every other buffer request untouched.
-            if (GlowOutlineRenderer.resolveRenderTypeTexture(rt) == null) return delegate.getBuffer(rt);
             handled = true;
             ctx.drawn = true;
+            long started = GlintProfiler.begin();
+            try {
+                return fan(rt);
+            } finally {
+                GlintProfiler.end(GlintProfiler.Stat.COMPAT_EPICFIGHT, started);
+            }
+        }
 
+        private VertexConsumer fan(RenderType rt) {
             List<VertexConsumer> list = new ArrayList<>();
             // Acquire the glint (fixed) buffers BEFORE the base, matching GlintWrappingBufferSource: requesting
             // the base first could switch a non-fixed RT's lastState and end its batch prematurely.
-            List<Integer> chromaPackLayers = new ArrayList<>();
-            if (glint != null) buildGlintConsumers(list, chromaPackLayers);
+            boolean pack = CustomGlintRenderer.irisOverridesShaders();
+            if (glint != null) buildGlintConsumers(list, pack);
 
             // Chromatic under a shader pack: capture the mesh once into a recorder and queue it per chromatic
             // layer at RETURN for the post-Iris overlay drain (the in-phase triangle chromatic RT is hijacked).
-            if (!chromaPackLayers.isEmpty()) {
-                ResourceLocation tex = armorTexture(ctx.entity, ctx.stack, ctx.slot);
+            if (pack && glint != null && EntityGlintRender.hasChromaticLayer(glint)) {
+                ResourceLocation tex = EntityGlintRender.armorTexture(ctx.entity, ctx.stack, ctx.slot);
                 if (tex != null) {
-                    EntityGlintRender.CapturingModelConsumer cap = new EntityGlintRender.CapturingModelConsumer();
+                    EntityGlintRender.CapturingModelConsumer cap = EntityGlintRender.frameCapture();
                     list.add(cap);
-                    PENDING_CHROMA.set(new PendingChroma(cap, tex, glint,
-                            chromaPackLayers.stream().mapToInt(Integer::intValue).toArray()));
+                    PENDING_CHROMA.set(new PendingChroma(cap, tex, glint));
                 }
             }
 
             if (glow) {
-                ResourceLocation tex = armorTexture(ctx.entity, ctx.stack, ctx.slot);
+                ResourceLocation tex = EntityGlintRender.armorTexture(ctx.entity, ctx.stack, ctx.slot);
                 if (tex != null) {
-                    EntityGlintRender.CapturingModelConsumer cap = new EntityGlintRender.CapturingModelConsumer();
+                    EntityGlintRender.CapturingModelConsumer cap = EntityGlintRender.frameCapture();
                     list.add(cap);
                     PENDING.set(new PendingGlow(cap, tex,
                             CustomGlintRenderer.resolveGlowColor(ctx.stack),
@@ -213,42 +202,26 @@ public final class EpicFightArmorGlint {
             }
 
             VertexConsumer base = delegate.getBuffer(rt);
-            if (list.isEmpty()) return base;
             list.add(base);
-            return VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+            VertexConsumer combined = CustomGlintRenderer.combine(list);
+            return combined != null ? combined : base;
         }
 
         /** Append one TRIANGLES-mode glint VertexConsumer per layer/color, mirroring the core armor glint.
-         *  Chromatic layers under a shader pack are collected into {@code chromaPackLayers} instead (the
-         *  in-phase chromatic program is hijacked under a pack) so the caller can defer them to the post-Iris
-         *  overlay drain. */
-        private void buildGlintConsumers(List<VertexConsumer> list, List<Integer> chromaPackLayers) {
+         *  Chromatic layers under a shader pack are left to the post-Iris overlay (the in-phase chromatic program
+         *  is hijacked under a pack); getBuffer captures them. */
+        private void buildGlintConsumers(List<VertexConsumer> list, boolean pack) {
             CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-            boolean pack = CustomGlintRenderer.isShaderPackActive();
             for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
                 if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    if (pack) {
-                        chromaPackLayers.add(layerIdx); // deferred to the post-Iris overlay (see getBuffer)
-                    } else {
+                    if (!pack) {
                         RenderType crt = CustomGlintRenderer.forChromaticArmorGlintTriangles(glint, layerIdx);
-                        if (crt != null) list.add(delegate.getBuffer(crt));
+                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(delegate, crt));
                     }
                     continue;
                 }
-                int[] colors = layers[layerIdx].colors().length == 0
-                        ? CustomGlintRenderer.WHITE_COLOR : layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        packColor(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forArmorGlintTriangles(glint, layerIdx, buf, i);
-                        if (rt != null) list.add(delegate.getBuffer(rt));
-                    }
-                } else {
-                    packColor(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
-                    RenderType rt = CustomGlintRenderer.forArmorGlintTriangles(glint, layerIdx, buf, 0);
-                    if (rt != null) list.add(delegate.getBuffer(rt));
-                }
+                CustomGlintRenderer.fanLayerBuffers(list, delegate, glint, layerIdx,
+                        (l, c, i) -> CustomGlintRenderer.forArmorGlintTriangles(glint, l, c, i));
             }
         }
     }

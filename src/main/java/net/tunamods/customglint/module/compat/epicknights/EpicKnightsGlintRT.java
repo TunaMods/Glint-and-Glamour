@@ -21,12 +21,14 @@ import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import org.joml.Matrix4f;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Standalone-only compat: Epic Knights (magistuarmory) renders armor decorations (plumes, surcoats, crowns)
@@ -97,10 +99,10 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
 
     /** Access-order LRU mirroring {@link CustomGlintRenderer}'s glint caches: past {@link #EK_CACHE_CAP} it evicts
      *  the eldest RT (closing its native fixed buffer via {@link CustomGlintRenderer#evictRt}), unless that RT was
-     *  handed out this frame, when its vertices are still waiting for the flush. */
+     *  handed out this frame or the last ({@link CustomGlintRenderer#usedRecently}). */
     private static final Map<DecoKey, DecoRT> DECO_CUTOUT_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<DecoKey, DecoRT> e) {
-            if (size() <= EK_CACHE_CAP || e.getValue().frame == CustomGlintRenderer.glintFrame()) return false;
+            if (size() <= EK_CACHE_CAP || CustomGlintRenderer.usedRecently(e.getValue().frame)) return false;
             CustomGlintRenderer.evictRt(e.getValue().rt);
             return true;
         }
@@ -188,8 +190,19 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
      *
      * Returns null if the path doesn't match the expected suffix shape, or for non-dyeable decorations whose
      * sibling file doesn't exist.
+     *
+     * Asked twice a frame per decoration (outline and glint), and the existence check searches every resource
+     * pack, so the answer is kept until a resource reload.
      */
+    @Nullable
     private static ResourceLocation siblingTexture(ResourceLocation tex) {
+        return SIBLINGS.computeIfAbsent(tex, t -> Optional.ofNullable(findSibling(t))).orElse(null);
+    }
+
+    private static final Map<ResourceLocation, Optional<ResourceLocation>> SIBLINGS = new HashMap<>();
+
+    @Nullable
+    private static ResourceLocation findSibling(ResourceLocation tex) {
         String path = tex.getPath();
         ResourceLocation sibling;
         if (path.endsWith("_overlay.png")) {
@@ -230,7 +243,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     public static void applyDecorationGlint(LivingEntity entity, PoseStack pose, MultiBufferSource buffer,
             int light, int overlay, ModelPart[] parts, ResourceLocation decorationTexture, CustomGlint.Data glint) {
         if (CustomGlintRenderer.isInShadowPass()) return;
-        if (CustomGlintRenderer.isShaderPackActive()) {
+        if (CustomGlintRenderer.irisOverridesShaders()) {
             applyDecorationGlint_shadersOn(entity, pose, light, parts, decorationTexture, glint);
         } else {
             applyDecorationGlint_cutout(pose, buffer, light, overlay, parts, decorationTexture, glint);
@@ -260,7 +273,6 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         ResourceLocation overlayTex = siblingTexture(decorationTexture);
 
         CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
         List<VertexConsumer> glintVCs = new ArrayList<>();
         for (int li = 0; li < layers.length; li++) {
             if (CustomGlint.isChromatic(layers[li])) {
@@ -269,25 +281,15 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
                 // NEW_ENTITY / LEQUAL / camera-ward bias as forDecorationGlintCutout). One draw per texture unions
                 // a split-shape decoration (crown: band in the overlay) the way the two-mask cutout shader does.
                 RenderType crt = CustomGlintRenderer.forMountChromaticGlint(glint, li, decorationTexture);
-                if (crt != null) glintVCs.add(bs.getBuffer(crt));
+                if (crt != null) glintVCs.add(CustomGlintRenderer.glintBuffer(bs, crt));
                 if (overlayTex != null) {
                     RenderType crt2 = CustomGlintRenderer.forMountChromaticGlint(glint, li, overlayTex);
-                    if (crt2 != null) glintVCs.add(bs.getBuffer(crt2));
+                    if (crt2 != null) glintVCs.add(CustomGlintRenderer.glintBuffer(bs, crt2));
                 }
                 continue;
             }
-            int[] colors = layers[li].colors();
-            if (layers[li].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    packColor(buf, colors[i]);
-                    RenderType rt = forDecorationGlintCutout(glint, li, buf, i, decorationTexture, overlayTex);
-                    if (rt != null) glintVCs.add(bs.getBuffer(rt));
-                }
-            } else {
-                packColor(buf, CustomGlintRenderer.computeAnimatedColor(glint, li));
-                RenderType rt = forDecorationGlintCutout(glint, li, buf, 0, decorationTexture, overlayTex);
-                if (rt != null) glintVCs.add(bs.getBuffer(rt));
-            }
+            CustomGlintRenderer.fanLayerBuffers(glintVCs, bs, glint, li,
+                    (l, c, i) -> forDecorationGlintCutout(glint, l, c, i, decorationTexture, overlayTex));
         }
         if (glintVCs.isEmpty()) return;
 
@@ -298,20 +300,20 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         // decoration stays on renderCuboid, so the bias can't arbitrate. Per-buffer walks keep every layer on
         // renderCuboid alongside the decoration; without Sodium the single combined draw is fine.
         if (SODIUM_PRESENT) {
+            CustomGlintRenderer.prune(glintVCs);
             for (VertexConsumer vc : glintVCs) {
                 for (ModelPart part : parts) {
                     part.render(pose, vc, light, overlay, 0xFFFFFFFF);
                 }
             }
         } else {
-            VertexConsumer combined = glintVCs.size() == 1 ? glintVCs.get(0)
-                    : VertexMultiConsumer.create(glintVCs.toArray(new VertexConsumer[0]));
+            VertexConsumer combined = CustomGlintRenderer.combine(glintVCs);
+            if (combined == null) return;
             for (ModelPart part : parts) {
                 part.render(pose, combined, light, overlay, 0xFFFFFFFF);
             }
         }
-        // The glow outline comes from the generic post-process silhouette captured by RenderLayerMixin for EK
-        // decoration layers (see captureDecorationOutline), not here.
+        // The glow outline is captureDecorationOutline's, not drawn here.
     }
 
     /**
@@ -351,15 +353,6 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
     public static void releaseCaches() {
         for (DecoRT e : DECO_CUTOUT_CACHE.values()) CustomGlintRenderer.evictRt(e.rt);
         DECO_CUTOUT_CACHE.clear();
-    }
-
-    /** Unpack an ARGB colour into the shader-colour buffer, RGB premultiplied by alpha (the cutout RT
-     *  drives alpha through the transparency state, so slot 3 stays 1.0). */
-    private static void packColor(float[] buf, int color) {
-        float a = ((color >> 24) & 0xFF) / 255.0f;
-        buf[0] = ((color >> 16) & 0xFF) / 255.0f * a;
-        buf[1] = ((color >>  8) & 0xFF) / 255.0f * a;
-        buf[2] = ( color        & 0xFF) / 255.0f * a;
-        buf[3] = 1.0f;
+        SIBLINGS.clear();
     }
 }

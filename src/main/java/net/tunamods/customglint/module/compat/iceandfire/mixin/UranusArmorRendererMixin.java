@@ -85,11 +85,8 @@ public interface UranusArmorRendererMixin {
                 CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, li,
                         (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
             }
-            if (!list.isEmpty()) {
-                VertexConsumer combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-                armorModel.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            }
+            VertexConsumer combined = CustomGlintRenderer.combine(list);
+            if (combined != null) armorModel.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
         }
     }
 

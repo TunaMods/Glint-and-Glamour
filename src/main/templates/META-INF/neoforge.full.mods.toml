@@ -22,6 +22,10 @@ config="custom_glint.geckolib.mixins.json"
 config="custom_glint.immersivearmors.mixins.json"
 [[mixins]]
 config="custom_glint.artifacts.mixins.json"
+[[mixins]]
+config="custom_glint.emi.mixins.json"
+[[mixins]]
+config="custom_glint.immediatelyfast.mixins.json"
 
 # --- Full mod ---
 [[mods]]
