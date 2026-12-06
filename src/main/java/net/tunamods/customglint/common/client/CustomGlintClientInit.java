@@ -4,9 +4,12 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ContainerScreenEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.tunamods.customglint.common.CustomGlintApiMod;
@@ -19,13 +22,11 @@ import net.tunamods.customglint.common.CustomGlintApiMod;
 public final class CustomGlintClientInit {
     private CustomGlintClientInit() {}
 
-    /** Invoked from the API mod constructor on client only, with the mod event bus. */
     public static void run(IEventBus modEventBus) {
         modEventBus.addListener(CustomGlintClientInit::onRegisterClientReloadListeners);
-        // Glow-outline core shaders (silhouette + composite): mod-bus event, client only.
         modEventBus.addListener(GlowOutlineRenderer::registerShaders);
-        // Procedural chromatic glint core shader: mod-bus event, client only.
         modEventBus.addListener(CustomGlintRenderer::registerShaders);
+        GlintProfilerClient.init();
 
         // Release the glow-outline offscreen targets + silhouette RT caches on resource reload, so
         // they aren't pinned for the whole session.
@@ -34,8 +35,10 @@ public final class CustomGlintClientInit {
         // Reset the glow-outline per-frame capture queue + id counter. RenderFrameEvent.Pre fires once per
         // rendered frame regardless of shader pack or batched-render plumbing, which is what we need.
         NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
+            GlintGpuTimer.poll();
             CustomGlintRenderer.beginGlintFrame();
             GlowOutlineRenderer.beginFrame();
+            EntityGlintRender.beginFrame();
         });
 
         // JEI (and other overlays) draw their ingredient-list icons in ScreenEvent.Render.Post, AFTER the
@@ -44,8 +47,28 @@ public final class CustomGlintClientInit {
         // a frame late at the wrong depth, so the icons looked blank. Drain once more at LOWEST priority, after
         // JEI's own Render.Post handler has drawn (and depth-committed) its icons; a no-op when the batch is
         // empty (every non-overlay screen already drained it).
-        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (ScreenEvent.Render.Post event) ->
-                CustomGlintRenderer.drainGuiGlint());
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (ScreenEvent.Render.Post event) -> {
+            CustomGlintRenderer.drainGuiGlint();
+            GlowOutlineRenderer.drainGui();
+        });
+
+        // GUI glow rings drain once per GUI context. drainGui is a no-op on an empty queue, so the hooks never
+        // double-drain:
+        //   - container foreground runs before the screen's tooltips and dragged item, keeping the ring under them
+        //   - screen post (above, after JEI's overlay) covers other screens and a dragged glowing item
+        //   - the HUD post covers the hotbar
+        //   - tooltip pre covers screens like JEI's recipe view, whose screen-post drain runs after their tooltip
+        NeoForge.EVENT_BUS.addListener((ContainerScreenEvent.Render.Foreground event) ->
+                GlowOutlineRenderer.drainGui());
+        // LOWEST, after the other HUD listeners. Gnetum on NeoForge caches a lambda listener like this one as a HUD
+        // element and runs it only on its own pass, so the hotbar's rings drained into its cached framebuffer every
+        // few frames and were dropped in between; with icons queued it takes itself out of the cache.
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (RenderGuiEvent.Post event) -> {
+            if (GlowOutlineRenderer.hasGuiJobs()) GnetumHudCompat.disableHudCachingForCurrentElement();
+            GlowOutlineRenderer.drainGui();
+        });
+        NeoForge.EVENT_BUS.addListener((RenderTooltipEvent.Pre event) ->
+                GlowOutlineRenderer.drainGui());
 
         // Drain world-space item glow outlines after weather, where the live world projection /
         // modelview still match what the items were drawn with (the camera modelview hasn't been

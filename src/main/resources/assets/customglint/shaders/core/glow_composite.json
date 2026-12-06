@@ -7,8 +7,6 @@
         { "name": "Sampler2" }
     ],
     "uniforms": [
-        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
-        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
         { "name": "SearchRadius", "type": "int", "count": 1, "values": [ 3 ] },
         { "name": "ThicknessScale", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "ProjA", "type": "float", "count": 1, "values": [ 1.0 ] },
@@ -16,6 +14,7 @@
         { "name": "TargetId", "type": "int", "count": 1, "values": [ -1 ] },
         { "name": "GuiMode", "type": "int", "count": 1, "values": [ 0 ] },
         { "name": "EdgeBleed", "type": "int", "count": 1, "values": [ 0 ] },
-        { "name": "UseRowScan", "type": "int", "count": 1, "values": [ 0 ] }
+        { "name": "UseRowScan", "type": "int", "count": 1, "values": [ 0 ] },
+        { "name": "RingDepth", "type": "float", "count": 1, "values": [ 0.0 ] }
     ]
 }

@@ -9,6 +9,8 @@
   ],
   "client": [
     "AbstractContainerScreenMixin",
+    "BufferBuilderAccessor",
+    "BufferSourceMixin",
     "ElytraLayerMixin",
     "GameRendererMixin",
     "GuiGraphicsMixin",
@@ -19,9 +21,11 @@
     "ItemStackFoilMixin",
     "LevelRendererMixin",
     "LivingEntityRendererMixin",
+    "LlamaDecorLayerMixin",
     "MushroomCowMushroomLayerMixin",
     "RenderBuffersMixin",
     "RenderLayerMixin",
+    "ShaderInstanceMixin",
     "SlimeOuterLayerMixin"
   ],
   "injectors": {

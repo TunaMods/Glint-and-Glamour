@@ -14,13 +14,8 @@ import java.util.function.Supplier;
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
 
 /**
- * API-jar item data component for glint state. {@link #GLINT} ({@code customglint:glint}) carries a
- * {@link GlintState} (the glint {@link CustomGlint.Data} plus the glow fields): the modern,
- * codec-typed replacement for stuffing a {@code CompoundTag} into vanilla's {@code CUSTOM_DATA}.
- *
- * <p>{@link #ENTITY_GLINT} is the entity counterpart: a synced {@link AttachmentType}. NeoForge persists it
- * server-side, auto-syncs it to tracking clients on every write (so there is no manual sync packet), and
- * copies it across player respawn.
+ * {@link #ENTITY_GLINT} is NeoForge-persisted, auto-synced to tracking clients on every write and copied across
+ * player respawn.
  *
  * <p>{@link CustomGlintApiMod} calls {@link #register}. The static-imported {@code MOD_ID} names the full
  * mod's class, which the api jar does not ship: it is a compile-time String constant, so javac folds the
@@ -37,7 +32,6 @@ public final class CustomGlintComponents {
                     .persistent(GlintState.CODEC)
                     .networkSynchronized(GlintState.STREAM_CODEC));
 
-    // The glint on an armor piece's vanilla trim (CustomGlint.readTrim), apart from the piece's own glint.
     public static final Supplier<DataComponentType<CustomGlint.Data>> TRIM_GLINT =
             DATA_COMPONENTS.registerComponentType("trim_glint", b -> b
                     .persistent(CustomGlint.Data.CODEC)

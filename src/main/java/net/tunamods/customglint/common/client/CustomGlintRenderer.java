@@ -3,8 +3,13 @@ package net.tunamods.customglint.common.client;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.shaders.Uniform;
+import com.google.common.collect.MapMaker;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -25,6 +30,8 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
+import net.tunamods.customglint.common.GlintProfiler.Stat;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.lwjgl.opengl.GL11;
@@ -35,20 +42,28 @@ import org.slf4j.Logger;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.ref.Cleaner;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SequencedMap;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
@@ -59,23 +74,17 @@ import net.tunamods.customglint.common.CustomGlint.Layer;
 /**
  * Client-only rendering backend. Split out of {@link CustomGlint} so that the data-API class
  * remains loadable on dedicated servers (where {@link RenderStateShard} and other client classes
- * are absent). Mods bundling the api jar should call render-pipeline methods through this class;
- * NBT/data API stays on {@link CustomGlint}.
+ * are absent).
  */
 public final class CustomGlintRenderer extends RenderStateShard {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    // Texture cache
-
     private static final Map<ResourceLocation, ResourceLocation> TEXTURE_CACHE = new HashMap<>();
 
-    /** The uploaded greyscale texture for {@code design}, built on first ask. Null when the design has no
-     *  PNG (the procedural chromatic one) or its resource is missing; every caller treats null as "skip". */
+    // Null for chromatic or a missing PNG, and the miss is cached too.
     @Nullable
     public static ResourceLocation getTexture(ResourceLocation design) {
-        // Single map lookup on the common (resolved, non-null) hit path; only null-cached negatives
-        // fall through to the containsKey check to distinguish "cached miss" from "never seen".
         ResourceLocation cached = TEXTURE_CACHE.get(design);
         if (cached != null || TEXTURE_CACHE.containsKey(design)) return cached;
         ResourceLocation result = generateTexture(design);
@@ -90,7 +99,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
      * {@link PhotonCompat}.
      */
     private static void bindGlintTexture(ResourceLocation design, float[] holder, float brightness) {
-        if (PhotonCompat.dropsGlintColor()) {
+        if (irisOverridesShaders() && PhotonCompat.dropsGlintColor()) {
             ResourceLocation tinted = PhotonCompat.tintedDesign(design, holder, brightness);
             if (tinted != null) {
                 RenderSystem.setShaderTexture(0, tinted);
@@ -115,12 +124,12 @@ public final class CustomGlintRenderer extends RenderStateShard {
             }
         }
         for (Map<?, GlintRT> cache : List.of(BY_GLINT_ITEM, BY_ARMOR_GLINT, BY_HORSE_ARMOR_GLINT, BY_MOUNT_ARMOR_GLINT,
-                BY_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY)) {
+                BY_TRIM_GLINT, BY_ITEM_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY)) {
             for (GlintRT g : cache.values()) evictRt(g.rt);
             cache.clear();
         }
         if (trimCover != null) { evictRt(trimCover); trimCover = null; }
-        // Release the chromatic palette strips + white dummy (DynamicTextures registered with the manager).
+        if (itemTrimCover != null) { evictRt(itemTrimCover); itemTrimCover = null; }
         for (ResourceLocation loc : PALETTE_CACHE.values())
             if (loc != null) mc.getTextureManager().release(loc);
         PALETTE_CACHE.clear();
@@ -138,10 +147,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
         GUI_GLINT_FIXED.clear();
         if (guiGlintSpare != null) { try { guiGlintSpare.close(); } catch (Throwable ignored) {} guiGlintSpare = null; }
         guiGlintSource = null;
+        OVERFLOWED.clear();
         // Rebuild the shared GUI design atlas on the next inventory glint draw: its cells point at design
         // textures released above, and the block-atlas scale baked into its RenderType may have changed.
         invalidateGuiDesignAtlas();
-        // Invalidate the cached block-atlas dimensions (the atlas restitches on resource reload).
         cachedAtlasW = 0;
         cachedAtlasH = 0;
         // The shield sheet repacks on reload, so the base sprite's UV extent (and its compensation) can move.
@@ -183,42 +192,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
         shieldInvV = dv > 0f ? 1.0f / dv : 8.0f;
     }
 
-
     private static ResourceLocation generateTexture(ResourceLocation design) {
-        // The chromatic design is procedural (no PNG). Callers branch to forChromatic* before reaching the
-        // texture path; this guard keeps any stragglers (compat stencil paths) from probing the resource
-        // manager; they get null and skip, so chromatic silently no-ops there rather than crashing.
-        if (CustomGlint.isChromatic(design)) return null;
+        NativeImage gray = loadGrayscaleImage(design);
+        if (gray == null) return null;
         Minecraft mc = Minecraft.getInstance();
-        NativeImage source;
-        try {
-            var resource = mc.getResourceManager().getResource(design);
-            if (resource.isEmpty()) return null;
-            try (InputStream stream = resource.get().open()) {
-                source = NativeImage.read(stream);
-            }
-        } catch (IOException e) {
-            return null;
-        }
-
-        NativeImage gray = new NativeImage(source.getWidth(), source.getHeight(), false);
-        try {
-            for (int y = 0; y < source.getHeight(); y++) {
-                for (int x = 0; x < source.getWidth(); x++) {
-                    // NativeImage pixel format is ABGR stored as int: (A<<24)|(B<<16)|(G<<8)|R
-                    int pixel = source.getPixelRGBA(x, y);
-                    int r =  pixel        & 0xFF;
-                    int g = (pixel >>  8) & 0xFF;
-                    int b = (pixel >> 16) & 0xFF;
-                    int a = (pixel >> 24) & 0xFF;
-                    int lum = (r + g + b) / 3;
-                    gray.setPixelRGBA(x, y, (a << 24) | (lum << 16) | (lum << 8) | lum);
-                }
-            }
-        } finally {
-            source.close();
-        }
-
         String safePath = design.getNamespace() + "/" + design.getPath().replace('/', '_').replace('.', '_');
         ResourceLocation loc = CustomGlint.res("glint/" + safePath);
         DynamicTexture dt = new DynamicTexture(gray);
@@ -248,14 +225,11 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final int GUI_ATLAS_MAX_CELLS = 256;
     public static final ResourceLocation GUI_DESIGN_ATLAS_ID = CustomGlint.res("gui_design_atlas");
     private static boolean guiDesignAtlasBuilt = false;
-    /** design → its 0-based atlas cell. Absent (CHROMATIC, a load failure, or past the cap) → per-design draw. */
+    // A design missing here (chromatic, a load failure, past the cap) takes the per-design draw.
     private static final Map<ResourceLocation, Integer> GUI_DESIGN_CELLS = new HashMap<>();
-    /** Full design list to atlas (built-ins + data-pack), installed by the full mod at client init since the
-     *  data-pack list lives in the module. Null → built-ins only (an api-only embedder without the full mod). */
+    // Set by the full mod to include data-pack designs. Null: built-ins only.
     private static volatile Supplier<List<ResourceLocation>> guiAtlasDesignSource = null;
 
-    /** Installs the design source for the shared GUI atlas (the full mod passes its data-pack-inclusive list)
-     *  and forces a rebuild on the next draw. */
     public static void setGuiAtlasDesignSource(Supplier<List<ResourceLocation>> source) {
         guiAtlasDesignSource = source;
         invalidateGuiDesignAtlas();
@@ -333,17 +307,18 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
-    /** The atlas cell index for {@code design}, or null when it isn't atlased (CHROMATIC, a load failure, or
-     *  past {@link #GUI_ATLAS_MAX_CELLS}) and the per-design {@link #forGlint} path must be used. */
     @Nullable
     public static Integer guiDesignCellIndex(ResourceLocation design) {
         ensureGuiDesignAtlas();
         return GUI_DESIGN_CELLS.get(design);
     }
 
-    /** Reads a design PNG into a fresh greyscale {@link NativeImage} (caller owns + closes it), or null if
-     *  absent/unreadable. Same conversion as {@link #generateTexture}, minus the GL upload; stitches the atlas. */
+    // The caller closes the image.
+    @Nullable
     private static NativeImage loadGrayscaleImage(ResourceLocation design) {
+        // The chromatic design is procedural (no PNG). Callers branch to forChromatic* before reaching the
+        // texture path; this guard keeps any stragglers (compat stencil paths) from probing the resource
+        // manager; they get null and skip, so chromatic silently no-ops there rather than crashing.
         if (CustomGlint.isChromatic(design)) return null;
         Minecraft mc = Minecraft.getInstance();
         NativeImage source;
@@ -379,7 +354,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return gray;
     }
 
-    // Atlased GUI glint RenderType + per-vertex injector
     /** Atlased GUI item-glint core shader: samples the shared design atlas cell selected per-vertex, so every
      *  glinted inventory icon batches into one draw. Declared before its shard to avoid a forward reference,
      *  mirroring {@code glintCutoutShader}. Assigned in {@link #registerShaders}. */
@@ -396,6 +370,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static RenderType guiAtlasGlintRenderType() {
         if (guiItemGlintShader == null) return null;
         if (guiAtlasGlintRT == null) {
+            GlintProfiler.count(Stat.RT_BUILD);
             ensureAtlasDims();
             final float scaleU = 8.0f * cachedAtlasW / 1024.0f;   // same calibration as forGlint's isItem scale
             final float scaleV = 8.0f * cachedAtlasH / 512.0f;
@@ -415,7 +390,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                             // per-vertex, so this stays constant across the whole batch. scaling() (not raw m00/
                             // m11 setters) so joml's identity-property flag is cleared and the scale isn't ignored.
                             .setTexturingState(new TexturingStateShard(MOD_ID + ":gui_atlas_glint_tx",
-                                    () -> RenderSystem.setTextureMatrix(TEX_MATRIX.get().scaling(scaleU, scaleV, 1.0f)),
+                                    () -> setTextureMatrix(TEX_MATRIX.get().scaling(scaleU, scaleV, 1.0f)),
                                     RenderSystem::resetTextureMatrix))
                             .createCompositeState(false));
         }
@@ -470,12 +445,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
         // patternScale in 1/4096ths, clamped to the signed-short range the setUv2 payload slot holds
         // (32767/4096 ≈ scale 8, well past the editor's ceiling).
         int ps4096 = Math.max(0, Math.min(32767, Math.round(layer.patternScale() * 4096.0f)));
-        return GUI_ATLAS_CONSUMER.get().set(guiGlintBuffer(rt), cr, cg, cb, sx16, sy16, ps4096, cell);
+        GlintProfiler.count(Stat.GUI_ATLAS);
+        GlintProfiler.count(Stat.FANOUT_LAYERS);
+        VertexConsumer atlas = GUI_ATLAS_CONSUMER.get().set(guiGlintBuffer(rt), cr, cg, cb, sx16, sy16, ps4096, cell);
+        markGlintBuffer(atlas);
+        return atlas;
     }
 
-    // Render types
-
-    /** Assigned by RenderBuffersMixin on RenderBuffers construction; null until then. */
+    // Set by RenderBuffersMixin; null until RenderBuffers is built.
     public static SequencedMap<RenderType, ByteBufferBuilder> fixedBufferRegistry;
     public static final ThreadLocal<ItemStack> CURRENT_ITEM_STACK = new ThreadLocal<>();
     /** The display context of the item currently being rendered (set at ItemRenderer.render HEAD). Lets
@@ -489,8 +466,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static final ThreadLocal<Boolean> CURRENT_IS_SPECIAL = ThreadLocal.withInitial(() -> Boolean.FALSE);
     public static final ThreadLocal<float[]> COLOR_BUF = ThreadLocal.withInitial(() -> new float[4]);
 
-    /** ARGB int into {@code buf} as premultiplied RGB plus alpha 1, the form every glint RenderType factory
-     *  reads its colour holder in. */
     public static void premultiply(float[] buf, int argb) {
         float a = ((argb >> 24) & 0xFF) / 255.0f;
         buf[0] = ((argb >> 16) & 0xFF) / 255.0f * a;
@@ -499,9 +474,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         buf[3] = 1.0f;
     }
 
-    /** Picks the glint {@link RenderType} for one (layer, colour) pair. The colour arrives premultiplied in
-     *  the shared {@link #COLOR_BUF} scratch array, so an implementation must hand it straight to a factory
-     *  rather than keep the reference. */
+    // color is the shared COLOR_BUF scratch: hand it straight to a factory, never keep the reference.
     @FunctionalInterface
     public interface LayerRenderType {
         @Nullable RenderType get(int layerIdx, float[] color, int colorIdx);
@@ -513,20 +486,31 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  their own chromatic branch, which does differ per path. */
     public static void fanLayerBuffers(List<VertexConsumer> out, MultiBufferSource source, Data glint,
                                        int layerIdx, LayerRenderType factory) {
+        fanLayerBuffers(out, null, source, glint, layerIdx, factory);
+    }
+
+    // types collects each RenderType drawn, for a caller that flushes them itself.
+    public static void fanLayerBuffers(List<VertexConsumer> out, @Nullable List<RenderType> types,
+                                       MultiBufferSource source, Data glint, int layerIdx, LayerRenderType factory) {
         Layer layer = glint.layers()[layerIdx];
-        int[] colors = layer.colors().length == 0 ? WHITE_COLOR : layer.colors();
         float[] buf = COLOR_BUF.get();
         if (layer.simultaneous()) {
+            int[] colors = layer.colors().length == 0 ? WHITE_COLOR : layer.colors();
             for (int i = 0; i < colors.length; i++) {
                 premultiply(buf, colors[i]);
-                RenderType rt = factory.get(layerIdx, buf, i);
-                if (rt != null) out.add(source.getBuffer(rt));
+                addLayerBuffer(out, types, source, factory.get(layerIdx, buf, i));
             }
         } else {
             premultiply(buf, computeAnimatedColor(glint, layerIdx));
-            RenderType rt = factory.get(layerIdx, buf, 0);
-            if (rt != null) out.add(source.getBuffer(rt));
+            addLayerBuffer(out, types, source, factory.get(layerIdx, buf, 0));
         }
+    }
+
+    private static void addLayerBuffer(List<VertexConsumer> out, @Nullable List<RenderType> types,
+                                       MultiBufferSource source, @Nullable RenderType rt) {
+        if (rt == null) return;
+        if (types != null) types.add(rt);
+        out.add(glintBuffer(source, rt));
     }
 
     // Deferred GUI glint batching
@@ -555,10 +539,18 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  layers/colours accumulate without flushing one another). The base item RT still goes through the
      *  normal GUI source. */
     public static VertexConsumer guiGlintBuffer(RenderType rt) {
-        GUI_GLINT_FIXED.computeIfAbsent(rt, k -> new ByteBufferBuilder(k.bufferSize()));
+        GlintProfiler.count(Stat.GUI_DEFERRED);
+        if (!GUI_GLINT_FIXED.containsKey(rt)) {
+            GlintProfiler.count(Stat.BUILDER_ALLOC);
+            GUI_GLINT_FIXED.put(rt, new ByteBufferBuilder(rt.bufferSize()));
+        }
         if (guiGlintSource == null) {
+            GlintProfiler.count(Stat.BUILDER_ALLOC);
             guiGlintSpare = new ByteBufferBuilder(256);
-            guiGlintSource = MultiBufferSource.immediateWithBuffers(GUI_GLINT_FIXED, guiGlintSpare);
+            // Built as immediateWithBuffers builds one, not through it: ImmediatelyFast overwrites that factory to
+            // hand back its batching source, which made a set, a map node and a BufferBuilder per glint type per
+            // batch (about 300 KB a frame for 90 batched 8x8 icons, JFR). Same as GlowOutlineRenderer.MASK_BUFFERS.
+            guiGlintSource = new MultiBufferSource.BufferSource(guiGlintSpare, GUI_GLINT_FIXED) {};
         }
         return guiGlintSource.getBuffer(rt);
     }
@@ -568,13 +560,43 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  its armed palette pass), where the GUI ortho projection and the icons' committed depth (forGlint
      *  EQUAL-depth-tests against it) are both still live. No-op until the first deferred glint creates the source. */
     public static void drainGuiGlint() {
-        if (guiGlintSource != null) guiGlintSource.endBatch();
+        if (guiGlintSource == null) return;
+        long started = GlintProfiler.begin();
+        guiGlintSource.endBatch();
+        GlintProfiler.end(Stat.GUI_DRAIN, started);
     }
 
     /** Reused scroll matrix for the glint texturing shards. Each shard's setup→draw→clear is atomic
      *  per RenderType flush, so a single per-thread instance (reset via {@code translation(...)}) avoids
      *  allocating a fresh {@link Matrix4f} on every batch flush of every glinted surface. */
     private static final ThreadLocal<Matrix4f> TEX_MATRIX = ThreadLocal.withInitial(Matrix4f::new);
+
+    // RenderSystem.setTextureMatrix copies m into a new Matrix4f on every glint draw (34 KB a frame for a screen of
+    // 8x8 icons, JFR). On the render thread the texture matrix is written in place instead, as resetTextureMatrix
+    // already does to it.
+    private static void setTextureMatrix(Matrix4f m) {
+        if (RenderSystem.isOnRenderThread()) RenderSystem.getTextureMatrix().set(m);
+        else RenderSystem.setTextureMatrix(m);
+    }
+
+    // One glint batch drawn, timed from its texture shard's setup to that shard's clear. RenderType.draw sets up
+    // every shard (texture first), uploads and draws, then clears them in the same order, so the two bracket the
+    // whole draw. Batches never nest.
+    private static long glintDrawStarted;
+
+    private static int glintDrawGpu = -1;
+
+    private static void beginGlintDraw() {
+        glintDrawStarted = GlintProfiler.begin();
+        glintDrawGpu = GlintGpuTimer.begin();
+    }
+
+    private static void endGlintDraw() {
+        GlintGpuTimer.end(glintDrawGpu, Stat.GPU_GLINT_DRAW);
+        glintDrawGpu = -1;
+        GlintProfiler.end(Stat.GLINT_DRAW, glintDrawStarted);
+        glintDrawStarted = 0L;
+    }
 
     // Scroll direction to UV drift
     // The glint motif drifts along one of eight compass directions (or freezes when STATIC). The pattern
@@ -596,7 +618,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
             case CustomGlint.SCROLL_SW -> SU_SW;
             case CustomGlint.SCROLL_S  -> SU_S;
             case CustomGlint.SCROLL_SE -> SU_SE;
-            default -> SU_STATIC; // SCROLL_STATIC
+            default -> SU_STATIC;
         };
     }
 
@@ -629,7 +651,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(scaleU * layer.patternScale(), scaleV * layer.patternScale(), 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
-        RenderSystem.setTextureMatrix(m);
+        setTextureMatrix(m);
     }
 
     /** Armor / horse / mount / entity / EK-decoration directional-drift texture matrix (uniform model-UV scale).
@@ -641,7 +663,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(layer.patternScale());
         m.translate(-0.5f, -0.5f, 0.0f);
-        RenderSystem.setTextureMatrix(m);
+        setTextureMatrix(m);
     }
 
     // A RenderType and the float[4] color its texture shard reads when it draws (null for the chromatic and
@@ -650,7 +672,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
         final RenderType rt;
         final float[] holder;
         int frame;
-        // the palette strip this RenderType binds (colorsKey), released with it; null when none
         @Nullable String palette;
         GlintRT(RenderType rt, @Nullable float[] holder) { this.rt = rt; this.holder = holder; this.frame = glintFrame; }
         RenderType use(@Nullable float[] frameColor) {
@@ -660,29 +681,97 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
-    // Rendered frames, so a cache can tell an entry drawn this frame from one it may drop.
     private static int glintFrame;
 
-    /** Called once per rendered frame from {@link CustomGlintClientInit}. */
+    // Inside LevelRenderer.renderLevel (LevelRendererMixin). World glow jobs are drained there and dropped at the next
+    // frame start, so a figure drawn outside it (the inventory's player, a mob in the guide or the profiler) has its
+    // glow queued for the GUI drain instead (GlowOutlineRenderer.figureInGui). Queued as world jobs they were dropped
+    // undrawn: no figure in a screen ever glowed, on 1.20.1 either.
+    private static boolean renderingWorld;
+
+    public static boolean isRenderingWorld() { return renderingWorld; }
+
+    public static void setRenderingWorld(boolean value) { renderingWorld = value; }
+
     public static void beginGlintFrame() {
         glintFrame++;
         shaderPackFrame = -1;
+        GLINT_LAYER_BUFFERS.clear(); // a draw that threw between its glint buffers and its combine
+        wornPieceDepth = 0; // a worn piece's render that threw never reached its RETURN
+        renderingWorld = false; // likewise a renderLevel that threw
+        if ((glintFrame & 31) == 0) {
+            trimGlintCaches();
+            sweepIdleFixedBuffers();
+        }
     }
 
-    /** The current rendered frame, for a cache that must not drop an entry it handed out this frame. */
+    // A worn piece another mod draws with its own renderer (Mekanism's special armor, Artifacts), from that
+    // renderer's HEAD to its RETURN. Those draw through entity_* RenderTypes, so without this the body glint
+    // wrapper took each piece for more of the body and spread the wearer's glint over it too: once per piece
+    // per layer, which no vanilla armor piece gets, and 20 MB a frame for twelve MekaSuits.
+    private static int wornPieceDepth;
+
+    public static void beginWornPiece() { wornPieceDepth++; }
+
+    public static void endWornPiece() { if (wornPieceDepth > 0) wornPieceDepth--; }
+
+    public static boolean drawingWornPiece() { return wornPieceDepth > 0; }
+
     public static int glintFrame() { return glintFrame; }
+
+    public static boolean usedRecently(int frame) { return glintFrame - frame <= 1; }
 
     // A value key rather than a String, since the factories look one up per layer per color every frame: hashing
     // this is one Layer.hashCode, and comparing it is an identity check on the layer readForRender hands back.
     // variant holds the surface and its switches (one constant per factory, plus mode/late bits); extra is any
     // other thing the RenderType binds (an armor or model texture, a brightness), null when none.
-    private record GlintKey(int variant, Layer layer, int layerIdx, int colorIdx, @Nullable Object extra) {}
+    //
+    // Looked up through one shared probe (probe), so a hit allocates nothing: a new key per lookup stayed on the heap
+    // where the factory is called through fanLayerBuffers' lambda (forHorseArmorGlint under WornGlintTee, JFR). A miss
+    // copies the probe before anything else runs, since building a RenderType can call another factory.
+    private static final class GlintKey {
+        private int variant, layerIdx, colorIdx;
+        private Layer layer;
+        @Nullable private Object extra;
+
+        GlintKey set(int variant, Layer layer, int layerIdx, int colorIdx, @Nullable Object extra) {
+            this.variant = variant;
+            this.layer = layer;
+            this.layerIdx = layerIdx;
+            this.colorIdx = colorIdx;
+            this.extra = extra;
+            return this;
+        }
+
+        GlintKey copy() { return new GlintKey().set(variant, layer, layerIdx, colorIdx, extra); }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof GlintKey k && variant == k.variant && layerIdx == k.layerIdx && colorIdx == k.colorIdx
+                    && Objects.equals(layer, k.layer) && Objects.equals(extra, k.extra);
+        }
+
+        @Override public int hashCode() {
+            int h = variant;
+            h = 31 * h + Objects.hashCode(layer);
+            h = 31 * h + layerIdx;
+            h = 31 * h + colorIdx;
+            return 31 * h + Objects.hashCode(extra);
+        }
+    }
+
+    private static final GlintKey PROBE = new GlintKey();
+
+    private static GlintKey probe(int variant, Layer layer, int layerIdx, int colorIdx, @Nullable Object extra) {
+        return PROBE.set(variant, layer, layerIdx, colorIdx, extra);
+    }
 
     // variant surfaces, one per factory. The low bits are the factory's own switches.
     private static final int V_ITEM = 0, V_ARMOR = 1 << 4, V_HORSE = 2 << 4, V_ENT_SHADER_CUT = 3 << 4,
             V_MOUNT = 4 << 4, V_ELYTRA = 5 << 4, V_MOUNT_CHROMA = 6 << 4, V_ELYTRA_CHROMA = 7 << 4,
-            V_GLINT_OVERLAY = 8 << 4, V_CHROMA_OVERLAY = 9 << 4, V_TRIM = 10 << 4, V_TRIM_CHROMA = 11 << 4;
-    private static final int B_TRIANGLES = 1, B_LATE = 2, B_ISITEM = 4;
+            V_GLINT_OVERLAY = 8 << 4, V_CHROMA_OVERLAY = 9 << 4, V_TRIM = 10 << 4, V_TRIM_CHROMA = 11 << 4,
+            V_ITEM_TRIM = 12 << 4, V_WORN_TRANSLUCENT = 13 << 4;
+    // B_ENTITY_FORMAT: a model glint built NEW_ENTITY (off a pack, see modelGlintEntityFormat)
+    private static final int B_TRIANGLES = 1, B_LATE = 2, B_ISITEM = 4, B_ENTITY_FORMAT = 8;
 
     private static int modeBit(VertexFormat.Mode mode) { return mode == VertexFormat.Mode.TRIANGLES ? B_TRIANGLES : 0; }
 
@@ -698,18 +787,49 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // flush, and closing it drops them (or worse, frees memory a started builder still writes). The eldest entry
     // is the least recently used, so when it was used this frame every entry was, and the cache grows to the
     // frame's working set instead.
+    //
+    // Last frame's entries are kept too. Guarding this frame alone let a cache past its cap evict, early in a
+    // frame, entries the rest of that frame was about to ask for again, so the whole working set was rebuilt every
+    // frame (1.20.1, under a pack: 288 tint uploads a frame).
     private static final class GlintCache<K> extends LinkedHashMap<K, GlintRT> {
         GlintCache() { super(64, 0.75f, true); }
         @Override protected boolean removeEldestEntry(Map.Entry<K, GlintRT> eldest) {
-            if (size() <= RT_CACHE_CAP || eldest.getValue().frame == glintFrame) return false;
-            evictRt(eldest.getValue().rt);
-            if (eldest.getValue().holder != null) PhotonCompat.release(eldest.getValue().holder);
-            if (eldest.getValue().palette != null) releasePalette(eldest.getValue().palette);
+            if (size() <= RT_CACHE_CAP || usedRecently(eldest.getValue().frame)) return false;
+            release(eldest.getValue());
             return true;
+        }
+
+        // removeEldestEntry drops one entry per insert, so a cache a busy screen grew past the cap kept every entry
+        // (and its native builder) until enough later inserts came along: 728 item types after a profile run. This
+        // brings it back to the cap once those entries have gone unused, oldest first, stopping at the first one in
+        // use (access order puts every newer one after it).
+        void trim() {
+            if (size() <= RT_CACHE_CAP) return;
+            Iterator<Map.Entry<K, GlintRT>> it = entrySet().iterator();
+            while (size() > RT_CACHE_CAP && it.hasNext()) {
+                GlintRT g = it.next().getValue();
+                if (usedRecently(g.frame)) return;
+                it.remove();
+                release(g);
+            }
+        }
+
+        private static void release(GlintRT g) {
+            evictRt(g.rt);
+            if (g.holder != null) PhotonCompat.release(g.holder);
+            if (g.palette != null) releasePalette(g.palette);
+        }
+    }
+
+    private static void trimGlintCaches() {
+        for (Map<?, GlintRT> cache : List.of(BY_GLINT_ITEM, BY_ITEM_TRIM_GLINT, BY_ARMOR_GLINT, BY_HORSE_ARMOR_GLINT,
+                BY_MOUNT_ARMOR_GLINT, BY_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY)) {
+            ((GlintCache<?>) cache).trim();
         }
     }
 
     private static final Map<GlintKey, GlintRT> BY_GLINT_ITEM         = new GlintCache<>();
+    private static final Map<GlintKey, GlintRT> BY_ITEM_TRIM_GLINT    = new GlintCache<>();
     private static final Map<GlintKey, GlintRT> BY_ARMOR_GLINT        = new GlintCache<>();
     private static final Map<GlintKey, GlintRT> BY_HORSE_ARMOR_GLINT  = new GlintCache<>();
     private static final Map<GlintKey, GlintRT> BY_MOUNT_ARMOR_GLINT  = new GlintCache<>();
@@ -722,19 +842,24 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // Off a shader pack only. Under one, the pack's own glint program draws the layer and knows nothing of ours,
     // so the layer keeps one pass per color. The factories decide it, not the call sites: color 0 of a combined
     // layer returns the one-pass RenderType and every other color returns null, which every caller already
-    // skips, so the fan-out loops in core, compat and other mods need no change. Only the POSITION_TEX factories
-    // (items, worn armor, entity bodies) combine; the NEW_ENTITY cutout and model glints keep one pass per color.
+    // skips, so the fan-out loops in core, compat and other mods need no change. Only the factories built on
+    // rendertype_glint (items, worn armor, entity bodies, trims) combine; the cutout and elytra model glints keep one
+    // pass per color.
     public static final int ALL_COLORS = -1;
     // a color the one-pass RenderType already drew; the factories return null for it
     private static final int SKIP_PASS = -2;
 
     private static ShaderInstance glintMultiShader;
     private static final ShaderStateShard GLINT_MULTI_SHADER_SHARD = new ShaderStateShard(() -> glintMultiShader);
+    // The same program registered for NEW_ENTITY, for the model glints (see modelGlintRT).
+    private static ShaderInstance glintMultiEntityShader;
+    private static final ShaderStateShard GLINT_MULTI_ENTITY_SHADER_SHARD =
+            new ShaderStateShard(() -> glintMultiEntityShader);
 
     public static boolean combinesColors(Layer layer) {
         int n = layer.colors().length;
         return glintMultiShader != null && layer.simultaneous() && n > 1 && n <= CustomGlint.MAX_COLORS_PER_LAYER
-                && !isShaderPackActive();
+                && !irisOverridesShaders();
     }
 
     private static int passColorIdx(Layer layer, int colorIdx) {
@@ -745,7 +870,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // A static layer fans its colors out along U alone (see scrollAmount).
     private static final float[] SU_STATIC_PHASE = {1f, 0f};
 
-    // The texture shard of a one-pass RenderType: binds the design and hands glint_multi every color of the layer.
     private static TextureStateShard multiTextureShard(ResourceLocation design, Layer layer, float brightness) {
         int[] colors = layer.colors();
         int n = Math.min(colors.length, CustomGlint.MAX_COLORS_PER_LAYER);
@@ -763,23 +887,39 @@ public final class CustomGlintRenderer extends RenderStateShard {
         float stepU = dir[0] / colors.length, stepV = dir[1] / colors.length;
         return new TextureStateShard(design, false, false) {
             @Override public void setupRenderState() {
+                beginGlintDraw();
                 RenderSystem.setShaderTexture(0, getTexture(design));
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                if (uMultiColorsA != null) uMultiColorsA.set(colorsA);
-                if (uMultiColorsB != null) uMultiColorsB.set(colorsB);
-                if (uMultiColorCount != null) uMultiColorCount.set(n);
-                if (uMultiPhaseStep != null) uMultiPhaseStep.set(stepU, stepV);
+                // The shader shard is set up after this one, so both registrations get the colors.
+                if (MULTI_UNIFORMS != null) MULTI_UNIFORMS.set(colorsA, colorsB, n, stepU, stepV);
+                if (MULTI_ENTITY_UNIFORMS != null) MULTI_ENTITY_UNIFORMS.set(colorsA, colorsB, n, stepU, stepV);
             }
             @Override public void clearRenderState() {
+                endGlintDraw();
                 super.clearRenderState();
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             }
         };
     }
 
-    private static Uniform uMultiColorsA, uMultiColorsB, uMultiColorCount, uMultiPhaseStep;
+    // glint_multi's per-layer uniforms, one set per registration.
+    private record MultiUniforms(@Nullable Uniform colorsA, @Nullable Uniform colorsB, @Nullable Uniform count,
+                                 @Nullable Uniform step) {
+        static MultiUniforms of(ShaderInstance shader) {
+            return new MultiUniforms(shader.getUniform("GlintColorsA"), shader.getUniform("GlintColorsB"),
+                    shader.getUniform("GlintColorCount"), shader.getUniform("GlintPhaseStep"));
+        }
 
-    // Procedural chromatic glint
+        void set(float[] a, float[] b, int n, float stepU, float stepV) {
+            if (colorsA != null) colorsA.set(a);
+            if (colorsB != null) colorsB.set(b);
+            if (count != null) count.set(n);
+            if (step != null) step.set(stepU, stepV);
+        }
+    }
+
+    @Nullable private static MultiUniforms MULTI_UNIFORMS, MULTI_ENTITY_UNIFORMS;
+
     // The chromatic design has no PNG: a custom core shader (registered via RegisterShadersEvent)
     // synthesises an oil-slick from value-noise. Per-layer payload (seed / morph-speed / colour count)
     // rides spare TextureMat slots [2][0]/[2][1]/[2][3]; up to 8 colours ride a 1px palette strip on
@@ -844,6 +984,17 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final Map<GlintKey, GlintRT> BY_GLINT_OVERLAY = new GlintCache<>();
 
     public static ShaderInstance chromaticCompositeShader() { return chromaticCompositeShader; }
+
+    // Iris draws the first-person hand under a projection scaled by this in z (HandRenderer.DEPTH, javap of 1.8.14),
+    // so the hand lands in the main depth texture squashed toward the middle of the range.
+    public static final float IRIS_HAND_DEPTH_SCALE = 0.125f;
+
+    /** How the overlay programs read the depth texture they occlude against: 1 for the world's own depth,
+     *  {@link #IRIS_HAND_DEPTH_SCALE} for the first-person hand a pack drew. */
+    public static void setOverlayDepthScale(float scale) {
+        if (chromaticOverlayShader != null) chromaticOverlayShader.safeGetUniform("DepthScale").set(scale);
+        if (glintOverlayShader != null) glintOverlayShader.safeGetUniform("DepthScale").set(scale);
+    }
 
     /** 1px-tall palette strips (one RGBA texel per colour) bound to Sampler1, keyed by colour set. Counted by the
      *  cached RenderTypes that bind one: a strip is released when the last of them is evicted, so it stays bounded
@@ -947,23 +1098,34 @@ public final class CustomGlintRenderer extends RenderStateShard {
         // Its own try, and cleared first so a program that fails to load on a reload doesn't leave the closed one
         // in use. Without it, simultaneous layers draw one pass per color.
         glintMultiShader = null;
+        MULTI_UNIFORMS = null;
         try {
             event.registerShader(
                     new ShaderInstance(event.getResourceProvider(), CustomGlint.res("glint_multi"),
                             DefaultVertexFormat.POSITION_TEX),
                     shader -> {
-                        uMultiColorsA = shader.getUniform("GlintColorsA");
-                        uMultiColorsB = shader.getUniform("GlintColorsB");
-                        uMultiColorCount = shader.getUniform("GlintColorCount");
-                        uMultiPhaseStep = shader.getUniform("GlintPhaseStep");
+                        MULTI_UNIFORMS = MultiUniforms.of(shader);
                         glintMultiShader = shader;
                     });
         } catch (Exception e) {
             LOGGER.error("[{}/CustomGlint] failed to register one-pass glint shader", MOD_ID, e);
         }
+        // Same programs, NEW_ENTITY, for the one-pass model glints. Without it they keep the POSITION_TEX one.
+        glintMultiEntityShader = null;
+        MULTI_ENTITY_UNIFORMS = null;
+        try {
+            event.registerShader(
+                    new ShaderInstance(event.getResourceProvider(), CustomGlint.res("glint_multi_entity"),
+                            DefaultVertexFormat.NEW_ENTITY),
+                    shader -> {
+                        MULTI_ENTITY_UNIFORMS = MultiUniforms.of(shader);
+                        glintMultiEntityShader = shader;
+                    });
+        } catch (Exception e) {
+            LOGGER.error("[{}/CustomGlint] failed to register the NEW_ENTITY one-pass glint shader", MOD_ID, e);
+        }
     }
 
-    /** 1×1 opaque-white texture for Sampler0 (declared by the shader pipeline but unused by the fsh). */
     private static ResourceLocation getWhiteTexture() {
         if (whiteTex != null) return whiteTex;
         NativeImage img = new NativeImage(1, 1, false);
@@ -1018,7 +1180,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  instead of the full-spectrum rainbow fallback, the recognisable "greyscale" look from 26.1.2. */
     private static final int[] CHROMATIC_EMPTY_PALETTE = { 0xFFFFFFFF, 0xFF8A8A8A, 0xFF3A3A3A };
 
-    /** Resolve a chromatic layer's palette: its own colours, or the greyscale template when it has none. */
     public static int[] chromaticColors(int[] colors) {
         return colors.length == 0 ? CHROMATIC_EMPTY_PALETTE : colors;
     }
@@ -1034,7 +1195,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         m.m20((float) layer.speed());      // TextureMat[2][0] = morph speed
         m.m21((float) colorCount);         // TextureMat[2][1] = colour count (0 → rainbow)
         m.m23(packSeed(layer.seed()));     // TextureMat[2][3] = per-trim seed
-        RenderSystem.setTextureMatrix(m);
+        setTextureMatrix(m);
     }
 
     /** Builds (or returns cached) a chromatic RenderType for one layer. {@code layering} matches the surface
@@ -1068,30 +1229,23 @@ public final class CustomGlintRenderer extends RenderStateShard {
         final int colorCount = Math.min(colors.length, 8);   // 8 = the palette texels the chromatic fsh reads
         final ResourceLocation white = getWhiteTexture();
         final ResourceLocation palette = getPaletteTexture(colors);
+        GlintProfiler.count(Stat.RT_BUILD);
         // Built once, when the RenderType is: it names the RenderType and its texturing shard.
         String k = tag + "|L" + layerIdx + "|" + colorsKey(colors) + "|" + layer.speed() + "|" + layer.patternScale()
                 + "|" + layer.seed() + "|" + scaleU + "|" + scaleV + "|" + mode + (lateForShaders ? "|late" : "");
+        // A model surface draws NEW_ENTITY through chromatic_model (chromatic declared for NEW_ENTITY), for Sodium's
+        // cuboid writer: see modelGlintEntityFormat. In-phase chromatic only draws off a pack, so no pack check.
+        boolean entityFormat = chromaticModelShader != null && MODEL_CHROMATIC_TAGS.contains(tag);
         RenderType rt = RenderType.create(
                 MOD_ID + ":custom_chromatic|" + k.hashCode(),
-                DefaultVertexFormat.POSITION_TEX,
+                entityFormat ? DefaultVertexFormat.NEW_ENTITY : DefaultVertexFormat.POSITION_TEX,
                 mode,
                 256,
                 false,
                 false,
                 RenderType.CompositeState.builder()
-                        .setShaderState(CHROMATIC_SHADER_SHARD)
-                        .setTextureState(new TextureStateShard(white, false, false) {
-                            @Override public void setupRenderState() {
-                                RenderSystem.setShaderTexture(0, white);
-                                RenderSystem.setShaderTexture(1, palette);
-                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                            }
-                            @Override public void clearRenderState() {
-                                super.clearRenderState();
-                                RenderSystem.setShaderTexture(1, 0);
-                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                            }
-                        })
+                        .setShaderState(entityFormat ? CHROMATIC_MODEL_SHADER_SHARD : CHROMATIC_SHADER_SHARD)
+                        .setTextureState(paletteShard(white, palette, null, 1.0f))
                         // Shell glint never writes depth; back-face CULL self-occludes the convex shell
                         // instead (see forHorseArmorGlint for the full rationale).
                         .setWriteMaskState(COLOR_WRITE)
@@ -1120,6 +1274,11 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  atlas-calibrated scale (atlasW/16), so they're unaffected. */
     private static final float CHROMATIC_MODEL_UV_SCALE = 0.5f;
 
+    // chromaticRT tags drawn over model parts (worn armor, entity bodies, trims, the trident and shield models, any
+    // other model item: "item|false" is vanilla's isItem false), not an item's baked quads
+    private static final Set<String> MODEL_CHROMATIC_TAGS =
+            Set.of("armor", "entity", "trim", "special", "shield", "item|false");
+
     /** Flat item / 3D held-item chromatic glint (EQUAL depth, no polygon offset). isItem mirrors
      *  {@link #forGlint}'s atlas-calibrated scale so the slick density matches the texture glints. */
     public static RenderType forChromaticGlint(Data glint, int layerIdx, boolean isItem) {
@@ -1146,8 +1305,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  ({@link #CHROMATIC_SPECIAL_ITEM_UV_SCALE}), so it matches the shader-pack overlay
      *  ({@link #forChromaticSpecialGlintOverlay}): same slick on and off a pack. NO_LAYERING like the 3D item. */
     public static RenderType forChromaticSpecialGlint(Data glint, int layerIdx) {
+        return forChromaticSpecialGlint(glint, layerIdx, true);
+    }
+
+    // modelParts as forGlint's: false for a special item drawn from baked quads (a backpack), whose slick stays
+    // POSITION_TEX (the "special|quads" tag is outside MODEL_CHROMATIC_TAGS).
+    public static RenderType forChromaticSpecialGlint(Data glint, int layerIdx, boolean modelParts) {
         if (chromaticShader == null) return null;
-        return chromaticRT(glint.layers()[layerIdx], "special", layerIdx,
+        return chromaticRT(glint.layers()[layerIdx], modelParts ? "special" : "special|quads", layerIdx,
                 CHROMATIC_SPECIAL_ITEM_UV_SCALE, CHROMATIC_SPECIAL_ITEM_UV_SCALE, NO_LAYERING);
     }
 
@@ -1219,12 +1384,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
         // The overlay shader multiplies the slick by ColorModulator.a, so a sub-1 brightness dims it. Used to
         // knock the slime shell's slick down (it composites over a translucent surface and reads too hot at 1.0);
         // opaque armor / items pass 1.0.
-        GlintKey gk = new GlintKey(V_CHROMA_OVERLAY | modeBit(mode), layer, layerIdx, 0, new OverlayExtra(tag, tex, brightness));
+        GlintKey gk = probe(V_CHROMA_OVERLAY | modeBit(mode), layer, layerIdx, 0, new OverlayExtra(tag, tex, brightness));
         GlintRT hit = BY_CHROMATIC_OVERLAY.get(gk);
         if (hit != null) return hit.use(null);
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         int[] colors = chromaticColors(layer.colors());
         final int colorCount = Math.min(colors.length, 8);   // 8 = the palette texels the chromatic fsh reads
         final ResourceLocation palette = getPaletteTexture(colors);
+        GlintProfiler.count(Stat.RT_BUILD);
         String k = tag + "|" + layerIdx + "|" + layerKey(layer) + "|" + tex + "|" + mode + "|" + brightness;
         RenderType built = RenderType.create(
                 MOD_ID + ":custom_chromatic_overlay|" + k.hashCode(),
@@ -1235,18 +1402,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 false,
                 RenderType.CompositeState.builder()
                         .setShaderState(CHROMATIC_OVERLAY_SHADER_SHARD)
-                        .setTextureState(new TextureStateShard(tex, false, false) {
-                            @Override public void setupRenderState() {
-                                RenderSystem.setShaderTexture(0, tex);
-                                RenderSystem.setShaderTexture(1, palette);
-                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, brightness);
-                            }
-                            @Override public void clearRenderState() {
-                                super.clearRenderState();
-                                RenderSystem.setShaderTexture(1, 0);
-                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                            }
-                        })
+                        .setTextureState(paletteShard(tex, palette, null, brightness))
                         // Depth WRITE + LEQUAL against the target's own depth: where two chromatic pieces cover
                         // the same pixel (chestplate skirt over leggings waistband), the NEARER surface wins and
                         // draws once; without this both wrote and the additive composite doubled them into a
@@ -1288,10 +1444,12 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (glintOverlayShader == null) return null;
         Layer layer = glint.layers()[layerIdx];
         ResourceLocation design = layer.design();
-        GlintKey gk = new GlintKey(V_GLINT_OVERLAY | modeBit(mode), layer, layerIdx, colorIdx, armorTex);
+        GlintKey gk = probe(V_GLINT_OVERLAY | modeBit(mode), layer, layerIdx, colorIdx, armorTex);
         GlintRT hit = BY_GLINT_OVERLAY.get(gk);
         if (hit != null) return hit.use(frameColor);
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(design) == null) return null;
+        GlintProfiler.count(Stat.RT_BUILD);
         String k = "glint_ov|" + layerIdx + "|" + layerKey(layer) + "|" + colorIdx + "|" + armorTex + "|" + mode;
         float[] holder = new float[4];
         RenderType built = RenderType.create(
@@ -1303,18 +1461,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 false,
                 RenderType.CompositeState.builder()
                         .setShaderState(GLINT_OVERLAY_SHADER_SHARD)
-                        .setTextureState(new TextureStateShard(armorTex, false, false) {
-                            @Override public void setupRenderState() {
-                                RenderSystem.setShaderTexture(0, armorTex);           // cutout alpha
-                                RenderSystem.setShaderTexture(1, getTexture(design)); // scrolled glint pattern
-                                RenderSystem.setShaderColor(holder[0], holder[1], holder[2], holder[3]);
-                            }
-                            @Override public void clearRenderState() {
-                                super.clearRenderState();
-                                RenderSystem.setShaderTexture(1, 0);
-                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                            }
-                        })
+                        // Sampler0 the armor (cutout alpha), Sampler1 the scrolled glint pattern.
+                        .setTextureState(designShard(design, 1, armorTex, holder))
                         // Additive, no depth write, no GPU depth test: matches the in-phase forMountArmorGlint so
                         // multiple layers/colours SUM into the target instead of overwriting each other (the
                         // chromatic overlay's straight write + depth test left only the last layer, and clobbered
@@ -1366,27 +1514,41 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static void evictRt(RenderType rt) {
         if (rt == null) return;
         OWN.remove(rt);
-        for (Map<RenderType, ByteBufferBuilder> fixed : ADOPTED) {
-            ByteBufferBuilder b = fixed.remove(rt);
-            if (b != null) b.close();
+        releaseFixedBuffers(rt);
+    }
+
+    // Takes rt's builders out of every source this mod put one into, closing each. The next use puts them back.
+    private static void releaseFixedBuffers(RenderType rt) {
+        for (Map.Entry<Map<RenderType, ByteBufferBuilder>, List<ByteBufferBuilder>> e : ADOPTED.entrySet()) {
+            ByteBufferBuilder b = e.getKey().remove(rt);
+            if (b != null) {
+                e.getValue().remove(b);
+                closeFixed(b);
+            }
         }
         // The deferred GUI source keeps a builder per type it was handed, which would otherwise outlive the type.
         ByteBufferBuilder gui = GUI_GLINT_FIXED.remove(rt);
-        if (gui != null) gui.close();
+        if (gui != null) closeFixed(gui);
         if (fixedBufferRegistry != null) {
             ByteBufferBuilder b = fixedBufferRegistry.remove(rt);
-            if (b != null) b.close();
+            if (b != null) closeFixed(b);
         }
         try {
             SequencedMap<RenderType, ByteBufferBuilder> live =
                     Minecraft.getInstance().renderBuffers().bufferSource().fixedBuffers;
             if (live != null) {
                 ByteBufferBuilder b2 = live.remove(rt);
-                if (b2 != null) b2.close();
+                if (b2 != null) closeFixed(b2);
             }
         } catch (Throwable ignored) {
             // immutable fixedBuffers (Iris/Sodium); never received our buffer to begin with
         }
+    }
+
+    private static void closeFixed(ByteBufferBuilder b) {
+        GlintProfiler.count(Stat.FIXED_REMOVE);
+        GlintProfiler.count(Stat.BUILDER_FREE);
+        b.close();
     }
 
     /** Inserts {@code rt}'s persistent buffer into the captured vanilla {@code fixedBufferRegistry}, the
@@ -1394,8 +1556,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  no-op (the shader path doesn't pull from these buffers) rather than a crash. */
     public static void putCapturedFixedBuffer(RenderType rt) {
         if (rt == null) return;
-        OWN.add(rt);
-        if (fixedBufferRegistry == null) return;
+        stamp(rt);
+        if (fixedBufferRegistry == null || fixedBufferRegistry.containsKey(rt)) return;
         putFixedBuffer(fixedBufferRegistry, rt);
     }
 
@@ -1409,66 +1571,285 @@ public final class CustomGlintRenderer extends RenderStateShard {
      * BufferSource's fixed buffers, so the registration isn't needed there anyway. The vanilla
      * {@code fixedBufferRegistry} (captured in RenderBuffersMixin) still holds the RT for the
      * no-shader path.
+     *
+     * <p>Call it every time the type is handed out, not once at creation: a type no draw has asked for in
+     * {@link #IDLE_FRAMES} frames has its builders taken back (sweepIdleFixedBuffers), and the next call puts
+     * them back, in the captured registry too.
      */
     public static void registerLiveFixedBuffer(RenderType rt) {
         if (rt == null) return;
+        if (stamp(rt) && fixedBufferRegistry != null && !fixedBufferRegistry.containsKey(rt)) {
+            putFixedBuffer(fixedBufferRegistry, rt);
+        }
         MultiBufferSource.BufferSource bs = Minecraft.getInstance().renderBuffers().bufferSource();
         SequencedMap<RenderType, ByteBufferBuilder> live = bs.fixedBuffers;
         if (live == null || live.containsKey(rt)) return;
-        OWN.add(rt);
         putFixedBuffer(live, rt);
     }
 
-    // Fixed-buffer maps that refused a put (the immutable ones under Iris/Sodium, or a batching source's). Asked
-    // once, not every frame.
-    private static final Set<Map<RenderType, ByteBufferBuilder>> REFUSED = Collections.newSetFromMap(new IdentityHashMap<>());
+    // A type that must keep its builder (and so its place in the flush order) while idle: the trim covers, which
+    // have to flush before every trim glint type, are created first and never swept.
+    private static void keepFixedBuffer(RenderType rt) {
+        Live l = OWN.get(rt);
+        if (l != null) l.permanent = true;
+    }
 
-    // A builder for rt in fixed. One the map refuses is closed: it holds native memory nothing else would free.
-    private static boolean putFixedBuffer(Map<RenderType, ByteBufferBuilder> fixed, RenderType rt) {
-        if (REFUSED.contains(fixed)) return false;
+    private static final class Live {
+        int frame; // last frame a draw asked for the type
+        boolean permanent;
+        // the sweep took its builders back; the next use puts them back
+        boolean released;
+    }
+
+    // Marks rt used this frame. True when it holds no builders yet (new, or released by the sweep).
+    private static boolean stamp(RenderType rt) {
+        Live l = OWN.get(rt);
+        if (l == null) {
+            OWN.put(rt, l = new Live());
+            l.frame = glintFrame;
+            return true;
+        }
+        l.frame = glintFrame;
+        if (!l.released) return false;
+        l.released = false;
+        return true;
+    }
+
+    // Every fixed buffer costs an endBatch(RenderType) on every BufferSource.endBatch(), used or not, and a GUI
+    // flushes after each item it draws. Types were only let go when their cache evicted them, so the main source
+    // held every glint type of the last few screens (372 after a profile run's chromatic scenes, 745 after the
+    // 8x8 one) and each icon flush walked them all. 1.20.1's useFixedBuffer sweep: a type idle IDLE_FRAMES frames
+    // gives its builders back and stays cached; checked every 32 frames, from beginGlintFrame.
+    private static final int IDLE_FRAMES = 120;
+
+    private static void sweepIdleFixedBuffers() {
+        // forEach: IdentityHashMap's entry iterator makes an Entry per element (JFR, no-perf-mods run).
+        OWN.forEach((rt, l) -> {
+            if (l.permanent || l.released || glintFrame - l.frame <= IDLE_FRAMES) return;
+            l.released = true;
+            releaseFixedBuffers(rt);
+        });
+    }
+
+    // Fixed-buffer maps that refused a put (the immutable ones under Iris/Sodium, or a batching source's). Asked
+    // once, not every frame. Weak, so a source another mod drops isn't pinned here.
+    private static final Set<Map<RenderType, ByteBufferBuilder>> REFUSED =
+            Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
+
+    // A builder for rt in fixed, or null when the map refuses it. One the map refuses is closed: it holds native
+    // memory nothing else would free.
+    @Nullable
+    private static ByteBufferBuilder putFixedBuffer(Map<RenderType, ByteBufferBuilder> fixed, RenderType rt) {
+        if (REFUSED.contains(fixed)) return null;
+        GlintProfiler.count(Stat.BUILDER_ALLOC);
         ByteBufferBuilder buf = new ByteBufferBuilder(rt.bufferSize());
         try {
             fixed.put(rt, buf);
-            return true;
+            GlintProfiler.count(Stat.FIXED_PUT);
+            return buf;
         } catch (UnsupportedOperationException e) {
+            GlintProfiler.count(Stat.BUILDER_FREE);
             buf.close();
             REFUSED.add(fixed);
-            return false;
+            return null;
         }
     }
 
-    // Batching buffer sources
-    // ImmediatelyFast draws HUD items through a buffer source of its own. Its fixed buffers are vanilla's glint
-    // types as they stood when it was made, and it draws every other type before those, with the sort-on-upload
-    // ones (the item's own translucent sheet) last. A glint type made after that is one of the others, so it
-    // drew before its item and its EQUAL depth test matched nothing: no glint on the hotbar. A glint type put
-    // into that source's fixed buffers draws after the item, as vanilla's glint does.
-    private static final ClassValue<Boolean> BATCHING_SOURCE = new ClassValue<>() {
-        @Override protected Boolean computeValue(Class<?> type) {
-            for (Class<?> c = type; c != null; c = c.getSuperclass())
-                if (c.getName().startsWith("net.raphimc.immediatelyfast.")) return true;
-            return false;
-        }
-    };
-    private static final Set<Map<RenderType, ByteBufferBuilder>> ADOPTED = Collections.newSetFromMap(new IdentityHashMap<>());
+    // Other buffer sources
+    // A glint layer is drawn through one VertexMultiConsumer with its item (or body), so every glint type needs a
+    // builder of its own in the source it's drawn into. registerLiveFixedBuffer only gives it one in the main
+    // source. In any other source with vanilla's getBuffer the type lands on the shared builder, and the next
+    // request for a type that source doesn't hold (the next layer, or the item itself) ends that builder while the
+    // multi-consumer still writes to it: "Not building!". ImmediatelyFast's batching sources keep a builder per
+    // type, but draw every type their fixed buffers don't hold first, with the sort-on-upload ones (the item's own
+    // translucent sheet) last, so a glint type outside them drew before its item and its EQUAL depth test matched
+    // nothing: no glint on the hotbar. Putting the type into the source's fixed buffers fixes both.
+    //
+    // The maps this mod put a builder into, with the builders it put there. Weak keys, so a source another mod
+    // drops isn't pinned; a builder is native memory nothing else frees, so each map gets a cleaner that closes
+    // the ones still in it once the map is gone.
+    private static final Map<Map<RenderType, ByteBufferBuilder>, List<ByteBufferBuilder>> ADOPTED =
+            new MapMaker().weakKeys().makeMap();
+    private static final Cleaner ADOPTED_CLEANER = Cleaner.create();
     // every type this mod made a fixed buffer for and has not evicted
-    private static final Set<RenderType> OWN = Collections.newSetFromMap(new IdentityHashMap<>());
+    private static final Map<RenderType, Live> OWN = new IdentityHashMap<>();
 
-    /** True for a RenderType this mod built and still holds a fixed buffer for. */
-    public static boolean isOwnedRenderType(RenderType rt) { return OWN.contains(rt); }
 
     public static void adopt(MultiBufferSource src, RenderType rt) {
-        if (!(src instanceof MultiBufferSource.BufferSource source) || !BATCHING_SOURCE.get(src.getClass())) return;
+        if (!(src instanceof MultiBufferSource.BufferSource source)) return;
         Map<RenderType, ByteBufferBuilder> fixed = source.fixedBuffers;
         // Only this mod's own types. Vanilla's fixed buffers hold the item sheets too, and an item's own sheet moved
         // into that source's fixed buffers is drawn without the GUI lighting it keeps for the others: dim icons.
-        if (fixed == null || !OWN.contains(rt) || fixed == fixedBufferRegistry || fixed.containsKey(rt)) return;
-        if (putFixedBuffer(fixed, rt)) ADOPTED.add(fixed);
+        // The main source gets its builders from registerLiveFixedBuffer, the private GUI source from guiGlintBuffer.
+        if (fixed == null || !OWN.containsKey(rt) || fixed == fixedBufferRegistry || fixed == GUI_GLINT_FIXED
+                || fixed.containsKey(rt)) return;
+        ByteBufferBuilder buf = putFixedBuffer(fixed, rt);
+        if (buf == null) return;
+        GlintProfiler.count(Stat.ADOPT);
+        List<ByteBufferBuilder> held = ADOPTED.get(fixed);
+        if (held == null) {
+            List<ByteBufferBuilder> list = new ArrayList<>();
+            ADOPTED.put(fixed, list);
+            // must not capture fixed, or the map never becomes unreachable
+            ADOPTED_CLEANER.register(fixed, () -> { for (ByteBufferBuilder b : list) b.close(); });
+            held = list;
+        }
+        held.add(buf);
     }
 
+    // Sources with vanilla's getBuffer whose fixed buffers refused a glint type (MultiBufferSource.immediate gives a
+    // source an immutable map). Their glint layers draw from the private GUI source instead, and wait there until
+    // the source flushes its item: drainOverflowFor, from BufferSourceMixin.
+    private static final Set<MultiBufferSource.BufferSource> OVERFLOWED =
+            Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
+
+    // Sources whose getBuffer is vanilla's, and so end the shared builder on a switch. One that overrides it (Iris's
+    // FullyBufferedMultiBufferSource, ImmediatelyFast's) keeps its own builder per type and orders the draws itself.
+    private static final ClassValue<Boolean> SHARED_HANDOFF = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getBuffer", RenderType.class).getDeclaringClass() == MultiBufferSource.BufferSource.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
+
+    /** The buffer for one glint layer of a draw into {@code src}: a builder of its own in {@code src} when
+     *  {@code src} can hold one, else one in the private GUI source that draws right after {@code src} flushes. */
     public static VertexConsumer glintBuffer(MultiBufferSource src, RenderType rt) {
+        // Every glint layer of every fan-out comes through here (or guiAtlasGlintBuffer, or ItemRendererMixin's
+        // deferred GUI path), so glint.layerBuffers counts them in one place. The item trim cover isn't a layer.
+        boolean layer = rt != itemTrimCover;
+        if (layer) GlintProfiler.count(Stat.FANOUT_LAYERS);
         adopt(src, rt);
-        return src.getBuffer(rt);
+        VertexConsumer vc;
+        if (src instanceof MultiBufferSource.BufferSource bs && bs.fixedBuffers != null && OWN.containsKey(rt)
+                && !bs.fixedBuffers.containsKey(rt) && SHARED_HANDOFF.get(bs.getClass())) {
+            GlintProfiler.count(Stat.OVERFLOW);
+            OVERFLOWED.add(bs);
+            vc = guiGlintBuffer(rt);
+        } else {
+            vc = src.getBuffer(rt);
+        }
+        if (layer) markGlintBuffer(vc);
+        return vc;
+    }
+
+    /** {@code source} has drawn everything it started: draw the glint layers its items sent to the private GUI
+     *  source, now that the items' depth is there for them to test against. */
+    public static void drainOverflowFor(MultiBufferSource.BufferSource source) {
+        if (!OVERFLOWED.isEmpty() && OVERFLOWED.remove(source)) drainGuiGlint();
+    }
+
+    /** True for a builder its source already ended. A source of another mod's that keeps one builder for every
+     *  type it holds no buffer of its own for ends it when the next type is asked for, and a write to it throws. */
+    public static boolean isEnded(VertexConsumer vc) {
+        return vc instanceof BufferBuilder b && !b.building;
+    }
+
+    // The glint layer buffers handed out since the last combine (glintBuffer, guiAtlasGlintBuffer and
+    // ItemRendererMixin's deferred GUI path mark them). combine writes quads to them directly through GlintLink, and
+    // clears it; so does prune, for the walks that draw each buffer on its own. Identity, and never allocates per
+    // entry. Render thread only.
+    private static final Set<VertexConsumer> GLINT_LAYER_BUFFERS = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    public static void markGlintBuffer(VertexConsumer vc) {
+        GLINT_LAYER_BUFFERS.add(vc);
+    }
+
+    // Drops ended builders and repeats of one builder, in place. Another mod's source, or a Sodium immediate one,
+    // can hand the same builder back for several RenderTypes, and VertexMultiConsumer throws "Duplicate delegates"
+    // on a repeat. The per-buffer Sodium walks prune too, so a repeat doesn't draw twice.
+    public static void prune(List<VertexConsumer> list) {
+        pruneKeepingMarks(list);
+        GLINT_LAYER_BUFFERS.clear();
+    }
+
+    private static void pruneKeepingMarks(List<VertexConsumer> list) {
+        int n = 0;
+        next:
+        for (int i = 0; i < list.size(); i++) {
+            VertexConsumer vc = list.get(i);
+            if (isEnded(vc)) continue;
+            for (int j = 0; j < n; j++) {
+                if (list.get(j) != vc) continue;
+                // A buffer listed twice is the shared builder of a source with no builder of its own for a glint type,
+                // now begun for whatever was asked for last (the draw's own type, for applyGlint). It takes the plain
+                // putBulkData, so its vertices stay whole for that type.
+                GLINT_LAYER_BUFFERS.remove(vc);
+                continue next;
+            }
+            list.set(n++, vc);
+        }
+        // From the end, not subList(n, size).clear(): that view is an allocation per combine (33 KB a frame in
+        // gui_trims, JFR).
+        for (int i = list.size() - 1; i >= n; i--) list.remove(i);
+    }
+
+    // The links the last combine built, by position from the chain's end. A link whose ends are the same objects is
+    // handed back instead of a new one: a world batch draws every item of a type into the same builders, so the same
+    // pair comes up again and again. Sodium works out a Double's fast-path flag once, at construction, from its two
+    // ends, so only ends whose answer can't change are reused: builders (format fixed for their life) and links built
+    // from them. Our glow recorders answer by their tee state and always get a new link. Render thread only.
+    private static GlintLink[] LAST_LINKS = new GlintLink[8];
+
+    private static boolean reusableEnd(VertexConsumer vc) {
+        return vc instanceof BufferBuilder;
+    }
+
+    // Null when nothing in list is left to write to.
+    @Nullable
+    public static VertexConsumer combine(List<VertexConsumer> list) {
+        return combine(list, false);
+    }
+
+    // combine for a draw that only writes baked quads (putBulkData), never a model walk: a lone glint layer comes back
+    // wrapped so its quads skip Sodium's boxing too. A model walk wants the bare builder, which Sodium writes in bulk.
+    @Nullable
+    public static VertexConsumer combineForQuads(List<VertexConsumer> list) {
+        return combine(list, true);
+    }
+
+    @Nullable
+    private static VertexConsumer combine(List<VertexConsumer> list, boolean quadsOnly) {
+        Set<VertexConsumer> glint = GLINT_LAYER_BUFFERS;
+        try {
+            pruneKeepingMarks(list);
+            if (list.isEmpty()) return null;
+            if (quadsOnly && list.size() == 1 && glint.contains(list.get(0))) return new GlintLink.Single(list.get(0));
+            // A chain of two-way consumers, never vanilla's n-way one, which forwards every call through a capturing
+            // lambda. Sodium still writes a chain of them on its fast path when every end is a builder. Each link is a
+            // GlintLink, which also takes putBulkData without Sodium's boxing and vanilla's per-quad garbage. Built from
+            // the right, so the buffers are written in list order, as the n-way one wrote them.
+            VertexConsumer chain = list.get(list.size() - 1);
+            boolean chainGlint = glint.contains(chain);
+            int k = 0;
+            for (int i = list.size() - 2; i >= 0; i--, k++) {
+                VertexConsumer vc = list.get(i);
+                boolean vcGlint = glint.contains(vc);
+                if (k == LAST_LINKS.length) LAST_LINKS = Arrays.copyOf(LAST_LINKS, k * 2);
+                GlintLink last = LAST_LINKS[k];
+                GlintLink link = last != null && last.joins(vc, vcGlint, chain, chainGlint) && reusableEnd(vc)
+                        && (reusableEnd(chain) || chain instanceof GlintLink)
+                        ? last : new GlintLink(vc, vcGlint, chain, chainGlint);
+                LAST_LINKS[k] = link;
+                chain = link;
+                chainGlint = false; // from here the second end is a link, which takes putBulkData itself
+            }
+            return chain;
+        } finally {
+            glint.clear();
+        }
+    }
+
+    // quads, already in the pose's space after transform, written once into every buffer in glints (glint layers
+    // only, no base). For a draw that knows its quads, so a lone glint layer doesn't go through putBulkData.
+    public static void writeGlintQuads(List<VertexConsumer> glints, List<BakedQuad> quads, PoseStack.Pose pose, int light) {
+        prune(glints);
+        if (glints.isEmpty() || quads.isEmpty()) return;
+        int end = GlintQuads.transform(quads, pose);
+        for (int i = 0; i < glints.size(); i++) GlintQuads.write(glints.get(i), end, light);
     }
 
     // The layer part of a RenderType's name. Only built on a cache miss: the caches key on the Layer itself.
@@ -1479,29 +1860,47 @@ public final class CustomGlintRenderer extends RenderStateShard {
     }
 
     /**
-     * Shared builder for the two POSITION_TEX model-space textured glints (worn armor and horse/entity body).
-     * Both draw the design on Sampler0 through {@code rendertype_glint} with the model-UV scroll matrix and cache
+     * Shared builder for the model-space textured glints (worn armor, horse/entity body, trim), NEW_ENTITY or
+     * POSITION_TEX per {@code entityFormat} (see {@link #modelGlintEntityFormat}).
+     * All draw the design on Sampler0 through {@code rendertype_glint} (or its NEW_ENTITY twin) with the model-UV scroll matrix and cache
      * a persistent fixed buffer; they differ only in the depth / layering / write-mask their coplanar neighbour
      * demands (each caller's TRIED comment explains its own choice), the primitive {@code mode}, the RT name, and
      * the late-for-shaders tag. Mirrors {@link #chromaticRT} on the chromatic side. The caller owns the cache map
      * probe, the colour {@code holder}, {@link #registerLiveFixedBuffer}, and any {@link #tagAsOpaqueDecalForShaders};
      * this method only builds + captures the RenderType.
      */
+    // Off a shader pack the model glints are NEW_ENTITY, the format of the model they draw over. Sodium 0.8 draws a
+    // ModelPart through its cuboid writer only when every buffer it writes takes that format
+    // (BufferBuilderExtension.sodium$canUseIntrinsics(format) is a format identity check, and VertexMultiConsumer
+    // Double asks both ends), so a POSITION_TEX glint layer in a base + glint chain sent the base model, glint and
+    // all, down vanilla's per-vertex Cube.compile (Mekanism's Java models, glinted mob bodies, surface layers). A
+    // glint walk of its own also took vanilla's path while its base took Sodium's, two position computations for one
+    // EQUAL depth test. glint_model and glint_multi_entity draw what rendertype_glint and glint_multi draw. Under a
+    // pack the vanilla rendertype_glint stays: the pack replaces that program, never ours.
+    private static boolean modelGlintEntityFormat(int colorIdx) {
+        if (irisOverridesShaders() || glintModelShader == null) return false;
+        return colorIdx != ALL_COLORS || glintMultiEntityShader != null;
+    }
+
     private static RenderType modelGlintRT(Layer layer, int colorIdx, String namePrefix, String key,
             VertexFormat.Mode mode, float[] holder, DepthTestStateShard depthTest,
             LayeringStateShard layering, WriteMaskStateShard writeMask, CullStateShard cull, float brightness,
-            String texturingName) {
+            String texturingName, boolean entityFormat) {
+        GlintProfiler.count(Stat.RT_BUILD);
         ResourceLocation tex = layer.design();
         int phase = Math.max(colorIdx, 0);
+        ShaderStateShard shader = colorIdx == ALL_COLORS
+                ? (entityFormat ? GLINT_MULTI_ENTITY_SHADER_SHARD : GLINT_MULTI_SHADER_SHARD)
+                : (entityFormat ? GLINT_MODEL_SHADER_SHARD : RENDERTYPE_GLINT_SHADER);
         RenderType rt = RenderType.create(
-                namePrefix + "|" + key.hashCode(),
-                DefaultVertexFormat.POSITION_TEX,
+                namePrefix + "|" + key.hashCode() + (entityFormat ? "|e" : ""),
+                entityFormat ? DefaultVertexFormat.NEW_ENTITY : DefaultVertexFormat.POSITION_TEX,
                 mode,
                 256,
                 false,
                 false,
                 RenderType.CompositeState.builder()
-                        .setShaderState(colorIdx == ALL_COLORS ? GLINT_MULTI_SHADER_SHARD : RENDERTYPE_GLINT_SHADER)
+                        .setShaderState(shader)
                         .setTextureState(glintTextureShard(tex, holder, brightness, layer, colorIdx))
                         .setWriteMaskState(writeMask)
                         .setCullState(cull)
@@ -1521,18 +1920,63 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (colorIdx == ALL_COLORS) return multiTextureShard(tex, layer, brightness);
         return new TextureStateShard(tex, false, false) {
             @Override public void setupRenderState() {
+                beginGlintDraw();
                 bindGlintTexture(tex, holder, brightness);
             }
             @Override public void clearRenderState() {
+                endGlintDraw();
                 super.clearRenderState();
                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             }
         };
     }
 
-    // Builds a RenderType on a cache miss, caches it with its color holder, and hands it out for this frame.
+    // A chromatic shard: Sampler0 base (the white dummy, or a surface the overlay traces), Sampler1 the palette strip,
+    // Sampler2 an optional cutout mask, and the colour modulator at alpha.
+    private static TextureStateShard paletteShard(ResourceLocation base, ResourceLocation palette,
+                                                  @Nullable ResourceLocation mask, float alpha) {
+        return new TextureStateShard(base, false, false) {
+            @Override public void setupRenderState() {
+                beginGlintDraw();
+                RenderSystem.setShaderTexture(0, base);
+                RenderSystem.setShaderTexture(1, palette);
+                if (mask != null) RenderSystem.setShaderTexture(2, mask);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, alpha);
+            }
+            @Override public void clearRenderState() {
+                endGlintDraw();
+                super.clearRenderState();
+                RenderSystem.setShaderTexture(1, 0);
+                if (mask != null) RenderSystem.setShaderTexture(2, 0);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            }
+        };
+    }
+
+    // A textured NEW_ENTITY glint shard: the design on designUnit (0 or 1), the mask, if any, on the other, tinted by
+    // holder. The design texture is looked up when drawn, since a resource reload replaces it.
+    private static TextureStateShard designShard(ResourceLocation design, int designUnit,
+                                                 @Nullable ResourceLocation mask, float[] holder) {
+        int maskUnit = 1 - designUnit;
+        return new TextureStateShard(designUnit == 0 || mask == null ? design : mask, false, false) {
+            @Override public void setupRenderState() {
+                beginGlintDraw();
+                RenderSystem.setShaderTexture(designUnit, getTexture(design));
+                if (mask != null) RenderSystem.setShaderTexture(maskUnit, mask);
+                RenderSystem.setShaderColor(holder[0], holder[1], holder[2], holder[3]);
+            }
+            @Override public void clearRenderState() {
+                endGlintDraw();
+                super.clearRenderState();
+                if (designUnit == 1 || mask != null) RenderSystem.setShaderTexture(1, 0);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            }
+        };
+    }
+
     private static <K> RenderType buildAndCache(Map<K, GlintRT> cache, K key, @Nullable float[] holder,
             @Nullable float[] frameColor, String name, Function<String, RenderType> build) {
+        GlintProfiler.count(Stat.RT_BUILD);
         GlintRT g = new GlintRT(build.apply(name), holder);
         cache.put(key, g);
         return g.use(frameColor);
@@ -1561,8 +2005,9 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return forArmorGlint(glint, layerIdx, frameColor, colorIdx, mode, false);
     }
 
-    // late: the piece has a trim under a shader pack, so this glint has to stay in the same late bucket as the
-    // trim cover drawn after it (see forTrimCover). A separate RenderType, so every other piece keeps its bucket.
+    // late: a separate RenderType in the shader pack's last (LINES) bucket. The worn-armor path used it to keep a
+    // trimmed piece's glint in the trim cover's bucket; the cover moved to WATER_MASK (see tagAfterDecalsForShaders)
+    // and a LINES armor glint would now draw over it, so the armor layer passes false.
     public static RenderType forArmorGlint(Data glint, int layerIdx, float[] frameColor, int colorIdx,
             VertexFormat.Mode mode, boolean late) {
         Layer layer = glint.layers()[layerIdx];
@@ -1571,12 +2016,15 @@ public final class CustomGlintRenderer extends RenderStateShard {
         // Key MUST include the primitive mode: a QUADS and a TRIANGLES RT for the same layer/color are
         // distinct fixed buffers; collapsing them would trip Mixin's "Duplicate delegates" guard. The layer
         // index is in it so two equal layers on one piece get two RenderTypes for the same reason.
-        GlintKey gk = new GlintKey(V_ARMOR | modeBit(mode) | (late ? B_LATE : 0), layer, layerIdx, ci, null);
+        boolean entityFormat = modelGlintEntityFormat(ci);
+        GlintKey gk = probe(V_ARMOR | modeBit(mode) | (late ? B_LATE : 0) | (entityFormat ? B_ENTITY_FORMAT : 0),
+                layer, layerIdx, ci, null);
         GlintRT hit = BY_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(layer.design()) == null) return null;
         String key = glintName("armor|", layer, layerIdx, ci, mode + (late ? "|late" : ""));
         float[] holder = new float[4];
@@ -1594,7 +2042,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 // VIEW_OFFSET_Z_LAYERING so the glint also tests at D-ε, matching exactly.
                 modelGlintRT(layer, ci, MOD_ID + ":custom_armor_glint", key, mode, holder,
                         EQUAL_DEPTH_TEST, VIEW_OFFSET_Z_LAYERING, COLOR_WRITE, NO_CULL, 1.0f,
-                        MOD_ID + ":custom_armor_glint_texturing"));
+                        MOD_ID + ":custom_armor_glint_texturing", entityFormat));
         GlintRT g = new GlintRT(cached, holder);
         BY_ARMOR_GLINT.put(gk, g);
         registerLiveFixedBuffer(cached);
@@ -1633,6 +2081,36 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 triangles ? VertexFormat.Mode.TRIANGLES : VertexFormat.Mode.QUADS, true);
     }
 
+    // A translucent piece on a wearer under a shader pack (Immersive Armors' slime set). It flushes in the LINES
+    // bucket, after the GENERAL_TRANSPARENT one the piece draws in, and tests EQUAL with no lift, so it lands only
+    // where the piece itself wrote depth. The shell variant above is LEQUAL against the opaque depth under the piece,
+    // and an armor texture is mostly empty: the slime set's nested layers discard most of their texels, write no depth
+    // there, and the glint landed on the wearer's skin behind them. 1.20.1's forWornTranslucentGlint.
+    public static RenderType forWornTranslucentGlint(Data glint, int layerIdx, float[] frameColor, int colorIdx) {
+        Layer layer = glint.layers()[layerIdx];
+        int ci = passColorIdx(layer, colorIdx);
+        if (ci == SKIP_PASS) return null;
+        boolean entityFormat = modelGlintEntityFormat(ci);
+        GlintKey gk = probe(V_WORN_TRANSLUCENT | (entityFormat ? B_ENTITY_FORMAT : 0), layer, layerIdx, ci, null);
+        GlintRT hit = BY_HORSE_ARMOR_GLINT.get(gk);
+        if (hit != null) {
+            registerLiveFixedBuffer(hit.rt);
+            return hit.use(frameColor);
+        }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
+        if (getTexture(layer.design()) == null) return null;
+        String key = glintName("wornTranslucent|", layer, layerIdx, ci, "");
+        float[] holder = new float[4];
+        RenderType cached = modelGlintRT(layer, ci, MOD_ID + ":custom_worn_translucent_glint", key,
+                VertexFormat.Mode.QUADS, holder, EQUAL_DEPTH_TEST, NO_LAYERING, COLOR_WRITE, NO_CULL, 1.0f,
+                MOD_ID + ":custom_worn_translucent_glint_texturing", entityFormat);
+        GlintRT g = new GlintRT(cached, holder);
+        BY_HORSE_ARMOR_GLINT.put(gk, g);
+        registerLiveFixedBuffer(cached);
+        tagAsLateRenderForShaders(cached);
+        return g.use(frameColor);
+    }
+
     /**
      * Opaque entity-body glint tagged for late shader render. Off-pack the plain {@link #forEntityGlint} EQUAL
      * path carves the cutout against the body's own written depth (COLOR_WRITE, no depth write); under a shader
@@ -1645,18 +2123,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
         Layer layer = glint.layers()[layerIdx];
         int ci = passColorIdx(layer, colorIdx);
         if (ci == SKIP_PASS) return null;
-        GlintKey gk = new GlintKey(V_ENT_SHADER_CUT, layer, layerIdx, ci, null);
+        boolean entityFormat = modelGlintEntityFormat(ci);
+        GlintKey gk = probe(V_ENT_SHADER_CUT | (entityFormat ? B_ENTITY_FORMAT : 0), layer, layerIdx, ci, null);
         GlintRT hit = BY_HORSE_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(layer.design()) == null) return null;
         String key = glintName("entShaderCut|", layer, layerIdx, ci, "");
         float[] holder = new float[4];
         RenderType cached = modelGlintRT(layer, ci, MOD_ID + ":custom_entity_glint_shader_cutout", key,
                 VertexFormat.Mode.QUADS, holder, EQUAL_DEPTH_TEST, NO_LAYERING, COLOR_WRITE, NO_CULL, 1.0f,
-                MOD_ID + ":custom_entity_glint_shader_cutout_texturing");
+                MOD_ID + ":custom_entity_glint_shader_cutout_texturing", entityFormat);
         GlintRT g = new GlintRT(cached, holder);
         BY_HORSE_ARMOR_GLINT.put(gk, g);
         registerLiveFixedBuffer(cached);
@@ -1685,12 +2165,15 @@ public final class CustomGlintRenderer extends RenderStateShard {
         Layer layer = glint.layers()[layerIdx];
         int ci = passColorIdx(layer, colorIdx);
         if (ci == SKIP_PASS) return null;
-        GlintKey gk = new GlintKey(V_HORSE | modeBit(mode) | (lateForShaders ? B_LATE : 0), layer, layerIdx, ci, null);
+        boolean entityFormat = modelGlintEntityFormat(ci);
+        GlintKey gk = probe(V_HORSE | modeBit(mode) | (lateForShaders ? B_LATE : 0)
+                | (entityFormat ? B_ENTITY_FORMAT : 0), layer, layerIdx, ci, null);
         GlintRT hit = BY_HORSE_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(layer.design()) == null) return null;
         String key = glintName("horse|", layer, layerIdx, ci, mode + (lateForShaders ? "|late" : ""));
         float[] holder = new float[4];
@@ -1720,7 +2203,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                         // the shell path's colour to compensate; the opaque path draws over solid geometry and
                         // needs no lift. Tunable eyeball constant.
                         lateForShaders ? SHELL_GLINT_BRIGHTNESS : 1.0f,
-                        MOD_ID + ":custom_horse_armor_glint_texturing"));
+                        MOD_ID + ":custom_horse_armor_glint_texturing", entityFormat));
         GlintRT g = new GlintRT(cached, holder);
         BY_HORSE_ARMOR_GLINT.put(gk, g);
         registerLiveFixedBuffer(cached);
@@ -1772,12 +2255,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (glintCutoutShader == null) return null;
         Layer layer = glint.layers()[layerIdx];
         ResourceLocation design = layer.design();
-        GlintKey gk = new GlintKey(V_MOUNT, layer, layerIdx, colorIdx, armorTex);
+        GlintKey gk = probe(V_MOUNT, layer, layerIdx, colorIdx, armorTex);
         GlintRT hit = BY_MOUNT_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(design) == null) return null;
         String key = glintName("mountcut|", layer, layerIdx, colorIdx, armorTex);
         float[] holder = new float[4];
@@ -1800,18 +2284,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                     false,
                     RenderType.CompositeState.builder()
                             .setShaderState(GLINT_CUTOUT_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(design, false, false) {
-                                @Override public void setupRenderState() {
-                                    RenderSystem.setShaderTexture(0, getTexture(design));
-                                    RenderSystem.setShaderTexture(1, armorTex);
-                                    RenderSystem.setShaderColor(holder[0], holder[1], holder[2], holder[3]);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderTexture(1, 0);
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
+                            .setTextureState(designShard(design, 0, armorTex, holder))
                             .setWriteMaskState(COLOR_WRITE)
                             .setCullState(NO_CULL)
                             // LEQUAL, and the camera-ward bias that beats the coplanar tie lives in the
@@ -1855,12 +2328,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (glintModelShader == null) return null;
         Layer layer = glint.layers()[layerIdx];
         ResourceLocation design = layer.design();
-        GlintKey gk = new GlintKey(V_ELYTRA, layer, layerIdx, colorIdx, null);
+        GlintKey gk = probe(V_ELYTRA, layer, layerIdx, colorIdx, null);
         GlintRT hit = BY_MOUNT_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(design) == null) return null;
         String key = glintName("elytra|", layer, layerIdx, colorIdx, "");
         float[] holder = new float[4];
@@ -1872,16 +2346,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                     256, false, false,
                     RenderType.CompositeState.builder()
                             .setShaderState(GLINT_MODEL_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(design, false, false) {
-                                @Override public void setupRenderState() {
-                                    RenderSystem.setShaderTexture(0, getTexture(design));
-                                    RenderSystem.setShaderColor(holder[0], holder[1], holder[2], holder[3]);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
+                            .setTextureState(designShard(design, 0, null, holder))
                             .setWriteMaskState(COLOR_WRITE)
                             .setCullState(NO_CULL)
                             // EQUAL against the base elytra's own cutout depth (same VIEW_OFFSET), so only the
@@ -1908,12 +2373,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static RenderType forMountChromaticGlint(Data glint, int layerIdx, ResourceLocation armorTex) {
         if (chromaticCutoutShader == null) return null;
         Layer layer = glint.layers()[layerIdx];
-        GlintKey gk = new GlintKey(V_MOUNT_CHROMA, layer, layerIdx, 0, armorTex);
+        GlintKey gk = probe(V_MOUNT_CHROMA, layer, layerIdx, 0, armorTex);
         GlintRT hit = BY_MOUNT_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(null);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         int[] colors = chromaticColors(layer.colors());
         final int colorCount = Math.min(colors.length, 8);   // 8 = the palette texels the chromatic fsh reads
         final ResourceLocation white = getWhiteTexture();
@@ -1930,20 +2396,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                     false,
                     RenderType.CompositeState.builder()
                             .setShaderState(CHROMATIC_CUTOUT_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(white, false, false) {
-                                @Override public void setupRenderState() {
-                                    RenderSystem.setShaderTexture(0, white);
-                                    RenderSystem.setShaderTexture(1, palette);
-                                    RenderSystem.setShaderTexture(2, armorTex);
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderTexture(1, 0);
-                                    RenderSystem.setShaderTexture(2, 0);
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
+                            .setTextureState(paletteShard(white, palette, armorTex, 1.0f))
                             .setWriteMaskState(COLOR_WRITE)
                             .setCullState(NO_CULL)
                             // Same coplanar depth setup as forMountArmorGlint: LEQUAL, NO_LAYERING, the bias is in
@@ -1970,12 +2423,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static RenderType forElytraChromaticGlint(Data glint, int layerIdx) {
         if (chromaticModelShader == null) return null;
         Layer layer = glint.layers()[layerIdx];
-        GlintKey gk = new GlintKey(V_ELYTRA_CHROMA, layer, layerIdx, 0, null);
+        GlintKey gk = probe(V_ELYTRA_CHROMA, layer, layerIdx, 0, null);
         GlintRT hit = BY_MOUNT_ARMOR_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(null);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         int[] colors = chromaticColors(layer.colors());
         final int colorCount = Math.min(colors.length, 8);   // 8 = the palette texels the chromatic fsh reads
         final ResourceLocation white = getWhiteTexture();
@@ -1990,18 +2444,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                     256, false, false,
                     RenderType.CompositeState.builder()
                             .setShaderState(CHROMATIC_MODEL_SHADER_SHARD)
-                            .setTextureState(new TextureStateShard(white, false, false) {
-                                @Override public void setupRenderState() {
-                                    RenderSystem.setShaderTexture(0, white);
-                                    RenderSystem.setShaderTexture(1, palette);
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                                @Override public void clearRenderState() {
-                                    super.clearRenderState();
-                                    RenderSystem.setShaderTexture(1, 0);
-                                    RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-                                }
-                            })
+                            .setTextureState(paletteShard(white, palette, null, 1.0f))
                             .setWriteMaskState(COLOR_WRITE)
                             .setCullState(NO_CULL)
                             // EQUAL against the base elytra's cutout depth (same VIEW_OFFSET), no shader bias, so
@@ -2067,6 +2510,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // out the same colors and light as the trim under it.
     public static RenderType forTrimCover() {
         if (trimCover == null) {
+            GlintProfiler.count(Stat.RT_BUILD);
             trimCover = RenderType.create(
                     MOD_ID + ":trim_cover",
                     DefaultVertexFormat.NEW_ENTITY,
@@ -2082,10 +2526,38 @@ public final class CustomGlintRenderer extends RenderStateShard {
                             .setLayeringState(TRIM_LIFT_LAYERING)
                             .createCompositeState(true));
             putCapturedFixedBuffer(trimCover);
-            tagAsLateRenderForShaders(trimCover);
+            keepFixedBuffer(trimCover);
+            tagAfterDecalsForShaders(trimCover);
         }
         registerLiveFixedBuffer(trimCover);
         return trimCover;
+    }
+
+    // armorCutoutNoCull of tex with TRIM_LIFT_LAYERING: a piece redrawn as its own draw left it, one step in front of
+    // both the body it lies on and worn armor (VIEW_OFFSET_Z_LAYERING), so neither one's EQUAL glint passes on it,
+    // whichever order the batches flush in. For equipment another mod draws on its mount's own model at the body's
+    // depth (Ice and Fire's saddles, bridles and chests). No fixed buffer: it draws in whatever order its source puts
+    // it, which the lift makes not matter. One per texture, and only a handful of textures ever ask.
+    private static final Map<ResourceLocation, RenderType> LIFTED_CUTOUTS = new HashMap<>();
+
+    public static RenderType forLiftedCutout(ResourceLocation tex) {
+        return LIFTED_CUTOUTS.computeIfAbsent(tex, t -> {
+            GlintProfiler.count(Stat.RT_BUILD);
+            return RenderType.create(
+                    MOD_ID + ":lifted_cutout|" + t,
+                    DefaultVertexFormat.NEW_ENTITY,
+                    VertexFormat.Mode.QUADS,
+                    1536, true, false,
+                    RenderType.CompositeState.builder()
+                            .setShaderState(RENDERTYPE_ARMOR_CUTOUT_NO_CULL_SHADER)
+                            .setTextureState(new TextureStateShard(t, false, false))
+                            .setTransparencyState(NO_TRANSPARENCY)
+                            .setCullState(NO_CULL)
+                            .setLightmapState(LIGHTMAP)
+                            .setOverlayState(OVERLAY)
+                            .setLayeringState(TRIM_LIFT_LAYERING)
+                            .createCompositeState(true));
+        });
     }
 
     // forArmorGlint with TRIM_LIFT_LAYERING in place of VIEW_OFFSET_Z_LAYERING, so EQUAL lands on the cover's depth.
@@ -2093,17 +2565,20 @@ public final class CustomGlintRenderer extends RenderStateShard {
         Layer layer = glint.layers()[layerIdx];
         int ci = passColorIdx(layer, colorIdx);
         if (ci == SKIP_PASS) return null;
-        GlintKey gk = new GlintKey(V_TRIM, layer, layerIdx, ci, null);
+        boolean entityFormat = modelGlintEntityFormat(ci);
+        GlintKey gk = probe(V_TRIM | (entityFormat ? B_ENTITY_FORMAT : 0), layer, layerIdx, ci, null);
         GlintRT hit = BY_TRIM_GLINT.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(layer.design()) == null) return null;
         String key = glintName("trim|", layer, layerIdx, ci, "");
         float[] holder = new float[4];
         RenderType cached = modelGlintRT(layer, ci, MOD_ID + ":custom_trim_glint", key, VertexFormat.Mode.QUADS, holder,
-                EQUAL_DEPTH_TEST, TRIM_LIFT_LAYERING, COLOR_WRITE, NO_CULL, 1.0f, MOD_ID + ":custom_trim_glint_texturing");
+                EQUAL_DEPTH_TEST, TRIM_LIFT_LAYERING, COLOR_WRITE, NO_CULL, 1.0f, MOD_ID + ":custom_trim_glint_texturing",
+                entityFormat);
         GlintRT g = new GlintRT(cached, holder);
         BY_TRIM_GLINT.put(gk, g);
         registerLiveFixedBuffer(cached);
@@ -2120,52 +2595,139 @@ public final class CustomGlintRenderer extends RenderStateShard {
         tagAsLateRenderForShaders(rt);
         return rt;
     }
+
+    // The same trick on the item: its trim is a generated layer (a trims/items/ sprite) whose faces lie on the armor
+    // layer's, so the cover draws the trim's quads again from the block atlas, cut out so only its opaque texels
+    // count, pulled nearer, and the trim glint's EQUAL test passes on those alone. The pull is the polygon offset
+    // only. The worn trim's modelview scale moves a GUI icon sideways by a fraction of a pixel, which the cover
+    // would show as a seam against the trim under it.
+    private static final LayeringStateShard ITEM_TRIM_LIFT_LAYERING = new LayeringStateShard("customglint_item_trim_lift",
+            () -> {
+                RenderSystem.polygonOffset(0.0f, TRIM_OFFSET_UNITS);
+                RenderSystem.enablePolygonOffset();
+            },
+            () -> {
+                RenderSystem.polygonOffset(0.0f, 0.0f);
+                RenderSystem.disablePolygonOffset();
+            });
+    private static RenderType itemTrimCover;
+
+    // entityCutout on the block atlas, where the item trim sprites live, with ITEM_TRIM_LIFT_LAYERING. Permanent, so
+    // it flushes after the item's own glint (which then can't show on the trim) and before the trim glint.
+    public static RenderType forItemTrimCover() {
+        if (itemTrimCover == null) {
+            GlintProfiler.count(Stat.RT_BUILD);
+            itemTrimCover = RenderType.create(
+                    MOD_ID + ":item_trim_cover",
+                    DefaultVertexFormat.NEW_ENTITY,
+                    VertexFormat.Mode.QUADS,
+                    256, true, false,
+                    RenderType.CompositeState.builder()
+                            .setShaderState(RENDERTYPE_ENTITY_CUTOUT_SHADER)
+                            .setTextureState(new TextureStateShard(TextureAtlas.LOCATION_BLOCKS, false, false))
+                            .setTransparencyState(NO_TRANSPARENCY)
+                            .setCullState(NO_CULL)
+                            .setLightmapState(LIGHTMAP)
+                            .setOverlayState(OVERLAY)
+                            .setLayeringState(ITEM_TRIM_LIFT_LAYERING)
+                            .createCompositeState(true));
+            putCapturedFixedBuffer(itemTrimCover);
+            keepFixedBuffer(itemTrimCover);
+            tagAfterDecalsForShaders(itemTrimCover);
+        }
+        registerLiveFixedBuffer(itemTrimCover);
+        return itemTrimCover;
+    }
+
+    // forGlint's flat item glint with ITEM_TRIM_LIFT_LAYERING, so EQUAL lands on the item trim cover's depth.
+    public static RenderType forItemTrimGlint(Data glint, int layerIdx, float[] frameColor, int colorIdx) {
+        return itemGlint(BY_ITEM_TRIM_GLINT, V_ITEM_TRIM, "custom_item_trim_glint", ITEM_TRIM_LIFT_LAYERING, true,
+                glint, layerIdx, frameColor, true, colorIdx, false);
+    }
+
+    // forChromaticGlint's flat item slick with ITEM_TRIM_LIFT_LAYERING. Off a shader pack only, like every in-phase
+    // chromatic draw.
+    public static RenderType forChromaticItemTrimGlint(Data glint, int layerIdx) {
+        if (chromaticShader == null) return null;
+        ensureAtlasDims();
+        RenderType rt = chromaticRT(glint.layers()[layerIdx], "itemtrim", layerIdx, cachedAtlasW / 16.0f,
+                cachedAtlasH / 16.0f, ITEM_TRIM_LIFT_LAYERING);
+        tagAsLateRenderForShaders(rt);
+        return rt;
+    }
+
     public static RenderType forGlint(Data glint, int layerIdx, float[] frameColor, boolean isItem, int colorIdx) {
         // isItem=true → flat item model (sword, tool, etc.) → scale 8.0 matches vanilla glint().
         // isItem=false → 3D entity model (trident, etc.) → 1.0 gives visible pattern detail;
         // vanilla entityGlint() uses 0.16 but that tiles too infrequently for custom designs.
         // 1024x512 is the atlas the 8.0 was tuned against, and it is NOT square, so the two axes are
         // calibrated separately: one shared factor stretches a design into diamonds on a taller atlas.
+        // layerIdx is in the key so two equal layers at different indices get two RenderTypes. One RenderType twice
+        // in applyGlint's VertexMultiConsumer is the "Duplicate delegates" crash under Sodium.
+        return forGlint(glint, layerIdx, frameColor, isItem, colorIdx, !isItem);
+    }
+
+    // modelParts: the draw writes vertices one at a time (model parts, a Uranus model), which a NEW_ENTITY glint
+    // serves better (Sodium's cuboid writer, BufferBuilder's one-call path); false for baked quads drawn at the 3D
+    // scale (a backpack), which GlintQuads pushes and a POSITION_TEX glint serves with fewer bytes.
+    public static RenderType forGlint(Data glint, int layerIdx, float[] frameColor, boolean isItem, int colorIdx,
+                                      boolean modelParts) {
+        return itemGlint(BY_GLINT_ITEM, V_ITEM | (isItem ? B_ISITEM : 0), "custom_glint", NO_LAYERING, false,
+                glint, layerIdx, frameColor, isItem, colorIdx, modelParts);
+    }
+
+    private static RenderType itemGlint(Map<GlintKey, GlintRT> cache, int variant, String name,
+            LayeringStateShard layering, boolean lateForShaders, Data glint, int layerIdx, float[] frameColor,
+            boolean isItem, int colorIdx, boolean modelParts) {
         Layer layer = glint.layers()[layerIdx];
         int ci = passColorIdx(layer, colorIdx);
         if (ci == SKIP_PASS) return null;
-        // layerIdx is in the key so two equal layers at different indices get two RenderTypes. One RenderType twice
-        // in applyGlint's VertexMultiConsumer is the "Duplicate delegates" crash under Sodium.
-        GlintKey gk = new GlintKey(V_ITEM | (isItem ? B_ISITEM : 0), layer, layerIdx, ci, null);
-        GlintRT hit = BY_GLINT_ITEM.get(gk);
+        // A model item (trident, shield, any BEWLR item) draws model parts through this glint, so it takes NEW_ENTITY
+        // like the other model glints (see modelGlintEntityFormat). Baked quads (a flat icon, a backpack) stay
+        // POSITION_TEX: Sodium's cuboid writer never draws them, and GlintQuads pushes fewer bytes.
+        boolean entityFormat = modelParts && modelGlintEntityFormat(ci);
+        GlintKey gk = probe(variant | (entityFormat ? B_ENTITY_FORMAT : 0), layer, layerIdx, ci, null);
+        GlintRT hit = cache.get(gk);
         if (hit != null) {
             registerLiveFixedBuffer(hit.rt);
             return hit.use(frameColor);
         }
+        gk = gk.copy(); // the probe is shared; a miss keeps its own key from here
         if (getTexture(layer.design()) == null) return null;
         ensureAtlasDims();
         float scaleU = isItem ? (8.0f * cachedAtlasW / 1024.0f) : 1.0f;
         float scaleV = isItem ? (8.0f * cachedAtlasH / 512.0f) : 1.0f;
+        GlintProfiler.count(Stat.RT_BUILD);
         String key = glintName("", layer, layerIdx, ci, isItem);
         ResourceLocation tex = layer.design();
         float[] holder = new float[4];
         int phase = Math.max(ci, 0);
+        ShaderStateShard shader = ci == ALL_COLORS
+                ? (entityFormat ? GLINT_MULTI_ENTITY_SHADER_SHARD : GLINT_MULTI_SHADER_SHARD)
+                : (entityFormat ? GLINT_MODEL_SHADER_SHARD : RENDERTYPE_GLINT_SHADER);
         RenderType rt = RenderType.create(
-                MOD_ID + ":custom_glint|" + key.hashCode(),
-                DefaultVertexFormat.POSITION_TEX,
+                MOD_ID + ":" + name + "|" + key.hashCode() + (entityFormat ? "|e" : ""),
+                entityFormat ? DefaultVertexFormat.NEW_ENTITY : DefaultVertexFormat.POSITION_TEX,
                 VertexFormat.Mode.QUADS,
                 256,
                 false,
                 false,
                 RenderType.CompositeState.builder()
-                        .setShaderState(ci == ALL_COLORS ? GLINT_MULTI_SHADER_SHARD : RENDERTYPE_GLINT_SHADER)
+                        .setShaderState(shader)
                         .setTextureState(glintTextureShard(tex, holder, 1.0f, layer, ci))
                         .setWriteMaskState(COLOR_WRITE)
                         .setCullState(NO_CULL)
                         .setDepthTestState(EQUAL_DEPTH_TEST)
+                        .setLayeringState(layering)
                         .setTransparencyState(GLINT_TRANSPARENCY)
-                        .setTexturingState(new TexturingStateShard(MOD_ID + ":custom_glint_texturing",
+                        .setTexturingState(new TexturingStateShard(MOD_ID + ":" + name + "_texturing",
                                 () -> setItemScrollMatrix(layer, phase, scaleU, scaleV), RenderSystem::resetTextureMatrix))
                         .createCompositeState(false));
         putCapturedFixedBuffer(rt);
         GlintRT g = new GlintRT(rt, holder);
-        BY_GLINT_ITEM.put(gk, g);
+        cache.put(gk, g);
         registerLiveFixedBuffer(rt);
+        if (lateForShaders) tagAsLateRenderForShaders(rt);
         return g.use(frameColor);
     }
 
@@ -2197,7 +2759,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  shows two different colours at once instead of one. Mirrors the 1.20.1 GLOW_RING_PHASE_OFFSET. */
     public static final float GLOW_RING_PHASE_OFFSET = 0.5f;
 
-    /** Animates through an int[] color array using game time. Default speed=1, interpolate=true. */
     public static int computeAnimatedGlowColor(int[] colors) {
         return computeAnimatedGlowColor(colors, 1.0f, true);
     }
@@ -2310,7 +2871,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     private CustomGlintRenderer() { super("", () -> {}, () -> {}); }
 
-    // Shader-mod detection
     // Reflective so we don't need a compileOnly dep on the shader mod. Resolved once and
     // cached. Consumed by compat outline RTs to decide their shader-pack-safe routing.
     private static volatile boolean SHADER_LOOKUP_DONE = false;
@@ -2350,11 +2910,67 @@ public final class CustomGlintRenderer extends RenderStateShard {
             }
         }
         if (SHADER_IS_IN_USE == null) return false;
+        GlintProfiler.count(Stat.IRIS_CALL);
         try {
-            Object inst = SHADER_GET_INSTANCE.invoke(null);
-            return (Boolean) SHADER_IS_IN_USE.invoke(inst);
+            Object inst = SHADER_GET_INSTANCE.invoke(null, NO_ARGS);
+            return (Boolean) SHADER_IS_IN_USE.invoke(inst, NO_ARGS);
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** True while Iris replaces the programs of what is being drawn now: its pipeline's shouldOverrideShaders, the
+     *  question Iris's own MixinGameRenderer asks, true for the world pass and false in the GUI and HUD. Every choice
+     *  between our program and a pack's (one-pass colours, the tinted design, in-phase chromatic or the post-Iris
+     *  capture, the model glint's format) asks this, not isShaderPackActive: with a pack loaded the GUI still draws
+     *  our programs, and asking the latter there drew an 8x8 icon screen in 5760 draws a frame against 1.20.1's 724
+     *  and sent every chromatic icon to a post-pass overlay drain. 1.20.1's irisShouldOverrideShaders. */
+    public static boolean irisOverridesShaders() {
+        if (!isShaderPackActive()) return false;
+        GlintProfiler.count(Stat.IRIS_CALL);
+        return IrisOverride.get();
+    }
+
+    // Method handles, not reflection: asked per glint layer per draw.
+    private static final class IrisOverride {
+        @Nullable private static final MethodHandle MANAGER, PIPELINE, OVERRIDES;
+        @Nullable private static final Class<?> SHADER_PIPELINE;
+
+        static {
+            MethodHandle manager = null, pipeline = null, overrides = null;
+            Class<?> shaderPipeline = null;
+            try {
+                MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
+                Class<?> pm = Class.forName("net.irisshaders.iris.pipeline.PipelineManager");
+                Class<?> wrp = Class.forName("net.irisshaders.iris.pipeline.WorldRenderingPipeline");
+                shaderPipeline = Class.forName("net.irisshaders.iris.pipeline.ShaderRenderingPipeline");
+                manager = lookup.findStatic(iris, "getPipelineManager", MethodType.methodType(pm))
+                        .asType(MethodType.methodType(Object.class));
+                pipeline = lookup.findVirtual(pm, "getPipelineNullable", MethodType.methodType(wrp))
+                        .asType(MethodType.methodType(Object.class, Object.class));
+                overrides = lookup.findVirtual(shaderPipeline, "shouldOverrideShaders", MethodType.methodType(boolean.class))
+                        .asType(MethodType.methodType(boolean.class, Object.class));
+            } catch (Throwable t) {
+                manager = null;
+            }
+            MANAGER = manager;
+            PIPELINE = pipeline;
+            OVERRIDES = overrides;
+            SHADER_PIPELINE = shaderPipeline;
+        }
+
+        // A pipeline that isn't a shader pipeline reads false, as in Iris's own check.
+        static boolean get() {
+            if (MANAGER == null || PIPELINE == null || OVERRIDES == null || SHADER_PIPELINE == null) return false;
+            try {
+                Object pm = (Object) MANAGER.invokeExact();
+                if (pm == null) return false;
+                Object pipe = (Object) PIPELINE.invokeExact(pm);
+                return SHADER_PIPELINE.isInstance(pipe) && (boolean) OVERRIDES.invokeExact(pipe);
+            } catch (Throwable t) {
+                return false;
+            }
         }
     }
 
@@ -2399,12 +3015,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
         if (IRIS_GET_PIPELINE_MANAGER == null || IRIS_GET_PIPELINE_NULLABLE == null || IRIS_GET_PHASE == null)
             return false;
+        GlintProfiler.count(Stat.IRIS_CALL);
         try {
-            Object pm = IRIS_GET_PIPELINE_MANAGER.invoke(null);
+            Object pm = IRIS_GET_PIPELINE_MANAGER.invoke(null, NO_ARGS);
             if (pm == null) return false;
-            Object pipe = IRIS_GET_PIPELINE_NULLABLE.invoke(pm);
+            Object pipe = IRIS_GET_PIPELINE_NULLABLE.invoke(pm, NO_ARGS);
             if (pipe == null) return false;
-            Object ph = IRIS_GET_PHASE.invoke(pipe);
+            Object ph = IRIS_GET_PHASE.invoke(pipe, NO_ARGS);
             return ph == IRIS_PHASE_HAND_SOLID || ph == IRIS_PHASE_HAND_TRANSLUCENT;
         } catch (Throwable t) {
             return false;
@@ -2420,14 +3037,38 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // can't reject the interior → outline reads as a filled silhouette. Tagging the outline RT as
     // LINES (last bucket) forces the shader mod to flush ALL item geometry first, then our outline; depth
     // ordering works in every camera context (1P / 3P / GROUND). Reflective to avoid compileOnly.
+    public static void tagAsLateRenderForShaders(RenderType rt) {
+        tagForShaders(rt, "LINES");
+    }
+
+    // OPAQUE_DECAL counterpart of tagAsLateRenderForShaders. The FullyBufferedMultiBufferSource flushes by
+    // TransparencyType in enum order (OPAQUE → OPAQUE_DECAL → GENERAL_TRANSPARENT → DECAL → WATER_MASK → LINES).
+    // Tagging a glint OPAQUE_DECAL makes it flush right AFTER opaque geometry but BEFORE the GENERAL_TRANSPARENT
+    // pass that draws translucent bases (the slime outer shell). So the glint depth-tests against a buffer
+    // holding only stable opaque geometry, never the shell's own Iris-re-sorted translucent depth, which is what
+    // made a LINES-tagged shell glint flicker with camera angle and drop out at distance. Reflective, no compileOnly.
+    public static void tagAsOpaqueDecalForShaders(RenderType rt) {
+        tagForShaders(rt, "OPAQUE_DECAL");
+    }
+
+    // WATER_MASK: after every glint (DECAL), before the late LINES bucket. For a type shared by every piece of a
+    // kind, like the trim cover. Iris orders each bucket by a graph of what was submitted before what, rebuilt each
+    // frame; a shared type in the same bucket as per-piece glint types joins every piece's types into one cycle,
+    // and solving that cost 43 ms and 59 MB a frame with a crowd in trimmed armor on 1.20.1.
+    public static void tagAfterDecalsForShaders(RenderType rt) {
+        tagForShaders(rt, "WATER_MASK");
+    }
+
     private static volatile boolean SHADER_TT_LOOKUP_DONE = false;
     private static volatile Method SHADER_TT_SET = null;
-    private static volatile Object SHADER_TT_LINES = null;
+    @SuppressWarnings("rawtypes")
+    private static volatile Class<? extends Enum> SHADER_TT_TYPE = null;
     // Weak, so an evicted glint RenderType leaves the set with it rather than staying pinned until reload.
     private static final Set<RenderType> SHADER_TT_TAGGED =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
-    public static void tagAsLateRenderForShaders(RenderType rt) {
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void tagForShaders(RenderType rt, String bucket) {
         if (rt == null) return;
         if (SHADER_TT_TAGGED.contains(rt)) return;
         if (!SHADER_TT_LOOKUP_DONE) {
@@ -2437,60 +3078,21 @@ public final class CustomGlintRenderer extends RenderStateShard {
                         Class<?> ttCls = Class.forName("net.irisshaders.batchedentityrendering.impl.TransparencyType");
                         Class<?> bshCls = Class.forName("net.irisshaders.batchedentityrendering.impl.BlendingStateHolder");
                         SHADER_TT_SET = bshCls.getMethod("setTransparencyType", ttCls);
-                        @SuppressWarnings({"rawtypes", "unchecked"})
-                        Object lines = Enum.valueOf((Class<? extends Enum>) ttCls, "LINES");
-                        SHADER_TT_LINES = lines;
+                        SHADER_TT_TYPE = (Class<? extends Enum>) ttCls;
                     } catch (Throwable ignored) {
                         SHADER_TT_SET = null;
-                        SHADER_TT_LINES = null;
+                        SHADER_TT_TYPE = null;
                     }
                     SHADER_TT_LOOKUP_DONE = true;
                 }
             }
         }
-        if (SHADER_TT_SET != null && SHADER_TT_LINES != null) {
-            try { SHADER_TT_SET.invoke(rt, SHADER_TT_LINES); } catch (Throwable ignored) {}
+        if (SHADER_TT_SET != null && SHADER_TT_TYPE != null) {
+            GlintProfiler.count(Stat.IRIS_CALL);
+            try { SHADER_TT_SET.invoke(rt, Enum.valueOf(SHADER_TT_TYPE, bucket)); } catch (Throwable ignored) {}
         }
         SHADER_TT_TAGGED.add(rt);
     }
-
-    // OPAQUE_DECAL counterpart of tagAsLateRenderForShaders. The FullyBufferedMultiBufferSource flushes by
-    // TransparencyType in enum order (OPAQUE → OPAQUE_DECAL → GENERAL_TRANSPARENT → DECAL → WATER_MASK → LINES).
-    // Tagging a glint OPAQUE_DECAL makes it flush right AFTER opaque geometry but BEFORE the GENERAL_TRANSPARENT
-    // pass that draws translucent bases (the slime outer shell). So the glint depth-tests against a buffer
-    // holding only stable opaque geometry, never the shell's own Iris-re-sorted translucent depth, which is what
-    // made a LINES-tagged shell glint flicker with camera angle and drop out at distance. Reflective, no compileOnly.
-    private static volatile boolean SHADER_TT_OD_LOOKUP_DONE = false;
-    private static volatile Method SHADER_TT_OD_SET = null;
-    private static volatile Object SHADER_TT_OPAQUE_DECAL = null;
-
-    public static void tagAsOpaqueDecalForShaders(RenderType rt) {
-        if (rt == null) return;
-        if (SHADER_TT_TAGGED.contains(rt)) return;
-        if (!SHADER_TT_OD_LOOKUP_DONE) {
-            synchronized (CustomGlintRenderer.class) {
-                if (!SHADER_TT_OD_LOOKUP_DONE) {
-                    try {
-                        Class<?> ttCls = Class.forName("net.irisshaders.batchedentityrendering.impl.TransparencyType");
-                        Class<?> bshCls = Class.forName("net.irisshaders.batchedentityrendering.impl.BlendingStateHolder");
-                        SHADER_TT_OD_SET = bshCls.getMethod("setTransparencyType", ttCls);
-                        @SuppressWarnings({"rawtypes", "unchecked"})
-                        Object od = Enum.valueOf((Class<? extends Enum>) ttCls, "OPAQUE_DECAL");
-                        SHADER_TT_OPAQUE_DECAL = od;
-                    } catch (Throwable ignored) {
-                        SHADER_TT_OD_SET = null;
-                        SHADER_TT_OPAQUE_DECAL = null;
-                    }
-                    SHADER_TT_OD_LOOKUP_DONE = true;
-                }
-            }
-        }
-        if (SHADER_TT_OD_SET != null && SHADER_TT_OPAQUE_DECAL != null) {
-            try { SHADER_TT_OD_SET.invoke(rt, SHADER_TT_OPAQUE_DECAL); } catch (Throwable ignored) {}
-        }
-        SHADER_TT_TAGGED.add(rt);
-    }
-
 
     // The shader mod's shadow pass re-invokes the full entity/item render pipeline to populate the
     // shadowmap. If we run our outline path during shadows, two things go wrong:
@@ -2501,6 +3103,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
     //      shadowmap; it would just produce wrong shadows for the outline shell.
     // Skip the whole outline path when shadows are being rendered. Reflective lookup so we
     // don't need a compileOnly dep.
+    // Method.invoke takes varargs: a call with no arguments builds an empty array each time, and these run per
+    // object per frame (iris.reflectiveCall, 79 a frame in a world scene; JFR, isInShadowPass).
+    private static final Object[] NO_ARGS = new Object[0];
+
     private static volatile boolean SHADOW_LOOKUP_DONE = false;
     private static volatile Method SHADOW_IS_RENDERING = null;
 
@@ -2519,10 +3125,47 @@ public final class CustomGlintRenderer extends RenderStateShard {
             }
         }
         if (SHADOW_IS_RENDERING == null) return false;
+        GlintProfiler.count(Stat.IRIS_CALL);
         try {
-            return (Boolean) SHADOW_IS_RENDERING.invoke(null);
+            return (Boolean) SHADOW_IS_RENDERING.invoke(null, NO_ARGS);
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    // Worn pieces a compat module glints and rings itself, by teeing the mod's own draw (GeckoLib armor,
+    // Mekanism's special armor). The vanilla armor layer still runs for them, and its re-render of the piece
+    // would glint it again: through GeckoLib it ran the whole Geo render a second time, which the tee caught
+    // too, so the layers were written three times; on Mekanism it glinted the plain armor model, which no
+    // Mekanism piece is drawn with.
+    private static final List<Predicate<ItemStack>> GLINTED_ELSEWHERE = new CopyOnWriteArrayList<>();
+
+    // While test holds, the vanilla armor layer leaves the piece's glint, trim cover and glow ring to whoever
+    // draws it. Asked once per piece per frame, on the render thread.
+    public static void addArmorGlintedElsewhere(Predicate<ItemStack> test) {
+        GLINTED_ELSEWHERE.add(test);
+    }
+
+    public static boolean armorGlintedElsewhere(ItemStack stack) {
+        for (int i = 0; i < GLINTED_ELSEWHERE.size(); i++) if (GLINTED_ELSEWHERE.get(i).test(stack)) return true;
+        return false;
+    }
+
+    // What /glintprofile reports at the end of each scenario: every cache and buffer pool this class keeps.
+    static {
+        GlintProfiler.gauge("rt.item", BY_GLINT_ITEM::size);
+        GlintProfiler.gauge("rt.armor", BY_ARMOR_GLINT::size);
+        GlintProfiler.gauge("rt.entity", BY_HORSE_ARMOR_GLINT::size);
+        GlintProfiler.gauge("rt.mount", BY_MOUNT_ARMOR_GLINT::size);
+        GlintProfiler.gauge("rt.trim", () -> BY_TRIM_GLINT.size() + BY_ITEM_TRIM_GLINT.size());
+        GlintProfiler.gauge("rt.chromatic", BY_CHROMATIC::size);
+        GlintProfiler.gauge("rt.overlay", () -> BY_CHROMATIC_OVERLAY.size() + BY_GLINT_OVERLAY.size());
+        GlintProfiler.gauge("buffer.ownTypes", OWN::size);
+        GlintProfiler.gauge("buffer.mainFixed", () -> fixedBufferRegistry == null ? -1 : fixedBufferRegistry.size());
+        GlintProfiler.gauge("buffer.guiFixed", GUI_GLINT_FIXED::size);
+        GlintProfiler.gauge("buffer.adoptedSources", ADOPTED::size);
+        GlintProfiler.gauge("texture.designs", TEXTURE_CACHE::size);
+        GlintProfiler.gauge("texture.palettes", PALETTE_CACHE::size);
+        GlintProfiler.gauge("texture.guiAtlasCells", GUI_DESIGN_CELLS::size);
     }
 }

@@ -1,7 +1,10 @@
 package net.tunamods.customglint.common.mixin;
 
+import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.world.inventory.CraftingContainer;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.SmithingTemplateItem;
 import net.tunamods.customglint.common.CustomGlint;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -29,11 +32,27 @@ public class CraftingMenuMixin {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/ResultContainer;setItem(ILnet/minecraft/world/item/ItemStack;)V"),
         index = 1, require = 0, remap = false
     )
-    private static ItemStack cg_glintCraftPreview(ItemStack result) {
+    private static ItemStack cg_glintCraftPreview(ItemStack result, @Local(argsOnly = true) CraftingContainer grid) {
         // No recipe match hands us the shared ItemStack.EMPTY singleton. Writing NBT to that would
         // corrupt every empty stack in the game.
         if (result.isEmpty()) return result;
+        cg_carryTemplateGlint(result, grid);
         CustomGlint.applyCraftGlint(result);
         return result;
+    }
+
+    // Copying a smithing template (vanilla: the template, seven diamonds and its base block, giving two) builds new
+    // templates with no glint, so a glinted trim template came out plain and the trims smithed with the copies had no
+    // trim glint (SmithingTrimRecipeMixin reads the template's glint). The copies take the glint and glow of the
+    // template of the same kind in the grid.
+    private static void cg_carryTemplateGlint(ItemStack result, CraftingContainer grid) {
+        if (!(result.getItem() instanceof SmithingTemplateItem)) return;
+        for (int i = 0; i < grid.getContainerSize(); i++) {
+            ItemStack source = grid.getItem(i);
+            if (source.is(result.getItem()) && CustomGlint.has(source)) {
+                CustomGlint.writeItemTag(result, CustomGlint.itemGlintTag(source));
+                return;
+            }
+        }
     }
 }

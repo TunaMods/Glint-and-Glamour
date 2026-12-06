@@ -15,8 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * Folds entity-surface render layers into the body glow outline. {@code renderColoredCutoutModel} is the
- * single chokepoint every cutout-overlay layer draws through: directly (SheepFurLayer wool, SaddleLayer,
- * MushroomCowMushroomLayer, …) and via {@code coloredCutoutModelCopyLayerRender} (StrayClothingLayer,
+ * single chokepoint every cutout-overlay layer draws through: directly (SheepFurLayer wool, SaddleLayer, …) and via {@code coloredCutoutModelCopyLayerRender} (StrayClothingLayer,
  * DrownedOuterLayer, VillagerProfessionLayer, …).
  *
  * <p>The capture is an IN-PHASE TEE: a {@link WrapOperation} on the surface model's {@code renderToBuffer}

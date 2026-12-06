@@ -2,7 +2,6 @@
     "vertex": "customglint:chromatic_cutout",
     "fragment": "customglint:chromatic_cutout",
     "samplers": [
-        { "name": "Sampler0" },
         { "name": "Sampler1" },
         { "name": "Sampler2" }
     ],

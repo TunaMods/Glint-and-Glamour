@@ -20,24 +20,29 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.GnetumHudCompat;
 import org.joml.Matrix4f;
+
+import javax.annotation.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.google.common.collect.MapMaker;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Intercepts render() to capture item stack + trigger glowing outline; intercepts getFoilBuffer/getFoilBufferDirect to inject custom per-item glint. */
 @Mixin(ItemRenderer.class)
 public class ItemRendererMixin {
-
-    // ── Stack capture (HEAD) ──────────────────────────────────────────────────
 
     @Inject(
         method = "render(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;ZLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IILnet/minecraft/client/resources/model/BakedModel;)V",
@@ -49,19 +54,18 @@ public class ItemRendererMixin {
         cg_onRenderHead(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pBuffer, pCombinedLight, pCombinedOverlay, pModel);
     }
 
-    /** HEAD logic: capture the stack being rendered so the getFoilBuffer intercepts below can read its
-     *  glint Data. The matching RETURN inject clears it. (The glow-outline capture happens at RETURN in
-     *  cg_captureGlowOutline, not here.) */
     private static void cg_onRenderHead(ItemStack stack, ItemDisplayContext ctx, boolean lh,
             PoseStack pose, MultiBufferSource buffer, int light, int overlay, BakedModel model) {
+        GlintProfiler.count(GlintProfiler.Stat.ITEM_RENDER);
         CustomGlintRenderer.CURRENT_ITEM_STACK.set(stack);
         CustomGlintRenderer.CURRENT_CTX.set(ctx);
         CustomGlintRenderer.CURRENT_IS_SPECIAL.set(model != null && model.isCustomRenderer());
+        if (ctx == ItemDisplayContext.GUI && (CustomGlint.readForRender(stack) != null || CustomGlint.isGlowing(stack)
+                || CustomGlint.hasTrim(stack))) {
+            GnetumHudCompat.disableHudCachingForCurrentElement();
+        }
     }
 
-    // ── Stack clear + item outline (RETURN) ─────────────────────────────────
-
-    /** Applies item outline for glowing items, then clears the captured stack. */
     @Inject(
         method = "render(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;ZLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IILnet/minecraft/client/resources/model/BakedModel;)V",
         at = @At("RETURN"), require = 0, remap = false
@@ -70,12 +74,12 @@ public class ItemRendererMixin {
             boolean pLeftHand, PoseStack pPoseStack, MultiBufferSource pBuffer,
             int pCombinedLight, int pCombinedOverlay, BakedModel pModel, CallbackInfo ci) {
         cg_captureGlowOutline(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pCombinedLight, pModel);
-        CustomGlintRenderer.CURRENT_ITEM_STACK.remove();
-        CustomGlintRenderer.CURRENT_CTX.remove();
-        CustomGlintRenderer.CURRENT_IS_SPECIAL.remove();
+        cg_trimGlint(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pBuffer, pCombinedLight, pModel);
+        CustomGlintRenderer.CURRENT_ITEM_STACK.set(null);
+        CustomGlintRenderer.CURRENT_CTX.set(null);
+        CustomGlintRenderer.CURRENT_IS_SPECIAL.set(Boolean.FALSE);
     }
 
-    // ── getFoilBuffer intercepts ─────────────────────────────────────────────
     // getFoilBuffer = batched rendering (world items, item frames). @Inject stacks; isCancelled() yields.
 
     @Inject(
@@ -85,11 +89,12 @@ public class ItemRendererMixin {
     private static void cg_onFoilBuffer_named(MultiBufferSource buffer, RenderType renderType,
             boolean isItem, boolean hasFoil, CallbackInfoReturnable<VertexConsumer> cir) {
         if (cir.isCancelled()) return;
+        long started = GlintProfiler.begin();
         VertexConsumer consumer = applyGlint(buffer, renderType, isItem);
+        GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, started);
         if (consumer != null) cir.setReturnValue(consumer);
     }
 
-    // ── getFoilBufferDirect intercepts ───────────────────────────────────────
     // getFoilBufferDirect = direct/GUI (immediate-mode) rendering.
 
     @Inject(
@@ -99,17 +104,37 @@ public class ItemRendererMixin {
     private static void cg_onFoilBufferDirect_named(MultiBufferSource buffer, RenderType renderType,
             boolean noEntity, boolean withGlint, CallbackInfoReturnable<VertexConsumer> cir) {
         if (cir.isCancelled()) return;
+        long started = GlintProfiler.begin();
         VertexConsumer consumer = applyGlint(buffer, renderType, noEntity);
+        GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, started);
         if (consumer != null) cir.setReturnValue(consumer);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
 
     /** Buffer for a glint layer RenderType: the batched GUI source when the open screen defers its glint
      *  (creative menu, or a screen that armed the batch), else the normal inline buffer. See applyGlint for
      *  which screens defer and where each drains. */
     private static VertexConsumer cg_glintBuf(MultiBufferSource buffer, RenderType rt, boolean guiHud) {
-        return guiHud ? CustomGlintRenderer.guiGlintBuffer(rt) : CustomGlintRenderer.glintBuffer(buffer, rt);
+        if (!guiHud) return CustomGlintRenderer.glintBuffer(buffer, rt);
+        GlintProfiler.count(GlintProfiler.Stat.FANOUT_LAYERS);
+        VertexConsumer vc = CustomGlintRenderer.guiGlintBuffer(rt);
+        CustomGlintRenderer.markGlintBuffer(vc);
+        return vc;
+    }
+
+    // The fast path's two buffers through combine, so the pair is a GlintLink (no per-quad garbage) and a glint
+    // buffer that is the base (a Sodium immediate source hands one builder back for both) or one the base request
+    // ended collapses to the base. Reused: the list is empty again once combine returns.
+    private static final List<VertexConsumer> CG_PAIR = new ArrayList<>(2);
+
+    private static VertexConsumer cg_pair(VertexConsumer glint, VertexConsumer base) {
+        CG_PAIR.add(glint);
+        CG_PAIR.add(base);
+        try {
+            VertexConsumer combined = CustomGlintRenderer.combine(CG_PAIR);
+            return combined != null ? combined : base;
+        } finally {
+            CG_PAIR.clear();
+        }
     }
 
     /** Returns a VertexMultiConsumer combining all glint layers + base renderType, or null if no glint. */
@@ -157,8 +182,8 @@ public class ItemRendererMixin {
 
         // Fast path, the overwhelmingly common single-layer glint that resolves to ONE glint delegate: any
         // non-simultaneous layer (it animates down to a single colour) or a simultaneous layer with ≤1 colour.
-        // Returns the (glint, base) pair straight from the 2-arg VertexMultiConsumer, skipping the ArrayList
-        // + dedup array the general multi-delegate path below allocates for every item, every frame.
+        // Returns the (glint, base) pair through cg_pair, skipping the ArrayList the general multi-delegate path
+        // below allocates for every item, every frame.
         if (layers.length == 1 && !CustomGlint.isChromatic(layers[0])) {
             CustomGlint.Layer only = layers[0];
             int[] cols = only.colors();
@@ -172,19 +197,18 @@ public class ItemRendererMixin {
                 // payload). Designs the atlas doesn't hold (overflow / load failure) return null → forGlint below.
                 if (guiHud && isItem) {
                     VertexConsumer atlasGlint = CustomGlintRenderer.guiAtlasGlintBuffer(glint, 0, 0, color);
-                    if (atlasGlint != null) {
-                        VertexConsumer base = buffer.getBuffer(renderType);
-                        return VertexMultiConsumer.create(atlasGlint, base);
-                    }
+                    if (atlasGlint != null) return cg_pair(atlasGlint, buffer.getBuffer(renderType));
                 }
-                cg_packColor(buf, color);
+                CustomGlintRenderer.premultiply(buf, color);
                 RenderType rt = CustomGlintRenderer.forGlint(glint, 0, buf, isItem, 0);
                 if (rt == null) return null;
                 VertexConsumer glintBuf = cg_glintBuf(buffer, rt, guiHud);
-                VertexConsumer base = buffer.getBuffer(renderType);
                 // glintBuf==base only when a Sodium immediate source hands back one builder for both; a
-                // VertexMultiConsumer can't multiplex a builder against itself, so collapse to the base.
-                return glintBuf == base ? base : VertexMultiConsumer.create(glintBuf, base);
+                // VertexMultiConsumer can't multiplex a builder against itself, so combine collapses it to the base. A
+                // source that isn't a BufferSource and keeps one builder for every type it holds none for ends the
+                // glint's builder when asked for the base; writing to it would throw "Not building!", so combine drops
+                // it.
+                return cg_pair(glintBuf, buffer.getBuffer(renderType));
             }
         }
 
@@ -196,7 +220,7 @@ public class ItemRendererMixin {
             if (CustomGlint.isChromatic(layers[layerIdx])) {
                 // Under a shader pack the chromatic program is hijacked; flat items in every context (world,
                 // first-person, GUI) are captured for the post-Iris overlay in cg_captureGlowOutline instead.
-                boolean divertedItem = isItem && CustomGlintRenderer.isShaderPackActive();
+                boolean divertedItem = isItem && CustomGlintRenderer.irisOverridesShaders();
                 if (!divertedItem) {
                     // Special 3D BEWLR items (shield/trident) take the special-item scale so the in-phase draw
                     // matches the shader-pack overlay; flat/held items keep the atlas/3D scale. The shield's UVs
@@ -209,7 +233,7 @@ public class ItemRendererMixin {
                     } else {
                         crt = CustomGlintRenderer.forChromaticGlint(glint, layerIdx, isItem);
                     }
-                    if (crt != null) cg_addDistinct(list, cg_glintBuf(buffer, crt, guiHud));
+                    if (crt != null) list.add(cg_glintBuf(buffer, crt, guiHud));
                 }
                 continue;
             }
@@ -219,48 +243,28 @@ public class ItemRendererMixin {
             int[] colors = layers[layerIdx].colors().length == 0 ? CustomGlintRenderer.WHITE_COLOR : layers[layerIdx].colors();
             if (layers[layerIdx].simultaneous()) {
                 for (int i = 0; i < colors.length; i++) {
-                    cg_packColor(buf, colors[i]);
+                    CustomGlintRenderer.premultiply(buf, colors[i]);
                     RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, buf, isItem, i);
-                    if (rt != null) cg_addDistinct(list, cg_glintBuf(buffer, rt, guiHud));
+                    if (rt != null) list.add(cg_glintBuf(buffer, rt, guiHud));
                 }
             } else {
-                cg_packColor(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
+                CustomGlintRenderer.premultiply(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
                 RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, buf, isItem, 0);
-                if (rt != null) cg_addDistinct(list, cg_glintBuf(buffer, rt, guiHud));
+                if (rt != null) list.add(cg_glintBuf(buffer, rt, guiHud));
             }
         }
         if (list.isEmpty()) return null;
-        // De-dupe the base too: a Sodium immediate source can hand back a builder we already hold (the
-        // "Duplicate delegates" crash the multi-layer Glint Table preview hit). The world path returns
-        // distinct fixed buffers, so this is a no-op there.
-        cg_addDistinct(list, buffer.getBuffer(renderType));
-        return list.size() == 1 ? list.get(0)
-                : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+        // The base can repeat a builder we already hold (the "Duplicate delegates" crash the multi-layer Glint
+        // Table preview hit); combine drops it.
+        list.add(buffer.getBuffer(renderType));
+        return CustomGlintRenderer.combine(list);
     }
 
-    /** Packs an ARGB int into the shader-colour buffer as premultiplied RGB (alpha folded in) + alpha 1:
-     *  the form forGlint's colour holder expects. */
-    private static void cg_packColor(float[] buf, int color) {
-        float a = ((color >> 24) & 0xFF) / 255.0f;
-        buf[0] = ((color >> 16) & 0xFF) / 255.0f * a;
-        buf[1] = ((color >>  8) & 0xFF) / 255.0f * a;
-        buf[2] = ( color        & 0xFF) / 255.0f * a;
-        buf[3] = 1.0f;
-    }
-
-    /** Appends {@code vc} unless an identity-equal delegate is already present. VertexMultiConsumer rejects
-     *  duplicate delegates, and a Sodium immediate source can return one builder for several RenderTypes. */
-    private static void cg_addDistinct(List<VertexConsumer> list, VertexConsumer vc) {
-        for (int i = 0; i < list.size(); i++) if (list.get(i) == vc) return;
-        list.add(vc);
-    }
-
-    // ── Glow-outline capture ─────────────────────────────────────────────────
     // For glowing items, snapshot the item's silhouette (its baked quads + camera-relative pose + light +
     // animated glow colour) so GlowOutlineRenderer can replay it into the mask and ring it. World items
     // (third-person held, dropped, frames, other players) queue for the AFTER_WEATHER drain; the
     // first-person held item queues for the hand-pass drain (drainHeldFp). GUI / inventory / HUD icons are
-    // captured in GUI screen space and drained immediately (drainGui) while the GUI ortho matrices are live.
+    // captured in GUI screen space and drained once per GUI context (drainGui) while the GUI ortho matrices are live.
     private static void cg_captureGlowOutline(ItemStack stack, ItemDisplayContext ctx, boolean leftHand,
             PoseStack pose, int light, BakedModel model) {
         // Guard against re-entry from our own special-item re-render (renderStatic below runs render()
@@ -276,15 +280,29 @@ public class ItemRendererMixin {
         if (model == null) return;
         boolean glow = CustomGlint.hasGlowEffect(stack);
         // Under a shader pack a chromatic item can't draw in-phase (hijacked); capture its quads here for the
-        // post-Iris overlay drain (world items only for now; GUI / first-person / special items deferred).
-        CustomGlint.Data cgGlint = CustomGlintRenderer.isShaderPackActive() ? CustomGlint.readForRender(stack) : null;
-        boolean chromaPack = cgGlint != null && cg_hasChromatic(cgGlint);
+        // post-Iris overlay drain.
+        CustomGlint.Data cgGlint = CustomGlintRenderer.irisOverridesShaders() ? CustomGlint.readForRender(stack) : null;
+        boolean chromaPack = cgGlint != null && EntityGlintRender.hasChromaticLayer(cgGlint);
         if (!glow && !chromaPack) return;
+        long started = GlintProfiler.begin();
+        try {
+            cg_captureFor(stack, ctx, leftHand, pose, light, model, gui, firstPerson, glow, chromaPack ? cgGlint : null);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.ITEM_GLOW_CAPTURE, started);
+        }
+    }
 
+    // chromaGlint: the glint whose chromatic layers go to the post-Iris overlay, null when none do.
+    private static void cg_captureFor(ItemStack stack, ItemDisplayContext ctx, boolean leftHand, PoseStack pose,
+            int light, BakedModel model, boolean gui, boolean firstPerson, boolean glow,
+            @Nullable CustomGlint.Data chromaGlint) {
+        boolean chromaPack = chromaGlint != null;
+        CustomGlint.Data cgGlint = chromaGlint;
         int color = glow ? CustomGlintRenderer.resolveGlowColor(stack) : 0;
         // GUI-only icon anchor (slot centre + on-screen size + texture resolution) for the drain's ring
         // sizing + slot clamp; null for world / first-person (they scissor by silhouette bounds).
-        float[] guiAnchor = gui ? cg_guiAnchor(pose, model) : null;
+        int slot = cg_captureSlot();
+        float[] guiAnchor = gui ? cg_guiAnchor(pose, model, CG_ANCHORS.get(slot)) : null;
 
         // Special / 3D BEWLR items (trident, shield, any isCustomRenderer item) have no baked quads.
         // Re-render the whole item through renderStatic into a record-only buffer (IN_OUTLINE guards
@@ -292,9 +310,8 @@ public class ItemRendererMixin {
         // geometry: the proven approach from the pre-purge doItemOutline/doBewlrOutline path.
         if (model.isCustomRenderer()) {
             // Special / 3D BEWLR items (trident, shield): one re-render capture feeds both the glow ring and,
-            // under a pack, the chromatic overlay (per captured texture bucket). GUI special-item chromatic is
-            // deferred inside queueChromaticGroups.
-            cg_captureSpecialOutline(stack, ctx, leftHand, pose, light, color, guiAnchor, glow,
+            // under a pack, the chromatic overlay (per captured texture bucket).
+            cg_captureSpecialOutline(slot, stack, ctx, leftHand, pose, light, color, guiAnchor, glow,
                     chromaPack ? cgGlint : null);
             return;
         }
@@ -303,9 +320,7 @@ public class ItemRendererMixin {
         // applyTransform) + the (-0.5,-0.5,-0.5) centering, drew the quads, then popped, so pose.last()
         // at this RETURN is the OUTER pose, missing both. Reproduce that exact sequence on a copy so the
         // silhouette matches the item's real on-screen scale and position.
-        PoseStack tp = new PoseStack();
-        tp.last().pose().set(pose.last().pose());
-        tp.last().normal().set(pose.last().normal());
+        PoseStack tp = cg_capturePose(slot, pose);
         BakedModel rendered = model.applyTransform(ctx, tp, leftHand);
         tp.translate(-0.5F, -0.5F, -0.5F);
         if (rendered == null || rendered.isCustomRenderer()) return;
@@ -314,22 +329,23 @@ public class ItemRendererMixin {
         // outline wraps the visible 3D item instead of a single offset sprite plane. The isolated Sodium
         // flicker specks that used to leak past the edge are removed in the composite's morphological-
         // opening guard, not by dropping geometry here.
-        List<BakedQuad> quads = cg_collectQuads(rendered, null);
+        List<BakedQuad> quads = CG_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_collectQuads);
         if (quads.isEmpty()) return;
 
+        // tp is this capture's own until the frame ends (cg_captureSlot), so the queued job keeps its pose without a copy.
         if (glow) {
             if (gui) {
-                // Capture in GUI screen space; the ring is drained at GuiGraphics.flush() RETURN (GuiGraphicsMixin)
+                // Capture in GUI screen space; the ring is drained once per GUI context (CustomGlintClientInit)
                 // so it composites AFTER the icon + its slot background are flushed to the main target, while
                 // RenderSystem still holds the GUI ortho projection / modelview the icon was drawn under. The
                 // OUTER pose translation is the icon's slot centre (GuiGraphics translated to it before the
                 // display transform), and its x-axis scale is the icon's on-screen size (16 GUI px in a slot,
                 // 5x that in the wand preview). Pass both so the drain sizes + clamps the ring to the real icon.
-                GlowOutlineRenderer.queueGuiItem(quads, tp.last().copy(), light, color, guiAnchor);
+                GlowOutlineRenderer.queueGuiItem(quads, tp.last(), light, color, guiAnchor);
             } else if (firstPerson) {
-                GlowOutlineRenderer.queueHeldFpItem(quads, tp.last().copy(), light, color);
+                GlowOutlineRenderer.queueHeldFpItem(quads, tp.last(), light, color);
             } else {
-                GlowOutlineRenderer.queueWorldItem(quads, tp.last().copy(), light, color);
+                GlowOutlineRenderer.queueWorldItem(quads, tp.last(), light, color);
             }
         }
 
@@ -337,7 +353,7 @@ public class ItemRendererMixin {
         // display transform and queue per chromatic layer. World items drain at renderLevel TAIL; first-person
         // hand items at the hand pass; GUI icons at GuiGraphics.flush, each under the matrices they drew with.
         if (chromaPack) {
-            EntityGlintRender.CapturingModelConsumer cap = new EntityGlintRender.CapturingModelConsumer();
+            EntityGlintRender.CapturingModelConsumer cap = EntityGlintRender.frameCapture();
             for (BakedQuad q : quads) {
                 cap.putBulkData(tp.last(), q, 1.0f, 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
             }
@@ -351,10 +367,71 @@ public class ItemRendererMixin {
         }
     }
 
-    /** True when any layer of {@code glint} is the procedural chromatic design. */
-    private static boolean cg_hasChromatic(CustomGlint.Data glint) {
-        for (CustomGlint.Layer l : glint.layers()) if (CustomGlint.isChromatic(l)) return true;
-        return false;
+    // A trim glint on a trimmed armor item's own trim layer. render() popped the display transform, so it is
+    // applied again on a copy, as cg_captureFor does.
+    private static void cg_trimGlint(ItemStack stack, ItemDisplayContext ctx, boolean leftHand, PoseStack pose,
+            MultiBufferSource buffer, int light, BakedModel model) {
+        if (model == null || model.isCustomRenderer() || CustomGlintRenderer.IN_OUTLINE.get()) return;
+        CustomGlint.Data trimGlint = CustomGlint.readTrim(stack);
+        if (trimGlint == null || CustomGlintRenderer.isInShadowPass()) return;
+        PoseStack tp = CG_TRIM_POSE;
+        tp.pushPose();
+        try {
+            tp.last().pose().set(pose.last().pose());
+            tp.last().normal().set(pose.last().normal());
+            BakedModel rendered = model.applyTransform(ctx, tp, leftHand);
+            tp.translate(-0.5F, -0.5F, -0.5F);
+            if (rendered == null || rendered.isCustomRenderer()) return;
+            List<BakedQuad> trimQuads = CG_TRIM_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_trimQuads);
+            if (!trimQuads.isEmpty()) cg_drawTrimGlint(trimGlint, trimQuads, tp.last(), light, buffer);
+        } finally {
+            tp.popPose();
+        }
+    }
+
+    // Only for the length of one cg_trimGlint call; nothing keeps its pose.
+    private static final PoseStack CG_TRIM_POSE = new PoseStack();
+
+    // The trim layer's quads go once more into the item trim cover, then into each trim glint layer, which
+    // EQUAL-tests against the cover's depth (see CustomGlintRenderer.forItemTrimCover). White and NO_OVERLAY, as
+    // vanilla draws the trim layer: it has no tint, and an icon shows no hurt or white flash. A chromatic layer is
+    // left out under a shader pack, where the in-phase chromatic program is hijacked, as on the worn trim.
+    private static void cg_drawTrimGlint(CustomGlint.Data glint, List<BakedQuad> trimQuads, PoseStack.Pose displayPose,
+            int light, MultiBufferSource buffer) {
+        // The cover first: its fixed buffer has to exist before any trim glint type's, or the first trimmed item
+        // flushes its glint ahead of the cover and the EQUAL test finds no lifted depth to land on. Written before
+        // any glint buffer is asked for, so a source that shares one builder can't end it under the cover.
+        VertexConsumer cover = CustomGlintRenderer.glintBuffer(buffer, CustomGlintRenderer.forItemTrimCover());
+        for (BakedQuad quad : trimQuads) {
+            cover.putBulkData(displayPose, quad, 1.0F, 1.0F, 1.0F, 1.0F, light, OverlayTexture.NO_OVERLAY);
+        }
+        List<VertexConsumer> list = new ArrayList<>();
+        boolean pack = CustomGlintRenderer.irisOverridesShaders();
+        CustomGlint.Layer[] layers = glint.layers();
+        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+            if (CustomGlint.isChromatic(layers[layerIdx])) {
+                RenderType crt = pack ? null : CustomGlintRenderer.forChromaticItemTrimGlint(glint, layerIdx);
+                if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
+                continue;
+            }
+            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx,
+                    (l, c, i) -> CustomGlintRenderer.forItemTrimGlint(glint, l, c, i));
+        }
+        CustomGlintRenderer.writeGlintQuads(list, trimQuads, displayPose, light);
+    }
+
+    // A model's trim layer: the quads drawn from a trims/items/ sprite, the atlas a vanilla armor trim's item
+    // overlay comes from (and any mod's that follows it). Per model, like CG_QUADS, and empty for an untrimmed one.
+    private static final Map<BakedModel, List<BakedQuad>> CG_TRIM_QUADS = new MapMaker().weakKeys().makeMap();
+    private static final String TRIM_SPRITES = "trims/items/";
+
+    private static List<BakedQuad> cg_trimQuads(BakedModel model) {
+        List<BakedQuad> trim = new ArrayList<>();
+        for (BakedQuad quad : CG_QUADS.computeIfAbsent(model, ItemRendererMixin::cg_collectQuads)) {
+            TextureAtlasSprite sprite = quad.getSprite();
+            if (sprite != null && sprite.contents().name().getPath().startsWith(TRIM_SPRITES)) trim.add(quad);
+        }
+        return List.copyOf(trim);
     }
 
     /** Capture a special / 3D BEWLR item's silhouette by re-rendering it through renderStatic into a
@@ -367,13 +444,12 @@ public class ItemRendererMixin {
      *  the item's REAL shape via that texture's alpha (a trident traces the trident, not its square model
      *  hull; an EK/IaF custom item traces its sprite, not the no-texture model parts). Textureless RTs fall
      *  back to a white fill. queueGroups routes each bucket to the world / FP / GUI drain by {@code ctx}. */
-    private static void cg_captureSpecialOutline(ItemStack stack, ItemDisplayContext ctx, boolean leftHand,
+    private static void cg_captureSpecialOutline(int slot, ItemStack stack, ItemDisplayContext ctx, boolean leftHand,
             PoseStack pose, int light, int color, float[] guiAnchor, boolean glow, CustomGlint.Data chromaGlint) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
-        PoseStack tp = new PoseStack();
-        tp.last().pose().set(pose.last().pose());
-        tp.last().normal().set(pose.last().normal());
+        // The capture copies what it records, so nothing keeps this pose past the re-render.
+        PoseStack tp = cg_capturePose(slot, pose);
         // One per thread: IN_OUTLINE stops the re-render below from capturing again, and every queue path copies.
         GlowOutlineRenderer.CapturingBufferSource cap = CG_SPECIAL_CAPTURE.get().reset(null);
         CustomGlintRenderer.IN_OUTLINE.set(true);
@@ -392,7 +468,43 @@ public class ItemRendererMixin {
      *  (½ the pose x-axis scale; 8 for a 16-px slot, 40 for the 5x wand preview), {@code [4]} = the item
      *  texture's resolution in px (16 / 32 / 64…), read from the model's particle sprite. The drain sizes the
      *  ring per TEXTURE pixel, so a 32x32 or 64x64 item doesn't get a ring twice/four times too thick. */
-    private static float[] cg_guiAnchor(PoseStack pose, BakedModel model) {
+    // A glowing item's capture pose and GUI anchor, one slot per capture this frame. A queued job keeps both until its
+    // drain, and every glow and chromatic queue is drained or dropped by the next frame start, so the slots are handed
+    // out again from the first one each frame. A new PoseStack and anchor per glowing item was about 470 bytes a
+    // frame per icon (item.glowCapture 42 KB for 90 glowing icons; 1.20.1 4.2).
+    private static final List<PoseStack> CG_POSES = new ArrayList<>();
+    private static final List<float[]> CG_ANCHORS = new ArrayList<>();
+    private static int cgSlotsUsed, cgSlotsFrame = -1;
+
+    private static int cg_captureSlot() {
+        int frame = CustomGlintRenderer.glintFrame();
+        if (frame != cgSlotsFrame) {
+            // past a crowd, let the spares go rather than keep them for the session
+            for (int i = CG_POSES.size() - 1; i >= Math.max(64, cgSlotsUsed); i--) {
+                CG_POSES.remove(i);
+                CG_ANCHORS.remove(i);
+            }
+            cgSlotsFrame = frame;
+            cgSlotsUsed = 0;
+        }
+        if (cgSlotsUsed == CG_POSES.size()) {
+            CG_POSES.add(new PoseStack());
+            CG_ANCHORS.add(new float[5]);
+        }
+        return cgSlotsUsed++;
+    }
+
+    // The slot's PoseStack back at one pose, holding pose's top.
+    private static PoseStack cg_capturePose(int slot, PoseStack pose) {
+        PoseStack tp = CG_POSES.get(slot);
+        while (!tp.clear()) tp.popPose();
+        tp.setIdentity();
+        tp.last().pose().set(pose.last().pose());
+        tp.last().normal().set(pose.last().normal());
+        return tp;
+    }
+
+    private static float[] cg_guiAnchor(PoseStack pose, BakedModel model, float[] out) {
         Matrix4f m = pose.last().pose();
         float sx = (float) Math.sqrt(m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02());
         float texRes = 16.0f;
@@ -402,32 +514,32 @@ public class ItemRendererMixin {
         } catch (Throwable ignored) {
             // Some modded models throw from the no-data getParticleIcon(); fall back to 16.
         }
-        return new float[]{ m.m30(), m.m31(), m.m32(), sx * 0.5f, texRes };
+        out[0] = m.m30(); out[1] = m.m31(); out[2] = m.m32(); out[3] = sx * 0.5f; out[4] = texRes;
+        return out;
     }
 
-    /** Collects a model's item quads. If {@code onlyDir} is non-null, keeps only quads whose face is that
-     *  direction (used to take a single flat sprite face); null keeps every quad. */
     private static final ThreadLocal<GlowOutlineRenderer.CapturingBufferSource> CG_SPECIAL_CAPTURE =
             ThreadLocal.withInitial(() -> new GlowOutlineRenderer.CapturingBufferSource(null));
 
+    // A glowing item's quads, kept per baked model: collecting them builds a list per item per frame, and with the
+    // seed fixed below a model hands back the same quads every time. Weak keys compare by identity, and a resource
+    // reload's new models replace the old.
+    private static final Map<BakedModel, List<BakedQuad>> CG_QUADS = new MapMaker().weakKeys().makeMap();
+
     private static final ThreadLocal<RandomSource> CG_QUAD_RANDOM = ThreadLocal.withInitial(RandomSource::create);
 
-    private static List<BakedQuad> cg_collectQuads(BakedModel model, Direction onlyDir) {
+    private static List<BakedQuad> cg_collectQuads(BakedModel model) {
         List<BakedQuad> out = new ArrayList<>();
         RandomSource random = CG_QUAD_RANDOM.get(); // reseeded before every getQuads, so one per thread is enough
         for (Direction dir : Direction.values()) {
             // 42L is vanilla ItemRenderer's fixed getQuads seed. Reusing it means a model that varies its
             // quads by random (connected textures, weighted variants) hands back the same set it just drew.
             random.setSeed(42L);
-            for (BakedQuad q : model.getQuads(null, dir, random)) {
-                if (onlyDir == null || q.getDirection() == onlyDir) out.add(q);
-            }
+            out.addAll(model.getQuads(null, dir, random));
         }
         random.setSeed(42L);
-        for (BakedQuad q : model.getQuads(null, null, random)) {
-            if (onlyDir == null || q.getDirection() == onlyDir) out.add(q);
-        }
-        return out;
+        out.addAll(model.getQuads(null, null, random));
+        return List.copyOf(out);
     }
 
 }

@@ -1,6 +1,8 @@
 package net.tunamods.customglint.common.mixin;
 
 import net.minecraft.client.renderer.LevelRenderer;
+import net.tunamods.customglint.common.GlintProfiler;
+import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,6 +21,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelRenderer.class)
 public class LevelRendererMixin {
+
+    @Inject(
+        method = "renderLevel(Lnet/minecraft/client/DeltaTracker;ZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;)V",
+        at = @At("HEAD"), require = 0, remap = false
+    )
+    private void cg_profileLevelStart(CallbackInfo ci) {
+        CustomGlintRenderer.setRenderingWorld(true);
+        GlintProfiler.enter(GlintProfiler.Stat.LEVEL_RENDER);
+    }
+
+    @Inject(
+        method = "renderLevel(Lnet/minecraft/client/DeltaTracker;ZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;)V",
+        at = @At("RETURN"), require = 0, remap = false
+    )
+    private void cg_profileLevelEnd(CallbackInfo ci) {
+        GlintProfiler.exit(GlintProfiler.Stat.LEVEL_RENDER);
+        CustomGlintRenderer.setRenderingWorld(false);
+    }
 
     @Inject(
         method = "renderLevel(Lnet/minecraft/client/DeltaTracker;ZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;)V",

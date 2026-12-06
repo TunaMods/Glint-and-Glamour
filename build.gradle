@@ -130,6 +130,9 @@ dependencies {
     compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
     localRuntime "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+    // Sodium's VertexBufferWriter, for the glow recorders it would otherwise refuse (common/sodium/mixin). Compile
+    // only: those mixins apply only with Sodium installed (SodiumMixinPlugin), and nothing else references it.
+    compileOnly files('libs/sodium-neoforge-0.8.14-beta.3-mc1.21.1.jar')
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -194,6 +197,7 @@ def apiJarTask = tasks.register('apiJar', Jar) {
         include 'net/tunamods/customglint/common/**'
         include 'META-INF/accesstransformer.cfg'
         include 'custom_glint.mixins.json'
+        include 'custom_glint.sodium.mixins.json'
         include 'assets/customglint/textures/glint/**'
         // Core shaders pair with the common/client rendering backend (glow outline + chromatic glint);
         // bundle them so an api-only embedder gets a self-sufficient renderer.
@@ -252,6 +256,7 @@ tasks.named('jar', Jar).configure {
     exclude 'net/tunamods/customglint/common/**'
     exclude 'META-INF/accesstransformer.cfg'
     exclude 'custom_glint.mixins.json'
+    exclude 'custom_glint.sodium.mixins.json'
     exclude 'assets/customglint/textures/glint/**'
     // The dev neoforge.mods.toml declares both mods + all mixins; the full jar uses its own.
     exclude 'META-INF/neoforge.mods.toml'

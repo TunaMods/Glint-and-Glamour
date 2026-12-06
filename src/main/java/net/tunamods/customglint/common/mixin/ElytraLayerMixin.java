@@ -42,8 +42,6 @@ public class ElytraLayerMixin {
 
     @Shadow private ElytraModel<?> elytraModel;
 
-    // ── in-phase glow tee on the vanilla elytra draw ──────────────────────────
-
     @WrapOperation(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",
         at = @At(value = "INVOKE",
@@ -67,8 +65,6 @@ public class ElytraLayerMixin {
         EntityGlintRender.teeOutline(vc, spec, c -> original.call(model, pose, c, light, overlay));
     }
 
-    // ── custom glint draw at RETURN ───────────────────────────────────────────
-
     @Inject(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",
         at = @At("RETURN"), require = 0, remap = false
@@ -79,8 +75,6 @@ public class ElytraLayerMixin {
             CallbackInfo ci) {
         applyElytraGlint((ElytraLayer<LivingEntity, ?>)(Object)this, poseStack, buffer, packedLight, entity, this.elytraModel);
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void applyElytraGlint(ElytraLayer<LivingEntity, ?> self, PoseStack poseStack, MultiBufferSource buffer,
@@ -94,60 +88,37 @@ public class ElytraLayerMixin {
         if (glint == null) return; // glow outline is captured by the in-phase tee wrap above
 
         CustomGlint.Layer[] layers = glint.layers();
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
 
         List<VertexConsumer> list = new ArrayList<>();
-        List<Integer> chromaPackLayers = new ArrayList<>();
-        boolean pack = CustomGlintRenderer.isShaderPackActive();
+        // Under a shader pack chromatic can't draw in-phase; capture the elytra for the post-Iris overlay drain
+        // instead (see EntityGlintRender.captureChromaticModel).
+        boolean chromaPack = CustomGlintRenderer.irisOverridesShaders() && EntityGlintRender.hasChromaticLayer(glint);
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
             if (CustomGlint.isChromatic(layers[layerIdx])) {
-                // Under a shader pack chromatic can't draw in-phase; capture the elytra for the post-Iris
-                // overlay drain instead (see EntityGlintRender.captureChromaticModel).
-                if (pack) {
-                    chromaPackLayers.add(layerIdx);
-                } else {
+                if (!CustomGlintRenderer.irisOverridesShaders()) {
                     RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(buffer.getBuffer(crt));
+                    if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
                 }
                 continue;
             }
-            int[] colors = layers[layerIdx].colors().length == 0 ? CustomGlintRenderer.WHITE_COLOR : layers[layerIdx].colors();
-            if (layers[layerIdx].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    float a = ((colors[i] >> 24) & 0xFF) / 255.0f;
-                    buf[0] = ((colors[i] >> 16) & 0xFF) / 255.0f * a;
-                    buf[1] = ((colors[i] >>  8) & 0xFF) / 255.0f * a;
-                    buf[2] = ( colors[i]        & 0xFF) / 255.0f * a;
-                    buf[3] = 1.0f;
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                float a = ((color >> 24) & 0xFF) / 255.0f;
-                buf[0] = ((color >> 16) & 0xFF) / 255.0f * a;
-                buf[1] = ((color >>  8) & 0xFF) / 255.0f * a;
-                buf[2] = ( color        & 0xFF) / 255.0f * a;
-                buf[3] = 1.0f;
-                RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
-            }
+            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx,
+                    (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
         }
-        if (list.isEmpty() && chromaPackLayers.isEmpty()) return;
+        if (list.isEmpty() && !chromaPack) return;
         // Vanilla's render pops the pose before returning, so re-apply the elytra's (0, 0, 0.125) offset for
         // both the in-phase glint draw and the chromatic capture (so the captured verts match the drawn wings).
         poseStack.pushPose();
         poseStack.translate(0.0f, 0.0f, 0.125f);
-        if (!list.isEmpty()) {
-            VertexConsumer combined = list.size() == 1 ? list.get(0)
-                    : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+        VertexConsumer combined = CustomGlintRenderer.combine(list);
+        if (combined != null) {
             elytraModel.renderToBuffer(poseStack, combined, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
         }
-        if (!chromaPackLayers.isEmpty()) {
+        if (chromaPack) {
             ResourceLocation ctex = ((ElytraLayer) (Object) self).getElytraTexture(stack, entity);
             if (ctex != null) {
-                for (int li : chromaPackLayers) {
-                    EntityGlintRender.captureChromaticModel(entity, elytraModel, ctex, poseStack, packedLight, glint, li);
+                for (int li = 0; li < layers.length; li++) {
+                    if (CustomGlint.isChromatic(layers[li]))
+                        EntityGlintRender.captureChromaticModel(entity, elytraModel, ctex, poseStack, packedLight, glint, li);
                 }
             }
         }

@@ -27,6 +27,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class MushroomCowMushroomLayerMixin {
 
     private static final ThreadLocal<LivingEntity> CG_ENTITY = new ThreadLocal<>();
+    // One per thread: every queue path copies what it records.
+    private static final ThreadLocal<GlowOutlineRenderer.CapturingBufferSource> CG_CAPTURE =
+            ThreadLocal.withInitial(() -> new GlowOutlineRenderer.CapturingBufferSource(null));
 
     @Inject(method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/animal/MushroomCow;FFFFFF)V",
             at = @At("HEAD"), require = 0, remap = false)
@@ -41,7 +44,7 @@ public class MushroomCowMushroomLayerMixin {
     private void cg_clearEntity(PoseStack pose, MultiBufferSource buf, int light, MushroomCow entity,
             float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks, float netHeadYaw,
             float headPitch, CallbackInfo ci) {
-        CG_ENTITY.remove();
+        CG_ENTITY.set(null);
     }
 
     @WrapOperation(method = "renderMushroomBlock(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IZLnet/minecraft/world/level/block/state/BlockState;ILnet/minecraft/client/resources/model/BakedModel;)V",
@@ -53,11 +56,11 @@ public class MushroomCowMushroomLayerMixin {
         original.call(dispatcher, state, pose, buffer, light, overlay); // real draw, untouched
         LivingEntity entity = CG_ENTITY.get();
         if (entity == null || entity.isInvisible()) return;
-        EntityGlintRender.Resolution r = EntityGlintRender.instanceResolver.resolve(entity);
-        if (r == null || !(r.glowing || r.glowColors.length > 0)) return;
+        EntityGlintRender.Resolution r = EntityGlintRender.resolve(entity);
+        if (r == null || !r.glows()) return;
         // Record-only re-render (a second block draw is fine here: niche entity, and it keeps the real draw
         // on Sodium's fast path). The mushroom block traces against the block atlas, full-fill = its shape.
-        GlowOutlineRenderer.CapturingBufferSource cap = new GlowOutlineRenderer.CapturingBufferSource(null);
+        GlowOutlineRenderer.CapturingBufferSource cap = CG_CAPTURE.get().reset(null);
         dispatcher.renderSingleBlock(state, pose, cap, light, overlay);
         cap.queueEntitySurface(EntityGlintRender.outlineColorFor(r), entity);
     }

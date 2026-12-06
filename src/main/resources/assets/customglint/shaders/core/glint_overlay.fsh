@@ -12,6 +12,7 @@ uniform sampler2D Sampler2; // full-res scene depth (main target), bound by the 
 
 uniform mat4 ProjMat;
 uniform vec4 ColorModulator;
+uniform float DepthScale;
 
 in vec2 designCoord;
 in vec2 maskCoord;
@@ -37,10 +38,12 @@ void main() {
     // treat as visible so occlusion can never erase the whole glint.
     vec2 uv = (screenPos.xy / screenPos.w) * 0.5 + 0.5;
     float sceneDepth = texture(Sampler2, uv).r;
-    float ndc = sceneDepth * 2.0 - 1.0;
+    // DepthScale: 1 for the world; 0.125 for the first-person hand under a pack, whose depth Iris squashes by
+    // that much (HandRenderer). Past 1 the pixel holds no hand, only the world behind it.
+    float ndc = (sceneDepth * 2.0 - 1.0) / DepthScale;
     float sceneDist = ProjMat[3][2] / (ndc + ProjMat[2][2]);
     float bias = OCCLUSION_BIAS + viewDist * 0.0025;
-    if (sceneDepth > 0.0 && viewDist > sceneDist + bias) {
+    if (sceneDepth > 0.0 && ndc < 1.0 && viewDist > sceneDist + bias) {
         discard;
     }
 

@@ -7,6 +7,10 @@ issueTrackerURL="https://github.com/TunaMods/custom_glint/issues"
 [[mixins]]
 config="custom_glint.mixins.json"
 
+# Glow recorders as Sodium bulk writers; applies only with Sodium (SodiumMixinPlugin)
+[[mixins]]
+config="custom_glint.sodium.mixins.json"
+
 # --- API mod ---
 [[mods]]
 modId="customglint_api"

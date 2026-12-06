@@ -1,10 +1,9 @@
 #version 150
 
-// Custom Glints glow-outline composite (1.21.1): PER-OBJECT id-aware, PER-CATEGORY thickness, single
-// pass, constant thickness (no depth). The mask (glow_silhouette) packs a per-object KEY + visibility
-// into alpha:
+// Custom Glints glow-outline composite (1.21.1): PER-OBJECT id-aware, PER-CATEGORY thickness. The mask
+// (glow_silhouette) packs a per-object KEY + visibility into alpha:
 //   0        : empty (no silhouette here).
-//   1..127   : in-shape but occluded (not used yet; the silhouette currently marks everything visible).
+//   1..127   : in-shape but occluded behind scene geometry (not a ring source).
 //   128..255 : VISIBLE, key = v - 128.
 // The key is (category << 5) | id: top 2 bits = category, low 5 = id. rgb is that object's glow colour.
 //
@@ -68,6 +67,12 @@ const float RING_OCCLUSION_BIAS = 0.10;
 
 float cg_eyeDist(float raw) { return ProjB / (raw * 2.0 - 1.0 + ProjA); }
 
+// 1 when uv holds a visible mask texel of outline id `id`, else 0.
+int cg_visibleOf(vec2 uv, int id) {
+    int v = int(texture(Sampler0, uv).a * 255.0 + 0.5);
+    return (v >= 128 && ((v - 128) & 31) == id) ? 1 : 0;
+}
+
 void main() {
     vec2 texel = 1.0 / vec2(textureSize(Sampler0, 0));
     // The kernel always steps one framebuffer texel; the ring is measured outward from the icon's ACTUAL
@@ -128,12 +133,13 @@ void main() {
 
     float ringDist = cg_eyeDist(texture(Sampler1, ctr).r); // this pixel's own silhouette depth (or far)
 
-    // Pick the NEAREST qualifying ring source rather than the first one hit, so where two objects' rings
-    // overlap the nearer object's ring layers ON TOP of the farther one's (the elytra ring over the helmet
-    // ring) instead of whichever the loop reached first making them look co-planar.
-    float bestDist = 1.0e30;
-    vec3  bestColor = vec3(0.0);
-    bool  found = false;
+    // RETURN ON FIRST qualifying source (1.20.1's composite, matching 26.1.2's). The drain runs ONE pass per outline
+    // id (TargetId filters sources to a single id), so every qualifying source in this pass carries that id's
+    // glow colour, and the first valid source gives the same ring decision and colour as scanning the whole
+    // kernel for the nearest one, without the wasted taps. Inter-object layering (elytra over helmet) is handled
+    // by the per-id far-to-near pass order, not by a nearest-pick inside one pass. For a close / screen-filling
+    // entity this is the dominant win: a band pixel returns after its first hit instead of evaluating about 40
+    // sources times the opening guard, which now runs only for the candidate about to ring.
 
     // GUI: clean silhouette (no Sodium speckle) → use a SQUARE (Chebyshev) reach bounded by SearchRadius
     // (skip the Euclidean cutoff, which would drop diagonal cells and notch corners) and SKIP the
@@ -158,10 +164,15 @@ void main() {
             float srcDist = cg_eyeDist(texture(Sampler1, srcUV).r);
             // Ring occlusion: skip this ring where the ring pixel's own silhouette is NEARER than the
             // source's by more than the bias; a different object is in front here, so the source's ring
-            // would wrongly paint around/over it (the armor ring behind an elytra). A source can never lose
-            // to a farther one already chosen, so also skip anything not nearer than the current best.
-            if (ringDist < srcDist - RING_OCCLUSION_BIAS) continue;
-            if (found && srcDist >= bestDist) continue;
+            // would wrongly paint around/over it (the armor ring behind an elytra).
+            //
+            // Gated on keyP != 0: an empty pixel has no silhouette, so it has no depth to compare and must
+            // never occlude. It reads the mask's clear value, which only linearises to "far" because 1 + ProjA
+            // lands near zero for an ordinary projection. Under a shader pack the hand draws through a
+            // z-squashed projection (z scaled by 0.125); that divisor stops being near zero, cg_eyeDist(1.0)
+            // comes back a small negative distance, and every empty pixel claims to sit in front of the item.
+            // A ring is drawn on exactly those pixels, so the whole first-person ring vanished (1.20.1).
+            if (keyP != 0 && ringDist < srcDist - RING_OCCLUSION_BIAS) continue;
             if (!gui) {
                 // Reject isolated specks (morphological opening): a lone stray "visible" texel (sub-pixel
                 // coverage flicker at a convex corner under Sodium's reduced immediate-mode vertex
@@ -171,24 +182,30 @@ void main() {
                 // silhouette is clean and this guard would erode its ring (see above).
                 // Only the boolean support>=2 matters, so stop sampling once two neighbours are found.
                 // A genuine source (in a solid shape) hits 2 in the first taps; only true specks pay all 8.
+                // A neighbour supports only when it is itself a ring source of the same object: visible, same id.
+                // Counting any non-empty texel let occlusion noise through. Where a worn piece sits about the
+                // occlusion bias behind the scene (a robe behind the wearer's arm, a grazing edge), its pixels flip
+                // between visible and occluded, and each visible one, propped up by its occluded neighbours, rang
+                // into the empty pixels around it as a round dot (Iron's Spells robes, GeckoLib).
+                int id = keyN & 31;
                 int support = 0;
-                support += int(texture(Sampler0, srcUV + vec2( step.x, 0.0)).a > 0.002);
-                support += int(texture(Sampler0, srcUV + vec2(-step.x, 0.0)).a > 0.002);
+                support += cg_visibleOf(srcUV + vec2( step.x, 0.0), id);
+                support += cg_visibleOf(srcUV + vec2(-step.x, 0.0), id);
                 if (support < 2) {
-                    support += int(texture(Sampler0, srcUV + vec2(0.0,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(0.0, -step.y)).a > 0.002);
+                    support += cg_visibleOf(srcUV + vec2(0.0,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(0.0, -step.y), id);
                 }
                 if (support < 2) {
-                    support += int(texture(Sampler0, srcUV + vec2( step.x,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2( step.x, -step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(-step.x,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(-step.x, -step.y)).a > 0.002);
+                    support += cg_visibleOf(srcUV + vec2( step.x,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2( step.x, -step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(-step.x,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(-step.x, -step.y), id);
                 }
-                if (support < 2) continue;
+                if (support < 2) continue;            // a speck: keep scanning for a real source
             }
-            bestDist = srcDist; bestColor = n.rgb; found = true;
+            fragColor = vec4(n.rgb, 1.0);
+            return;
         }
     }
-    if (found) { fragColor = vec4(bestColor, 1.0); return; }
     discard;
 }
