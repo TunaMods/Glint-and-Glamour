@@ -61,6 +61,8 @@ public final class GlintProfiler {
         GLINT_DRAW("glint.draw", true),
         CHROMA_BAKE("chromatic.bake", true),
         GLOW_JOB("glow.job", false),
+        // primitives dropped from model silhouettes before replay, their texture area fully transparent
+        GLOW_CULLED("glow.culledPrims", false),
         GLOW_DRAIN_GUI("glow.drainGui", true),
         GLOW_DRAIN_WORLD("glow.drainWorld", true),
         GLOW_COMPOSITE_PASS("glow.compositePass", false),
@@ -170,7 +172,12 @@ public final class GlintProfiler {
         Arrays.fill(NANOS, 0L);
         Arrays.fill(BYTES, 0L);
         open = 0;
+        resetAt = Math.max(System.nanoTime(), lastToken + 1);
+        lastToken = resetAt;
     }
+
+    // A section begun before the last reset ends after it with time from the run before: end drops it.
+    private static long resetAt;
 
     public static void count(Stat s) {
         if (on && Thread.currentThread() == thread) COUNT[s.ordinal()]++;
@@ -194,7 +201,7 @@ public final class GlintProfiler {
     }
 
     public static void end(Stat s, long startedAt) {
-        if (startedAt == 0L || !on) return;
+        if (startedAt == 0L || !on || startedAt < resetAt) return;
         long bytes = ALLOCATED != null ? ALLOCATED.getAsLong() : 0L;
         COUNT[s.ordinal()]++;
         NANOS[s.ordinal()] += System.nanoTime() - startedAt;

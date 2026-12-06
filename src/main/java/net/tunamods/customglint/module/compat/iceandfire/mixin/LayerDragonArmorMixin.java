@@ -51,7 +51,7 @@ public class LayerDragonArmorMixin {
     private void cg_clearTex(PoseStack pose, MultiBufferSource buffer, int light,
             @Coerce LivingEntity entity, float a, float b, float c, float d, float e, float f,
             CallbackInfo ci) {
-        CG_TEX.remove();
+        CG_TEX.set(null);
     }
 
     // Dual SRG/named pair because class-level remap=false leaves vanilla method descriptors as-written.
@@ -100,7 +100,7 @@ public class LayerDragonArmorMixin {
             @Coerce LivingEntity entity, float a, float b, float c, float d, float e, float f,
             CallbackInfo ci) {
         ResourceLocation tex = CG_TEX.get();
-        CG_TEX.remove();
+        CG_TEX.set(null);
         // No texture captured: IaF exited early (no armor, or a dragon type it doesn't support).
         if (tex == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;

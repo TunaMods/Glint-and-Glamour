@@ -59,6 +59,12 @@ const float RING_OCCLUSION_BIAS = 0.10;
 
 float cg_eyeDist(float raw) { return ProjB / (raw * 2.0 - 1.0 + ProjA); }
 
+// 1 when uv holds a visible mask texel of outline id `id`, else 0.
+int cg_visibleOf(vec2 uv, int id) {
+    int v = int(texture(Sampler0, uv).a * 255.0 + 0.5);
+    return (v >= 128 && ((v - 128) & 31) == id) ? 1 : 0;
+}
+
 void main() {
     vec2 texel = 1.0 / vec2(textureSize(Sampler0, 0));
     // The kernel always steps one framebuffer texel; the ring is measured outward from the icon's actual
@@ -150,18 +156,24 @@ void main() {
                 // silhouette is clean and this guard would erode its ring (see above).
                 // Only the boolean support>=2 matters, so stop sampling once two neighbours are found.
                 // A genuine source (in a solid shape) hits 2 in the first taps; only true specks pay all 8.
+                // A neighbour supports only when it is itself a ring source of the same object: visible, same id.
+                // Counting any non-empty texel let occlusion noise through. Where a worn piece sits about the
+                // occlusion bias behind the scene (a robe behind the wearer's arm, a grazing edge), its pixels flip
+                // between visible and occluded, and each visible one, propped up by its occluded neighbours, rang
+                // into the empty pixels around it as a round dot (Iron's Spells robes, GeckoLib).
+                int id = keyN & 31;
                 int support = 0;
-                support += int(texture(Sampler0, srcUV + vec2( step.x, 0.0)).a > 0.002);
-                support += int(texture(Sampler0, srcUV + vec2(-step.x, 0.0)).a > 0.002);
+                support += cg_visibleOf(srcUV + vec2( step.x, 0.0), id);
+                support += cg_visibleOf(srcUV + vec2(-step.x, 0.0), id);
                 if (support < 2) {
-                    support += int(texture(Sampler0, srcUV + vec2(0.0,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(0.0, -step.y)).a > 0.002);
+                    support += cg_visibleOf(srcUV + vec2(0.0,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(0.0, -step.y), id);
                 }
                 if (support < 2) {
-                    support += int(texture(Sampler0, srcUV + vec2( step.x,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2( step.x, -step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(-step.x,  step.y)).a > 0.002);
-                    support += int(texture(Sampler0, srcUV + vec2(-step.x, -step.y)).a > 0.002);
+                    support += cg_visibleOf(srcUV + vec2( step.x,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2( step.x, -step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(-step.x,  step.y), id);
+                    support += cg_visibleOf(srcUV + vec2(-step.x, -step.y), id);
                 }
                 if (support < 2) continue;            // a speck: keep scanning for a real source
             }

@@ -33,11 +33,15 @@ public final class GlintQuads {
     private static final Vector3f POS = new Vector3f();
     private static final Vector3f NORMAL = new Vector3f();
 
+    // Bumped by every transform: the staged block below belongs to the scratch of one generation.
+    private static int generation;
+
     // Both transforms fill the scratch and return how many floats they used.
     public static int transform(List<BakedQuad> quads, PoseStack.Pose pose) {
         int needed = 0;
         for (int q = 0; q < quads.size(); q++) needed += floats(quads.get(q));
         ensure(needed);
+        generation++;
         int o = 0;
         for (int q = 0; q < quads.size(); q++) o = put(pose, quads.get(q), o);
         return o;
@@ -45,6 +49,7 @@ public final class GlintQuads {
 
     public static int transform(PoseStack.Pose pose, BakedQuad quad) {
         ensure(floats(quad));
+        generation++;
         return put(pose, quad, 0);
     }
 
@@ -120,31 +125,50 @@ public final class GlintQuads {
 
     // POSITION_TEX: x, y, z, u, v as floats
     private static final int TEX_STRIDE = 20;
-    // vertices staged per push, whole quads, well inside LWJGL's 64 KB thread stack
-    private static final int PUSH_VERTICES = 1024;
 
-    // The scratch as POSITION_TEX vertices, staged on the thread's MemoryStack a chunk at a time and pushed. Returns
-    // how many vertices went in, all of them unless a push failed; write puts the rest in the vanilla way.
-    private static int push(Object writer, int end) {
-        float[] v = verts;
-        int total = end / VERT_FLOATS;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            long ptr = stack.nmalloc(PUSH_VERTICES * TEX_STRIDE);
-            for (int first = 0; first < total; first += PUSH_VERTICES) {
-                int count = Math.min(PUSH_VERTICES, total - first);
-                for (int i = 0; i < count; i++) {
-                    int k = (first + i) * VERT_FLOATS;
-                    long p = ptr + (long) i * TEX_STRIDE;
-                    MemoryUtil.memPutFloat(p, v[k]);
-                    MemoryUtil.memPutFloat(p + 4, v[k + 1]);
-                    MemoryUtil.memPutFloat(p + 8, v[k + 2]);
-                    MemoryUtil.memPutFloat(p + 12, v[k + 3]);
-                    MemoryUtil.memPutFloat(p + 16, v[k + 4]);
-                }
-                if (!SodiumBridge.pushPositionTex(writer, stack, ptr, count)) return first;
-            }
+    // The scratch staged as POSITION_TEX vertices, kept for the generation it was built from: every glint end of one
+    // quad (a GlintLink chain, writeGlintQuads' layers) takes the same bytes, so it is built once and pushed to each.
+    // Built per end before, which on 1.21.1's MekaSuits (2-3 glint layers a piece) put the staging loop in 13 of 33
+    // render-thread CPU samples. Embeddium's BufferBuilder push only reads the source (copyMemory or copySlow into its
+    // own buffer), so one block serves every end. Native memory of its own, grown and never freed (as the scratch
+    // array). Pushed in one call: the 1024-vertex chunks only existed for the MemoryStack's size.
+    private static long stage;
+    private static int stageBytes;
+    private static int stagedGeneration = -1;
+
+    private static long stage(int bytes) {
+        if (bytes > stageBytes) {
+            int cap = Math.max(bytes, stageBytes * 2);
+            long grown = stage == 0L ? MemoryUtil.nmemAlloc(cap) : MemoryUtil.nmemRealloc(stage, cap);
+            if (grown == 0L) throw new OutOfMemoryError("GlintQuads staging, " + cap + " bytes");
+            stage = grown;
+            stageBytes = cap;
+            stagedGeneration = -1;
         }
-        return total;
+        return stage;
+    }
+
+    // Returns how many vertices went in: all, or none when the push failed and write puts them in the vanilla way.
+    private static int push(Object writer, int end) {
+        int total = end / VERT_FLOATS;
+        if (total == 0) return 0;
+        long ptr = stage(total * TEX_STRIDE);
+        if (stagedGeneration != generation) {
+            float[] v = verts;
+            for (int i = 0; i < total; i++) {
+                int k = i * VERT_FLOATS;
+                long p = ptr + (long) i * TEX_STRIDE;
+                MemoryUtil.memPutFloat(p, v[k]);
+                MemoryUtil.memPutFloat(p + 4, v[k + 1]);
+                MemoryUtil.memPutFloat(p + 8, v[k + 2]);
+                MemoryUtil.memPutFloat(p + 12, v[k + 3]);
+                MemoryUtil.memPutFloat(p + 16, v[k + 4]);
+            }
+            stagedGeneration = generation;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            return SodiumBridge.pushPositionTex(writer, stack, ptr, total) ? total : 0;
+        }
     }
 
     private static int floats(BakedQuad quad) {

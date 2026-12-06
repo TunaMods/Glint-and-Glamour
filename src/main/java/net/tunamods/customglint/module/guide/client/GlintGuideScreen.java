@@ -35,6 +35,7 @@ import net.minecraft.world.level.block.RenderShape;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.EntityGlintCache;
 import net.tunamods.customglint.common.client.EntityGlintRender;
+import net.tunamods.customglint.common.client.GlintClock;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import net.minecraftforge.client.ForgeHooksClient;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
@@ -347,13 +348,13 @@ public class GlintGuideScreen extends Screen {
         Advancement adv = advancementOf(row);
         DisplayInfo display = adv == null ? null : adv.getDisplay();
         FrameType frame = display != null ? display.getFrame() : row.frame();
-        boolean done = adv != null && connection != null && isDone(connection.getAdvancements(), adv);
+        // an export shows every advancement as not done yet, whatever the player running it has
+        boolean done = !exporting && adv != null && connection != null && isDone(connection.getAdvancements(), adv);
         RowText text = rowText(row);
         int frameY = y + (text.height() - ADVANCEMENT_FRAME) / 2;
         g.blit(ADVANCEMENT_WIDGETS, x, frameY, ADVANCEMENT_FRAME, ADVANCEMENT_FRAME, frame.getTexture(),
                 128 + (done ? 0 : 26), 26, 26, 256, 256);
-        // the advancement's own icon, as its tab shows it; the page's is only for one the server hasn't sent yet
-        ItemStack icon = display != null ? display.getIcon() : cycle(row.icon());
+        ItemStack icon = cycle(icons(row, display));
         if (!icon.isEmpty()) g.renderItem(icon, x + 3, frameY + 3);
         float textH = text.title().size() * LINE_H * TITLE_SCALE + text.description().size() * LINE_H * DESCRIPTION_SCALE;
         float ty = y + (text.height() - textH) / 2;
@@ -370,6 +371,11 @@ public class GlintGuideScreen extends Screen {
         for (int i = 0; i < lines.size(); i++) g.drawString(font, lines.get(i), 0, i * LINE_H, color, false);
         pose.popPose();
         return y + lines.size() * LINE_H * scale;
+    }
+
+    // The advancement's own icon, as its tab shows it; the page's is only for one the server hasn't sent yet.
+    private static List<ItemStack> icons(AdvancementRow row, @Nullable DisplayInfo display) {
+        return display != null ? List.of(display.getIcon()) : row.icon();
     }
 
     @Nullable
@@ -626,7 +632,7 @@ public class GlintGuideScreen extends Screen {
         pose.translate(cx, cy, 150);
         pose.scale(36, -36, 36);
         pose.mulPose(Axis.XP.rotationDegrees(30));
-        pose.mulPose(Axis.YP.rotationDegrees((Util.getMillis() % BLOCK_SPIN_MILLIS) / (float) BLOCK_SPIN_MILLIS * 360f));
+        pose.mulPose(Axis.YP.rotationDegrees(turn(BLOCK_SPIN_MILLIS) * 360f));
         pose.translate(-0.5, -0.5, -0.5);
         Lighting.setupFor3DItems();
         MultiBufferSource.BufferSource buffers = g.bufferSource();
@@ -650,7 +656,7 @@ public class GlintGuideScreen extends Screen {
 
     // Turning slowly inside the frame at (x, y, w, h), as large as fits and centred in it.
     private void entity(GuiGraphics g, LivingEntity e, int x, int y, int w, int h) {
-        float spin = (Util.getMillis() % ENTITY_SPIN_MILLIS) / (float) ENTITY_SPIN_MILLIS * 360f;
+        float spin = turn(ENTITY_SPIN_MILLIS) * 360f;
         Bounds b = bounds.computeIfAbsent(e, GlintGuideScreen::measure);
         e.yBodyRot = spin;
         e.yBodyRotO = spin;
@@ -686,6 +692,11 @@ public class GlintGuideScreen extends Screen {
         InventoryScreen.renderEntityInInventory(g, 0, 0, whole, pose, camera, e);
         if (!exporting) g.disableScissor();
         ps.popPose();
+    }
+
+    // How far round a page's mob or block is: by the clock, or in an export, how far its loop has got.
+    private float turn(long spinMillis) {
+        return exporting ? exportTurn : (Util.getMillis() % spinMillis) / (float) spinMillis;
     }
 
     private static final float ENTITY_TILT = (float) Math.toRadians(12);
@@ -736,21 +747,25 @@ public class GlintGuideScreen extends Screen {
     private static final int EXPORT_PIXELS = 4;
     // Parchment around each picture, in book units
     private static final int EXPORT_MARGIN = 4;
-    // One frame a game tick, so everything moves at the book's own speed. A loop is at least 4 seconds, longer for a
-    // page whose slots cycle (a stack a second, as cycle() shows them) or whose mob or block spins (one full turn).
-    private static final int GIF_MIN_FRAMES = 80;
-    private static final int TICKS_PER_CYCLE_STEP = 20;
-    private static final int MILLIS_PER_TICK = 50;
-    private static final int GIF_FRAME_CENTISECONDS = 5;
+    // Ten frames a second, the usual GIF rate, each moving the glints on by 50 ms: half the book's speed, so a
+    // design's detail can be followed. Slots step a stack a second as in the book (cycle() steps every 20 ticks), a
+    // mob or block turns once a loop, and a loop is at least 3 seconds, longer for a page whose slots cycle.
+    private static final int GIF_FRAME_CENTISECONDS = 10;
+    private static final int ANIMATION_MILLIS_PER_FRAME = 50;
+    private static final int FRAMES_PER_STACK = 10, TICKS_PER_STACK = 20;
+    private static final int MIN_LOOP_FRAMES = 30, SPIN_LOOP_FRAMES = 80;
 
     // Set on the screen an export draws with
     private boolean exporting;
+    // How far round the page being recorded has turned its mob or block, 0 to 1
+    private float exportTurn;
 
     /**
-     * Records every crafting, smithing, smelting, spotlight, block and mob page's picture as the book draws it on its
-     * left page (parchment, slots, items, glints, glow rings), at EXPORT_PIXELS per book unit: a looping GIF, one
-     * frame per game tick, and a PNG of the first. Driven from the client tick, render thread, between frames: start,
-     * then step until it is done.
+     * Records every crafting, smithing, smelting, spotlight, block, mob and advancements page's picture as the book
+     * draws it on its left page (parchment, slots, items, glints, glow rings), at EXPORT_PIXELS per book unit: a
+     * looping GIF and a PNG of its first frame. An advancements page comes out whole, every row in one picture.
+     * Driven from the end of each rendered frame: start, then step until it is done. The glint clock is held for the
+     * whole recording, so a frame shows its own moment however long the pages take to draw and encode.
      */
     public static final class PictureExport {
         private record Job(Page page, Path png, int frames, TextureTarget target,
@@ -759,6 +774,9 @@ public class GlintGuideScreen extends Screen {
         private final GlintGuideScreen screen;
         private final List<Job> jobs = new ArrayList<>();
         private int frame;
+        // Frame 0 is drawn once and thrown away first: that draw asks for the chromatic slicks, which are only baked
+        // at the start of the next rendered frame, and loads each page's mob.
+        private boolean warmedUp;
 
         private PictureExport(GlintGuideScreen screen) {
             this.screen = screen;
@@ -777,7 +795,7 @@ public class GlintGuideScreen extends Screen {
                 for (Category category : screen.book.categories()) {
                     for (Entry entry : category.entries()) {
                         for (Page page : entry.pages()) {
-                            if (!animated(page)) continue;
+                            if (!recorded(page)) continue;
                             String name = slug(page.title() == null ? entry.name() : entry.name() + " " + page.title());
                             int n = names.merge(name, 1, Integer::sum);
                             if (n > 1) name += "-" + n;
@@ -789,6 +807,7 @@ public class GlintGuideScreen extends Screen {
                 export.close();
                 throw e;
             }
+            export.holdFrame();
             return export;
         }
 
@@ -796,19 +815,27 @@ public class GlintGuideScreen extends Screen {
             return jobs.size();
         }
 
-        // How long the export runs: the longest loop
+        // How long the longest GIF plays
         public int seconds() {
             int frames = 0;
             for (Job job : jobs) frames = Math.max(frames, job.frames());
-            return frames * MILLIS_PER_TICK / 1000;
+            return frames * GIF_FRAME_CENTISECONDS / 100;
         }
 
         // One frame of every page whose loop isn't finished. True once every GIF is.
         public boolean step() throws IOException {
+            if (!warmedUp) {
+                for (Job job : jobs) {
+                    screen.exportTurn = 0;
+                    screen.renderPicture(job.page(), job.target()).close();
+                }
+                warmedUp = true;
+                return false;
+            }
             boolean more = false;
-            screen.cycleTicks = frame;
             for (Job job : jobs) {
                 if (frame >= job.frames()) continue;
+                screen.exportTurn = frame / (float) job.frames();
                 try (NativeImage image = screen.renderPicture(job.page(), job.target())) {
                     if (frame == 0) image.writeToFile(job.png());
                     BufferedImage rgb = toRgb(image);
@@ -819,10 +846,18 @@ public class GlintGuideScreen extends Screen {
                 else more = true;
             }
             frame++;
+            // now, so the chromatic bake at the start of the next rendered frame is already at that frame's moment
+            holdFrame();
             return !more;
         }
 
+        private void holdFrame() {
+            GlintClock.hold((long) frame * ANIMATION_MILLIS_PER_FRAME);
+            screen.cycleTicks = frame * TICKS_PER_STACK / FRAMES_PER_STACK;
+        }
+
         public void close() {
+            GlintClock.release();
             for (Job job : jobs) {
                 job.target().destroyBuffers();
                 job.writer().dispose();
@@ -848,15 +883,14 @@ public class GlintGuideScreen extends Screen {
         }
 
         private static int loopFrames(Page page) {
-            int frames = cycleSteps(page) * TICKS_PER_CYCLE_STEP;
-            if (page instanceof EntityPage) frames = (int) (ENTITY_SPIN_MILLIS / MILLIS_PER_TICK);
-            else if (page instanceof BlockPage) frames = (int) (BLOCK_SPIN_MILLIS / MILLIS_PER_TICK);
-            return Math.max(GIF_MIN_FRAMES, frames);
+            if (page instanceof EntityPage || page instanceof BlockPage) return SPIN_LOOP_FRAMES;
+            return Math.max(MIN_LOOP_FRAMES, cycleSteps(page) * FRAMES_PER_STACK);
         }
 
-        private static boolean animated(Page page) {
+        private static boolean recorded(Page page) {
             return page instanceof CraftingPage || page instanceof SmithingPage || page instanceof SmeltingPage
-                    || page instanceof SpotlightPage || page instanceof BlockPage || page instanceof EntityPage;
+                    || page instanceof SpotlightPage || page instanceof BlockPage || page instanceof EntityPage
+                    || page instanceof AdvancementsPage;
         }
 
         // The longest stack list on the page
@@ -866,6 +900,12 @@ public class GlintGuideScreen extends Screen {
             else if (page instanceof CraftingPage p) { lists.addAll(p.grid()); lists.add(p.result()); }
             else if (page instanceof SmithingPage p) lists.addAll(List.of(p.template(), p.base(), p.addition(), p.result()));
             else if (page instanceof SmeltingPage p) lists.addAll(List.of(p.input(), p.result()));
+            else if (page instanceof AdvancementsPage p) {
+                for (AdvancementRow row : p.rows()) {
+                    Advancement adv = advancementOf(row);
+                    lists.add(icons(row, adv == null ? null : adv.getDisplay()));
+                }
+            }
             int steps = 1;
             for (List<ItemStack> l : lists) steps = Math.max(steps, l.size());
             return steps;

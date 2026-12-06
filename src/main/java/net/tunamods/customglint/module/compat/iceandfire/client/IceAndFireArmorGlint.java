@@ -18,6 +18,7 @@ import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import net.tunamods.customglint.module.compat.iceandfire.MountArmorCache;
 
+import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -142,13 +143,8 @@ public final class IceAndFireArmorGlint {
     public static void drawTieredMountArmor(Object layer, LivingEntity entity, PoseStack pose, MultiBufferSource buffer,
             int light, ResourceLocation iron, ResourceLocation gold, ResourceLocation diamond) {
         if (CustomGlintRenderer.isInShadowPass()) return;
-        ResourceLocation tex;
-        switch (armorTier(entity)) {
-            case 1: tex = iron; break;
-            case 2: tex = gold; break;
-            case 3: tex = diamond; break;
-            default: return;
-        }
+        ResourceLocation tex = tierTexture(entity, iron, gold, diamond);
+        if (tex == null) return;
 
         ItemStack stack = MountArmorCache.get(entity.getId());
         CustomGlint.Data glint = CustomGlint.readCached(stack);
@@ -158,14 +154,11 @@ public final class IceAndFireArmorGlint {
         EntityModel<?> model = parentModel(layer);
         if (model == null) return;
 
-        // The base armor and its glint go through the unwrapped buffer (see drawArmorGlint and LayerDragonArmorMixin).
+        // The glint through the unwrapped buffer (see drawArmorGlint and LayerDragonArmorMixin). The layer drew the
+        // armor itself in the type equipmentType gave it, armorCutoutNoCull, which is the depth the glint matches.
         long started = GlintProfiler.begin();
         MultiBufferSource flush = EntityGlintRender.unwrap(buffer);
-        if (glint != null) {
-            model.renderToBuffer(pose, flush.getBuffer(RenderType.armorCutoutNoCull(tex)),
-                    light, OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
-            drawArmorGlint(glint, model, pose, flush, light);
-        }
+        if (glint != null) drawArmorGlint(glint, model, pose, flush, light);
 
         // Keyed on the mount, so the armor and the body form one ring.
         if (glowing) {
@@ -175,8 +168,46 @@ public final class IceAndFireArmorGlint {
         GlintProfiler.end(GlintProfiler.Stat.COMPAT_ICEANDFIRE, started);
     }
 
-    // Pass the unwrapped buffer source, so the mount's body glint can't fan onto the armor, and draw the base armor
-    // through armorCutoutNoCull first, so the EQUAL test lands on the armor texels.
+    // The armor texture for the mount's tier (getArmor: 1/2/3 = iron/gold/diamond), null for none.
+    @Nullable
+    public static ResourceLocation tierTexture(Object entity, ResourceLocation iron, ResourceLocation gold,
+                                               ResourceLocation diamond) {
+        return switch (armorTier(entity)) {
+            case 1 -> iron;
+            case 2 -> gold;
+            case 3 -> diamond;
+            default -> null;
+        };
+    }
+
+    /**
+     * The RenderType the saddle layer's own draw of one piece takes, from the layer's getBuffer. Ice and Fire draws
+     * every piece at the body's exact depth (saddle and bridle entityNoOutline, chest entityTranslucent, armor
+     * entityNoOutline or entityCutout, javap of 2.1.13), so the mount's EQUAL body glint passed on all of them and the
+     * armor glint on a saddle over the armor. Under a glint the armor takes armorCutoutNoCull, whose offset pulls it in
+     * front of the body and is the depth forArmorGlint matches, and the rest forLiftedCutout, a step further; the
+     * textures' alpha is cutout, so each looks as the layer drew it. The armor used to be drawn a second time over the
+     * layer's own draw; on 1.21.1 a translucent copy of IaF's, coplanar with ours, passed its depth test wherever the
+     * offset fell inside depth precision (far away, grazing angles) and blended over the glinted copy: the glint
+     * flickered.
+     */
+    public static RenderType equipmentType(LivingEntity entity, @Nullable ResourceLocation armorTex,
+                                           ResourceLocation saddle, ResourceLocation bridle, ResourceLocation chest,
+                                           MultiBufferSource src, RenderType rt) {
+        if (CustomGlintRenderer.isInShadowPass()) return rt;
+        // the source is wrapped exactly when the mount's body has a glint (EntityGlintRender.wrapForEntity)
+        boolean bodyGlint = EntityGlintRender.unwrap(src) != src;
+        boolean armorGlint = armorTex != null && CustomGlint.readCached(MountArmorCache.get(entity.getId())) != null;
+        if (!bodyGlint && !armorGlint) return rt;
+        ResourceLocation tex = GlowOutlineRenderer.resolveRenderTypeTexture(rt);
+        if (tex == null) return rt;
+        if (tex.equals(armorTex)) return RenderType.armorCutoutNoCull(tex);
+        if (tex.equals(saddle) || tex.equals(bridle) || tex.equals(chest)) return CustomGlintRenderer.forLiftedCutout(tex);
+        return rt;
+    }
+
+    // Pass the unwrapped buffer source, so the mount's body glint can't fan onto the armor; the EQUAL test lands on
+    // the armorCutoutNoCull armor the layer drew.
     public static void drawArmorGlint(CustomGlint.Data glint, EntityModel<?> model, PoseStack pose,
             MultiBufferSource flush, int light) {
         EntityGlintRender.renderGlint(model, pose, light, flush, glint, CustomGlintRenderer.ARMOR);

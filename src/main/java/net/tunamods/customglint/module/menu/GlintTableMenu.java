@@ -156,7 +156,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
             syncPrinted(sp, printed);
             // Single-player skips this: the client's own config scan reads the same directory.
             if (sp.level().getServer().isDedicatedServer())
-                ServerBlueprints.syncTo(sp);
+                ServerBlueprints.syncToOffThread(sp);
             // So designs owned through another path still earn the collection advancements.
             checkDesignAdvancements(sp);
         }
@@ -215,17 +215,19 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return false;
     }
 
-    // Data-pack designs don't count toward the collection advancements.
+    // Data-pack designs don't count toward the collection advancements. Built once: the built-in set never changes.
+    private static final Set<String> BASE_DESIGN_NAMES = baseDesignNames();
+
     private static Set<String> baseDesignNames() {
         Set<String> set = new HashSet<>();
         for (ResourceLocation d : CustomGlint.PATTERNS)
             set.add(CustomGlint.designName(d));
-        return set;
+        return Set.copyOf(set);
     }
 
     // After any change to the stored designs, and on table open.
     public static void checkDesignAdvancements(ServerPlayer sp) {
-        Set<String> base = baseDesignNames();
+        Set<String> base = BASE_DESIGN_NAMES;
         int collected = 0;
         for (String s : GlintTablePlayerData.storedDesigns(sp)) if (base.contains(s)) collected++;
         ModTriggers.DESIGNS_COLLECTED.trigger(sp, collected, base.size());
@@ -329,9 +331,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         // unlock would never fire on a 1-color import.
         for (int i = 0; i < withSeeds.length; i++) {
             CustomGlint.Layer l = withSeeds[i];
-            if (l.simultaneous() && l.colors().length < 2)
-                withSeeds[i] = new CustomGlint.Layer(l.design(), l.colors(), l.speed(), l.interpolate(),
-                        l.patternScale(), false, l.scrollDir(), l.scrollOffset(), l.seed());
+            if (l.simultaneous() && l.colors().length < 2) withSeeds[i] = l.withSimultaneous(false);
         }
 
         ItemStack trim = GlintTrimItem.finishedTrim(withSeeds, glowing, glowColors, name, GlintApplyPacket.nameRgb(nameColor));
@@ -363,17 +363,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
     private static CustomGlint.Layer[] sanitizeLayers(CustomGlint.Layer[] in) {
         if (in == null) return new CustomGlint.Layer[0];
         CustomGlint.Layer[] out = new CustomGlint.Layer[in.length];
-        for (int i = 0; i < in.length; i++) {
-            CustomGlint.Layer l = in[i];
-            int[] colors = l.colors();
-            if (colors.length > CustomGlint.MAX_COLORS_PER_LAYER)
-                colors = Arrays.copyOf(colors, CustomGlint.MAX_COLORS_PER_LAYER);
-            float speed = (Float.isFinite(l.speed()) && l.speed() > 0) ? Math.min(8.0f, l.speed()) : 1.0f;
-            float scale = Float.isFinite(l.patternScale()) ? Math.max(0.10f, Math.min(8.0f, l.patternScale())) : 1.0f;
-            float offset = Float.isFinite(l.scrollOffset()) ? Math.max(0.0f, Math.min(1.0f, l.scrollOffset())) : 0.0f;
-            out[i] = new CustomGlint.Layer(l.design(), colors, speed, l.interpolate(), scale,
-                    l.simultaneous(), l.scrollDir(), offset, l.seed());
-        }
+        for (int i = 0; i < in.length; i++) out[i] = in[i].sanitized();
         return out;
     }
 
@@ -390,8 +380,13 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (design == null) return;
         // Opacity is 0..8 glass levels; out of range it would wrap the alpha byte and dodge the glass cost.
         opacity = Math.max(0, Math.min(8, opacity));
+        // Clamped before the cost is worked out from them, so a crafted value can't price itself.
+        speed = CustomGlint.clampStep(speed);
+        scale = CustomGlint.clampStep(scale);
+        scrollOffset = CustomGlint.clampOffset(scrollOffset);
+        if (scrollDir < CustomGlint.SCROLL_STATIC || scrollDir > CustomGlint.SCROLL_SE) scrollDir = CustomGlint.SCROLL_E;
 
-        // The active layer's speed/scale are clamped below; the below/above layers arrive straight from
+        // The active layer's speed/scale are clamped above; the below/above layers arrive straight from
         // GlintPrintPacket, so sanitize them the same way (finite floats, 8-color cap) before they persist
         // into the printed trim and get broadcast to tracking clients.
         belowLayers = sanitizeLayers(belowLayers);
@@ -458,12 +453,10 @@ public class GlintTableMenu extends AbstractContainerMenu {
 
         ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
         for (int c : newColors) GlintTrimItem.addColor(trim, c);
-        float safeSpeed = Float.isFinite(speed) ? Math.max(0.10f, Math.min(8.0f, speed)) : 1.0f;
-        float safeScale = Float.isFinite(scale) ? Math.max(0.10f, Math.min(8.0f, scale)) : 1.0f;
-        GlintTrimItem.setSpeed(trim, safeSpeed);
-        GlintTrimItem.setScale(trim, safeScale);
+        GlintTrimItem.setSpeed(trim, speed);
+        GlintTrimItem.setScale(trim, scale);
         GlintTrimItem.setScrollDir(trim, scrollDir);
-        GlintTrimItem.setScrollOffset(trim, Float.isFinite(scrollOffset) ? Math.max(0.0f, Math.min(1.0f, scrollOffset)) : 0.0f);
+        GlintTrimItem.setScrollOffset(trim, scrollOffset);
         GlintTrimItem.setPattern(trim, design);
         // The active layer keeps its chosen mode, so a missing mode tear blocked the print above rather than
         // printing the other mode.
@@ -477,7 +470,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         }
         // Final active-layer Data write carrying the chosen interpolation (and simultaneous when a tear is
         // present). Written last: setGlowing/setPattern reset interpolate/simultaneous.
-        CustomGlint.write(trim, design, GlintTrimItem.getColors(trim), safeSpeed, interpolate, safeScale,
+        CustomGlint.write(trim, design, GlintTrimItem.getColors(trim), speed, interpolate, scale,
                 simultaneous && activeMulti, GlintTrimItem.getScrollDir(trim), GlintTrimItem.getScrollOffset(trim));
 
         if (extraLayers > 0) {
@@ -522,7 +515,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
      */
     public void printGlow(int[][] shardDyes, float speed, boolean interpolate, boolean named, String name, int nameHex) {
         if (!(player instanceof ServerPlayer sp)) return;
-        float safeSpeed = Float.isFinite(speed) ? Math.max(0.10f, Math.min(8.0f, speed)) : 1.0f;
+        float safeSpeed = CustomGlint.clampStep(speed);
         int redCost = PrintCost.glowTrim(safeSpeed).redstone(); // speed off 1x costs redstone, like a glint layer
         if (redCost > 0 && container.getItem(SLOT_REDSTONE).getCount() < redCost) return;
 
@@ -859,7 +852,7 @@ public class GlintTableMenu extends AbstractContainerMenu {
         if (!sp.hasPermissions(2)) return;
         if (!ServerBlueprints.safeName(name)) return;
         ServerBlueprints.delete(name);
-        ServerBlueprints.syncTo(sp);
+        ServerBlueprints.syncToOffThread(sp);
     }
 
     public void giveDesignCopy(String name) {

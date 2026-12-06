@@ -55,14 +55,13 @@ public final class WornGlintTee {
         CustomGlintRenderer.additionalFrameStart.add(this::disarm);
     }
 
-    // World rendering only: the inventory player preview and GUI icons use the same renderers, but under the GUI
-    // ortho an entity-space glint would stretch into a giant projected ray. wearer may be null; the glint still
-    // draws, the glow ring needs one.
+    // Glints and rings in the world and on a figure in a screen alike; a figure's ring comes from the GUI drain
+    // (GlowOutlineRenderer.figureInGui). The glint was once world-only, after the inventory preview stretched a
+    // GeckoLib glint into a giant projected ray (2026-07). That left figures with no glint at all: the armor layer's
+    // re-render can't reach these meshes (GeoArmorRenderer.renderToBuffer drops the buffer it is handed). None of the
+    // three renderers draws item icons, and 1.21.1 glints figures through its tee.
+    // wearer may be null; the glint still draws, the glow ring needs one.
     public void arm(@Nullable LivingEntity wearer, ItemStack stack) {
-        if (!CustomGlintRenderer.isRenderingWorld()) {
-            disarm();
-            return;
-        }
         this.stack = stack;
         this.wearer = wearer;
     }

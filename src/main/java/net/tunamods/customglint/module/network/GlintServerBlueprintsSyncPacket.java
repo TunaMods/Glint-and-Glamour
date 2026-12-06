@@ -44,13 +44,28 @@ public class GlintServerBlueprintsSyncPacket {
         return new GlintServerBlueprintsSyncPacket(map);
     }
 
+    // Moves on every change to the mirror, for the Import lists to rebuild on: a sync that swaps one blueprint for
+    // another (a save after a delete) keeps the size the lists used to watch. Client thread only.
+    private static int clientVersion;
+
+    public static int clientVersion() { return clientVersion; }
+
     public static void handle(GlintServerBlueprintsSyncPacket pkt, Supplier<NetworkEvent.Context> ctx) {
         NetHandlers.work(ctx, () -> {
             CLIENT_SERVER_BLUEPRINTS.clear();
             CLIENT_SERVER_BLUEPRINTS.putAll(pkt.blueprints);
+            clientVersion++;
         });
     }
 
     // On disconnect, so a later session can't read the previous server's data.
-    public static void clearClient() { CLIENT_SERVER_BLUEPRINTS.clear(); }
+    public static void clearClient() {
+        CLIENT_SERVER_BLUEPRINTS.clear();
+        clientVersion++;
+    }
+
+    // Drop one entry ahead of the server's re-sync, for instant feedback on a delete.
+    public static void forgetClient(String name) {
+        if (CLIENT_SERVER_BLUEPRINTS.remove(name) != null) clientVersion++;
+    }
 }

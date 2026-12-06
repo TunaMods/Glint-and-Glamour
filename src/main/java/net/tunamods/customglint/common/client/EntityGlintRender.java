@@ -42,10 +42,21 @@ public final class EntityGlintRender {
         @Nullable public final CustomGlint.Data data;
         public final boolean glowing;
         public final int[] glowColors;
-        public Resolution(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+        // the ring's own animation through glowColors, as an item's glow has (setGlowAnim)
+        public final float glowSpeed;
+        public final boolean glowInterp;
+        public Resolution(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors,
+                          float glowSpeed, boolean glowInterp) {
             this.data = data;
             this.glowing = glowing;
             this.glowColors = glowColors;
+            this.glowSpeed = glowSpeed;
+            this.glowInterp = glowInterp;
+        }
+
+        // The 1.9.0 form, kept for mods that build one: speed 1, smooth.
+        public Resolution(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+            this(data, glowing, glowColors, 1.0f, true);
         }
     }
 
@@ -88,6 +99,17 @@ public final class EntityGlintRender {
     @Nullable
     public static MultiBufferSource.BufferSource batchedSource(MultiBufferSource buffer) {
         return unwrap(buffer) instanceof MultiBufferSource.BufferSource source ? source : null;
+    }
+
+    // The surface for a glint over a draw through an entity_* type (raw depth, no layering). A translucent base (the
+    // slime's shell) under a pack flushes after our glint, painting over it, so it takes
+    // the translucent variants that flush on top of it (see buildHorseArmorGlint). Without a pack nothing is deferred
+    // and the plain glint already lands on top.
+    public static CustomGlintRenderer.GlintSurface entitySurface(boolean translucent, boolean triangles) {
+        if (translucent && CustomGlintRenderer.isShaderPackActive()) {
+            return triangles ? CustomGlintRenderer.ENTITY_TRANSLUCENT_TRIANGLES : CustomGlintRenderer.ENTITY_TRANSLUCENT;
+        }
+        return triangles ? CustomGlintRenderer.ENTITY_TRIANGLES : CustomGlintRenderer.ENTITY;
     }
 
     // The glint pass for a model something else already drew. False when no layer could draw.
@@ -197,7 +219,7 @@ public final class EntityGlintRender {
     public static int outlineColorFor(@Nullable Resolution r) {
         float off = CustomGlintRenderer.GLOW_RING_PHASE_OFFSET;
         if (r != null && r.glowColors.length > 0)
-            return CustomGlintRenderer.computeAnimatedGlowColor(r.glowColors, 1.0f, true, off);
+            return CustomGlintRenderer.computeAnimatedGlowColor(r.glowColors, r.glowSpeed, r.glowInterp, off);
         if (r != null && r.data != null) return CustomGlintRenderer.computeAnimatedColor(r.data, 0, off);
         return 0xFFFFFFFF;
     }
@@ -317,6 +339,15 @@ public final class EntityGlintRender {
             if (delegate != null) delegate.putBulkData(pose, quad, r, g, b, light, overlay);
         }
 
+        // Model parts (ModelPart.Cube.compile, Citadel's model boxes) write each vertex through this one call. The
+        // interface default splits it into six, and a BufferBuilder delegate then misses its own one-call fast path.
+        @Override public void vertex(float x, float y, float z, float red, float green, float blue, float alpha,
+                                     float u, float v, int overlay, int light, float nx, float ny, float nz) {
+            px = x; py = y; pz = z;
+            put(u, v);
+            if (delegate != null) delegate.vertex(x, y, z, red, green, blue, alpha, u, v, overlay, light, nx, ny, nz);
+        }
+
         @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light, int overlay, boolean readExistingColor) {
             putQuad(pose, quad);
             if (delegate != null) delegate.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
@@ -375,13 +406,7 @@ public final class EntityGlintRender {
             // The same for a worn piece another mod draws itself (see beginWornPiece).
             if (CustomGlintRenderer.drawingWornPiece()) return delegate.getBuffer(rt);
 
-            // A translucent base (the slime's shell) under a pack flushes after our glint, painting over it, so it
-            // takes the translucent variants that flush on top of it (see buildHorseArmorGlint). Without a pack
-            // nothing is deferred and the plain glint already lands on top.
-            boolean translucent = surface == TRANSLUCENT_ENTITY && CustomGlintRenderer.isShaderPackActive();
-            CustomGlintRenderer.GlintSurface glintSurface = translucent
-                    ? (triangles ? CustomGlintRenderer.ENTITY_TRANSLUCENT_TRIANGLES : CustomGlintRenderer.ENTITY_TRANSLUCENT)
-                    : (triangles ? CustomGlintRenderer.ENTITY_TRIANGLES : CustomGlintRenderer.ENTITY);
+            CustomGlintRenderer.GlintSurface glintSurface = entitySurface(surface == TRANSLUCENT_ENTITY, triangles);
             long started = GlintProfiler.begin();
             VertexConsumer combined = CustomGlintRenderer.withGlint(delegate, glint, glintSurface, rt);
             GlintProfiler.end(GlintProfiler.Stat.ENTITY_GLINT, started);

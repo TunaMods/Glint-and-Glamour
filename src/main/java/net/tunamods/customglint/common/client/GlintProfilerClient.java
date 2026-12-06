@@ -16,7 +16,6 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.versions.forge.ForgeVersion;
-import net.tunamods.customglint.common.GlintDev;
 import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.GlintProfiler.Stat;
 import org.slf4j.Logger;
@@ -61,14 +60,12 @@ public final class GlintProfilerClient {
     };
 
     public static void init() {
-        if (!GlintDev.toolsEnabled()) return;
         MinecraftForge.EVENT_BUS.addListener(GlintProfilerClient::onRegisterCommands);
         MinecraftForge.EVENT_BUS.addListener(GlintProfilerClient::onRenderTick);
     }
 
     private static void onRegisterCommands(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("glintprofile")
-                .requires(s -> s.hasPermission(2))
                 .executes(ctx -> { startSuite(null); return 1; })
                 .then(Commands.literal("only")
                         .then(Commands.argument("match", StringArgumentType.word())
@@ -89,8 +86,8 @@ public final class GlintProfilerClient {
         startSuite(match, false);
     }
 
-    // match narrows the run to scenarios whose name contains it, plus their baselines. jfr also records each
-    // scenario's measured frames.
+    // match narrows the run to scenarios whose name contains it or whose group it names, plus their baselines.
+    // jfr also records each scenario's measured frames.
     private static void startSuite(@Nullable String match, boolean jfr) {
         Minecraft mc = Minecraft.getInstance();
         if (GlintProfiler.isOn()) { say("A profile run is already in progress."); return; }

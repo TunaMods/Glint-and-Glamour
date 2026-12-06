@@ -9,6 +9,9 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Everything this mod asks Iris / Oculus. Reflective, so no compileOnly dep: a handle is null when the shader mod or
@@ -239,4 +242,46 @@ final class IrisBridge {
             TAG_AFTER_DECALS.invokeExact((Object) rt);
         } catch (Throwable ignored) {}
     }
+
+    // TRUE when the active pack's glint program never reads gl_Color (Iris feeds ColorModulator through it), FALSE
+    // when it does, null when the source can't be reached. Reflective calls: asked once per pack, not per draw.
+    @Nullable
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static Boolean glintProgramIgnoresColor() {
+        try {
+            Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
+            Object pack = ((Optional<?>) iris.getMethod("getCurrentPack").invoke(null)).orElse(null);
+            if (pack == null) return null;
+            Object dim = iris.getMethod("getCurrentDimension").invoke(null);
+            Class<?> nsId = Class.forName("net.irisshaders.iris.shaderpack.materialmap.NamespacedId");
+            Object programSet = pack.getClass().getMethod("getProgramSet", nsId).invoke(pack, dim);
+            if (programSet == null) return null;
+            Class<?> programId = Class.forName("net.irisshaders.iris.shaderpack.loading.ProgramId");
+            Object armorGlint = Enum.valueOf((Class<? extends Enum>) programId, "ArmorGlint");
+            Object source = ((Optional<?>) programSet.getClass().getMethod("get", programId)
+                    .invoke(programSet, armorGlint)).orElse(null);
+            // No glint program at all: Iris falls back to one that does read gl_Color, so the colour survives.
+            if (source == null) return Boolean.FALSE;
+            String frag = (String) ((Optional<?>) source.getClass().getMethod("getFragmentSource")
+                    .invoke(source)).orElse(null);
+            if (frag == null) return null;
+            if (frag.contains("gl_Color")) return Boolean.FALSE;
+            // Most packs read the colour in the vertex stage and hand it on: Complementary r5.7.1 writes
+            // `glColor = gl_Color;` in gbuffers_armor_glint's vertex half and `color *= glColor;` in its fragment
+            // half.
+            String vert = (String) ((Optional<?>) source.getClass().getMethod("getVertexSource")
+                    .invoke(source)).orElse(null);
+            if (vert == null) return Boolean.TRUE;
+            Matcher m = COLOR_HANDOFF.matcher(vert);
+            while (m.find()) {
+                if (Pattern.compile("\\b" + Pattern.quote(m.group(1)) + "\\b").matcher(frag).find()) return Boolean.FALSE;
+            }
+            return Boolean.TRUE;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // A vertex-stage assignment that carries gl_Color: `name = gl_Color;`, `name = gl_Color * x;` and the like.
+    private static final Pattern COLOR_HANDOFF = Pattern.compile("\\b(\\w+)\\s*=[^;=]*\\bgl_Color\\b");
 }

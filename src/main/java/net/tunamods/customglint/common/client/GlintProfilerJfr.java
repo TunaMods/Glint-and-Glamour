@@ -20,6 +20,9 @@ final class GlintProfilerJfr {
 
     // Samples a second; JFR's own "profile" setting takes 300, too few to rank call sites over a two-second run.
     private static final String ALLOCATION_RATE = "10000/s";
+    // "profile" samples each thread's stack every 10 ms, a few dozen per scenario, too few to say where a fraction of
+    // a millisecond a frame goes.
+    private static final String EXECUTION_PERIOD = "1 ms";
 
     static Path newRunDir() {
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
@@ -28,10 +31,22 @@ final class GlintProfilerJfr {
 
     @Nullable
     static Recording start() {
+        return start(true);
+    }
+
+    // The same events, kept in memory and never written: see GlintProfilerScreen.jfrHold.
+    @Nullable
+    static Recording hold() {
+        return start(false);
+    }
+
+    @Nullable
+    private static Recording start(boolean toDisk) {
         try {
             Recording r = new Recording(Configuration.getConfiguration("profile"));
             r.enable("jdk.ObjectAllocationSample").with("throttle", ALLOCATION_RATE).withStackTrace();
-            r.setToDisk(true);
+            r.enable("jdk.ExecutionSample").with("period", EXECUTION_PERIOD).withStackTrace();
+            r.setToDisk(toDisk);
             r.start();
             return r;
         } catch (Exception | LinkageError e) {

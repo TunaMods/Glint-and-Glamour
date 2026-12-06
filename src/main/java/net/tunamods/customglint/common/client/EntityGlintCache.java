@@ -16,11 +16,17 @@ public final class EntityGlintCache {
         public final boolean glowing;
         public final int[] glowColors;
         public final EntityGlintRender.Resolution resolution;
-        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors, float glowSpeed,
+                     boolean glowInterp) {
             this.data = data;
             this.glowing = glowing;
             this.glowColors = glowColors;
-            this.resolution = new EntityGlintRender.Resolution(data, glowing, glowColors);
+            this.resolution = new EntityGlintRender.Resolution(data, glowing, glowColors, glowSpeed, glowInterp);
+        }
+
+        // The 1.9.0 form, kept for mods that build one: speed 1, smooth.
+        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+            this(data, glowing, glowColors, 1.0f, true);
         }
     }
 
@@ -38,7 +44,8 @@ public final class EntityGlintCache {
             CACHE.remove(id);
             return;
         }
-        CACHE.put(id, new Entry(data, glowing, glow));
+        CACHE.put(id, new Entry(data, glowing, glow, CustomGlint.tagGlowSpeed(glintTag),
+                CustomGlint.tagGlowInterpolate(glintTag)));
     }
 
     @Nullable

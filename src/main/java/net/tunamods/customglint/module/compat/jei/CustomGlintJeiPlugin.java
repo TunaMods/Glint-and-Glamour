@@ -422,9 +422,8 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         List<ItemStack> dyes = new ArrayList<>();
         for (int i = 0; i < GlintTableMenu.DYE_ITEMS.length; i++) {
             dyes.add(new ItemStack(GlintTableMenu.DYE_ITEMS[i]));
-            ItemStack out = new ItemStack(ModItems.GLOW_TRIM.get());
-            GlowTrimItem.addColor(out, GlintTrimItem.DYE_COLORS[i]); // DYE_ITEMS[i] and DYE_COLORS[i] share the dye's id
-            outputs.add(out);
+            // DYE_ITEMS[i] and DYE_COLORS[i] share the dye's id
+            outputs.add(GlowTrimItem.example(GlintTrimItem.DYE_COLORS[i]));
         }
         inputs.add(dyes);
         return new GridExtension(recipe.getId(), inputs, outputs, 0, 0);
@@ -452,19 +451,13 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override
         public NonNullList<Ingredient> getIngredients() {
             NonNullList<Ingredient> list = NonNullList.create();
-            for (int color : colors) {
-                ItemStack trim = new ItemStack(ModItems.GLOW_TRIM.get());
-                GlowTrimItem.addColor(trim, color);
-                list.add(Ingredient.of(trim));
-            }
+            for (int color : colors) list.add(Ingredient.of(GlowTrimItem.example(color)));
             return list;
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLOW_TRIM.get());
-            for (int color : colors) GlowTrimItem.addColor(result, color);
-            return result;
+            return GlowTrimItem.example(colors);
         }
     }
 
@@ -675,13 +668,11 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_4"), vanilla, new int[]{0xFFFFAA00},                                                 Items.ENCHANTED_BOOK,     true));
         registration.addRecipes(RecipeTypes.SMITHING, smithingDisplays);
 
-        ItemStack gst0 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst0, 0xFFFF0000);
-        ItemStack gst1 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst1, 0xFF00AAFF); GlowTrimItem.addColor(gst1, 0xFF00FFFF);
-        ItemStack gst2 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst2, 0xFFFFDD00);
+        int[] gc0 = {0xFFFF0000}, gc1 = {0xFF00AAFF, 0xFF00FFFF}, gc2 = {0xFFFFDD00};
         List<SmithingRecipe> glowSmithingDisplays = new ArrayList<>();
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_0"), gst0, new int[]{0xFFFF0000},             Items.DIAMOND_SWORD));
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_1"), gst1, new int[]{0xFF00AAFF, 0xFF00FFFF}, Items.DIAMOND_CHESTPLATE));
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_2"), gst2, new int[]{0xFFFFDD00},             Items.ELYTRA));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_0"), GlowTrimItem.example(gc0), gc0, Items.DIAMOND_SWORD));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_1"), GlowTrimItem.example(gc1), gc1, Items.DIAMOND_CHESTPLATE));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_2"), GlowTrimItem.example(gc2), gc2, Items.ELYTRA));
         registration.addRecipes(RecipeTypes.SMITHING, glowSmithingDisplays);
 
         registration.addIngredientInfo(new ItemStack(ModItems.TRIM_POWDER.get()), VanillaTypes.ITEM_STACK,

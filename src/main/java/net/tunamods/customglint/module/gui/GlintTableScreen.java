@@ -38,6 +38,7 @@ import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.module.client.GlintGuiConfig;
 import net.tunamods.customglint.module.client.GlintTableModelClient;
+import net.tunamods.customglint.module.client.PersonalTrims;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
@@ -60,6 +61,7 @@ import java.io.BufferedWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -138,6 +140,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private static final int IMP_TRASH_W = 11; // hover-only delete hotzone at a row's right edge
     private static final int IMP_BTN_W = 12;   // square Import toggle, left of the sound button
     private Component importMsg = null;
+    // The source versions the import list was last built from (PersonalTrims, the server blueprint mirror).
+    private int importServerVersion = -1, importPersonalVersion = -1;
     private long importMsgUntil = 0;
 
     private String selectedMain  = null;
@@ -148,6 +152,12 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     private final List<CustomGlint.Layer> lowerLayers = new ArrayList<>();
     private final List<CustomGlint.Layer> upperLayers = new ArrayList<>();
     private static final int MAX_LAYERS = CustomGlint.MAX_LAYERS;
+
+    // Drawn every frame, so translated once (a language change needs the screen closed).
+    private final String txtSpeed = label("speed"), txtOpacity = label("opacity"), txtScale = label("scale"),
+            txtGlow = label("glow"), txtName = label("name_label"), txtType = label("type"),
+            txtEmptyTrims = label("empty_trims"), txtPrinted = label("printed"), txtMain = label("main"),
+            txtLayer = label("layer"), txtMerge = label("merge"), txtNotAvailable = label("not_available");
 
     private static final int LAYER_STRIP_X = 122, LAYER_CELL = 12, LAYER_ICON = 12;
     private static final int LAYER_STRIP_Y = PREVIEW_Y - LAYER_ICON;
@@ -468,8 +478,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         selectedDonor = ItemStack.EMPTY;
         selectedDonorPrinted = false;
         selectedMain = gridNameFor(l.design());
-        modSpeed = Math.max(0.10f, Math.min(8.0f, l.speed()));
-        modScale = Math.max(0.10f, Math.min(8.0f, l.patternScale()));
+        modSpeed = CustomGlint.clampStep(l.speed());
+        modScale = CustomGlint.clampStep(l.patternScale());
         modScrollDir = l.scrollDir();
         modScrollOffset = l.scrollOffset();
         modInterpolate = l.interpolate();
@@ -613,27 +623,24 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     private int[] buildColors() {
-        int alpha = modAlpha();
-        List<Integer> cols = new ArrayList<>();
-        for (List<Integer> shard : colorShards) {
-            int rgb = mixRgb(shard);
-            if (rgb < 0) continue;
-            if (cols.size() >= CustomGlint.MAX_COLORS_PER_LAYER) break;
-            cols.add((alpha << 24) | rgb);
-        }
-        return cols.stream().mapToInt(Integer::intValue).toArray();
+        return shardColors(colorShards, modAlpha());
     }
 
     // Opaque: glow has no opacity, so the glass control doesn't apply.
     private int[] opaqueColors(List<List<Integer>> shards) {
-        List<Integer> cols = new ArrayList<>();
+        return shardColors(shards, 0xFF);
+    }
+
+    // The picked shards' colours at one alpha, up to the per-layer cap. Runs every frame for the preview.
+    private int[] shardColors(List<List<Integer>> shards, int alpha) {
+        int[] out = new int[Math.min(shards.size(), CustomGlint.MAX_COLORS_PER_LAYER)];
+        int n = 0;
         for (List<Integer> shard : shards) {
+            if (n == out.length) break;
             int rgb = mixRgb(shard);
-            if (rgb < 0) continue;
-            if (cols.size() >= CustomGlint.MAX_COLORS_PER_LAYER) break;
-            cols.add(0xFF000000 | rgb);
+            if (rgb >= 0) out[n++] = (alpha << 24) | rgb;
         }
-        return cols.stream().mapToInt(Integer::intValue).toArray();
+        return n == out.length ? out : Arrays.copyOf(out, n);
     }
 
     private int[] glowShardColors() { return opaqueColors(colorShards); }
@@ -735,8 +742,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         glowFocused = false;
         selectedColorIdx = -1;
         if (trim.getItem() instanceof GlintTrimItem) {
-            modSpeed = Math.max(0.10f, Math.min(8.0f, GlintTrimItem.getSpeed(trim)));
-            modScale = Math.max(0.10f, Math.min(8.0f, GlintTrimItem.getScale(trim)));
+            modSpeed = CustomGlint.clampStep(GlintTrimItem.getSpeed(trim));
+            modScale = CustomGlint.clampStep(GlintTrimItem.getScale(trim));
             modScrollDir = GlintTrimItem.getScrollDir(trim);
             modScrollOffset = GlintTrimItem.getScrollOffset(trim);
             int[] c = GlintTrimItem.getColors(trim);
@@ -758,7 +765,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         } else if (trim.getItem() instanceof GlowTrimItem) {
             // A Glow Trim's colours are its glow colours; load them into the shard strip. Speed + interpolation
             // drive its glow cycle (restored from the trim); it has no scale / opacity / layers.
-            modSpeed = Math.max(0.10f, Math.min(8.0f, CustomGlint.getGlowSpeed(trim)));
+            modSpeed = CustomGlint.clampStep(CustomGlint.getGlowSpeed(trim));
             modScale = 1.0f;
             modOpacity = 0;
             modScrollDir = CustomGlint.SCROLL_E;
@@ -830,6 +837,8 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             // tooltips sit at Z 400. Push the panel above both so nothing (icons, counts, glint rings, tooltips)
             // pierces it.
             if (showImportPicker) {
+                if (importServerVersion != GlintServerBlueprintsSyncPacket.clientVersion()
+                        || importPersonalVersion != PersonalTrims.version()) scanImportConfigs();
                 g.pose().pushPose();
                 g.pose().translate(0, 0, 450);
                 renderImportPicker(g, mx, my, dt);
@@ -1530,7 +1539,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
             pose.pushPose();
             pose.translate(nx + NAME_BOX_W / 2f, ny + 3f, 0);
             pose.scale(0.85f, 0.85f, 1f);
-            centered(g, Component.translatable("screen.customglint.glint_table.not_available").getString(), 0, 0, COST_BAD);
+            centered(g, txtNotAvailable, 0, 0, COST_BAD);
             pose.popPose();
         }
     }
@@ -1682,6 +1691,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         showImportPicker = !showImportPicker;
         importScroll = 0;
         if (showImportPicker) {
+            PersonalTrims.rescan();
             scanImportConfigs();
             if (importSearchBox != null) {
                 importSearchBox.setValue("");
@@ -1697,18 +1707,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     // double every entry.
     private void scanImportConfigs() {
         importAll.clear();
-        try {
-            Path dir = ModConfigPaths.TRIMS_DIR;
-            if (Files.exists(dir)) {
-                try (var stream = Files.list(dir)) {
-                    stream.filter(p -> p.toString().endsWith(".json"))
-                          .sorted()
-                          .forEach(p -> importAll.add(new ImpEntry(p.getFileName().toString().replace(".json", ""),
-                                  ImpSource.PERSONAL, TrimJson.nameRgbOf(p))));
-                }
-            }
-        } catch (Exception ignored) {
-        }
+        for (var p : PersonalTrims.get().entrySet())
+            importAll.add(new ImpEntry(p.getKey(), ImpSource.PERSONAL, p.getValue()));
+        importServerVersion = GlintServerBlueprintsSyncPacket.clientVersion();
+        importPersonalVersion = PersonalTrims.version();
         if (!Minecraft.getInstance().hasSingleplayerServer()) {
             for (var s : GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.entrySet())
                 importAll.add(new ImpEntry(s.getKey(), ImpSource.SERVER, TrimJson.nameRgbOf(s.getValue())));
@@ -1812,9 +1814,9 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void deleteImport(String name) {
         try {
-            Files.deleteIfExists(ModConfigPaths.trimFile(name));
+            if (Files.deleteIfExists(ModConfigPaths.trimFile(name))) PersonalTrims.forget(name);
         } catch (Exception ignored) {
-            // Locked/unremovable file: leave it; the rescan keeps showing it.
+            // Locked/unremovable file: leave it; the list keeps showing it.
         }
         scanImportConfigs();
     }
@@ -1822,7 +1824,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     // Drops the local copy at once; the server's re-sync follows.
     private void deleteServerBlueprint(String name) {
         ModNetworking.CHANNEL.sendToServer(new GlintDeleteServerBlueprintPacket(name));
-        GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.remove(name);
+        GlintServerBlueprintsSyncPacket.forgetClient(name);
         scanImportConfigs();
     }
 
@@ -1907,7 +1909,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         Slot tear = menu.slots.get(GlintTableMenu.SLOT_TEAR);
 
         addRenderableWidget(new BevelButton(leftPos + SKIN_BTN_X, topPos + SKIN_BTN_Y, SKIN_BTN_W, SKIN_BTN_H, 2, true,
-                () -> Component.translatable("screen.customglint.skin." + skin.name.toLowerCase(Locale.ROOT)).getString(),
+                GlintGuiWidgets.follow(() -> skin, s -> Component.translatable("screen.customglint.skin." + s.name.toLowerCase(Locale.ROOT)).getString()),
                 () -> LABEL_HDR, () -> GUI_FACE, b -> cycleSkin(b == 1 ? -1 : 1)));
 
         addRenderableWidget(new BevelButton(leftPos + SKIN_BTN_X - SND_BTN_W - 2, topPos + SKIN_BTN_Y, SND_BTN_W, SKIN_BTN_H, 2, false,
@@ -1918,17 +1920,17 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                 () -> "↓", () -> LABEL_HDR, () -> GUI_FACE, b -> { if (b == 1) saveCurrentAsImport(); else toggleImportPicker(); }));
 
         printBtn = addRenderableWidget(new BevelButton(leftPos + PRINT_X, topPos + PRINT_Y, PRINT_W, PRINT_H, 3, false,
-                () -> Component.translatable("screen.customglint.glint_table.print").getString(),
+                GlintGuiWidgets.fixed("screen.customglint.glint_table.print"),
                 () -> canPrint() ? LABEL_HDR : COST_BAD, () -> canPrint() ? GUI_FACE : BTN_DISABLED,
                 b -> { if (canPrint()) onPrint(); }));
 
         addRenderableWidget(new BevelButton(leftPos + INTERP_X, topPos + INTERP_Y, INTERP_W, INTERP_H, 2, false,
-                () -> Component.translatable("screen.customglint.glint_table.interpolation", boolLabel(modInterpolate)).getString(),
+                GlintGuiWidgets.follow(() -> modInterpolate, v -> Component.translatable("screen.customglint.glint_table.interpolation", boolLabel(v)).getString()),
                 () -> modInterpolate ? COST_OK : LABEL_HDR, () -> GUI_FACE, b -> modInterpolate = !modInterpolate)
                 .tip(() -> tipLines("screen.customglint.glint_table.tip.interpolation")));
 
         addRenderableWidget(new BevelButton(leftPos + SCROLL_X, topPos + SCROLL_Y, SCROLL_W, SCROLL_H, 2, false,
-                () -> Component.translatable("screen.customglint.glint_table.scroll", GlintTrimItem.scrollLabel(modScrollDir)).getString(),
+                GlintGuiWidgets.follow(() -> modScrollDir, d -> Component.translatable("screen.customglint.glint_table.scroll", GlintTrimItem.scrollLabel(d)).getString()),
                 // 9 scroll modes: the 8 compass directions plus Static.
                 () -> LABEL_HDR, () -> GUI_FACE, b -> modScrollDir = (modScrollDir + 1) % 9)
                 .tip(() -> modScrollDir == CustomGlint.SCROLL_STATIC
@@ -1936,14 +1938,14 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                         : tipLines("screen.customglint.glint_table.tip.scroll")));
 
         addRenderableWidget(new BevelButton(tearToggleCx() - 15, topPos + tear.y + 26, 30, 11, 2, false,
-                () -> Component.translatable(tearSimultaneous ? "screen.customglint.glint_table.sim" : "screen.customglint.glint_table.seq").getString(),
+                GlintGuiWidgets.follow(() -> tearSimultaneous ? "screen.customglint.glint_table.sim" : "screen.customglint.glint_table.seq", k -> Component.translatable(k).getString()),
                 () -> LABEL_HDR, () -> GUI_FACE, b -> tearSimultaneous = !tearSimultaneous)
                 .tip(() -> tipLines("screen.customglint.glint_table.tip.type")));
 
         // Left-click toggles Auto/Manual; right-click (while Manual) focuses the glow colour shards into the
         // colour strip (right-click again unfocuses). Forcing Manual on a focus right-click saves a click.
         glowModeBtn = addRenderableWidget(new BevelButton(leftPos + GLOW_MODE_X, topPos + GLOW_MODE_Y, GLOW_MODE_W, GLOW_MODE_H, 2, true,
-                this::glowModeLabel, this::glowModeColor, () -> glowFocused ? BTN_HOVER : GUI_FACE, b -> {
+                GlintGuiWidgets.follow(this::glowModeKey, k -> Component.translatable(k).getString()), this::glowModeColor, () -> glowFocused ? BTN_HOVER : GUI_FACE, b -> {
                     if (b == 1) {
                         if (glowFocused) glowFocused = false;
                         else { glowAuto = false; glowFocused = true; selectedColorIdx = glowShards.isEmpty() ? -1 : 0; }
@@ -1958,7 +1960,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         // Glow / Name toggles: freely usable (no material/ownership gate); the missing glowstone / name tag
         // only blocks the print, spelled out in the Print tooltip.
         glowToggleBtn = addRenderableWidget(new BevelButton(leftPos + glow.x - 7, topPos + glow.y + 26, 30, 11, 2, false,
-                () -> glowTrimMain() ? naLabel() : boolLabel(modGlow).getString(),
+                GlintGuiWidgets.follow(() -> glowTrimMain() ? null : modGlow, v -> v == null ? naLabel() : boolLabel(v).getString()),
                 () -> glowTrimMain() ? COST_BAD : (modGlow ? COST_OK : LABEL_HDR),
                 () -> GUI_FACE, b -> modGlow = !modGlow)
                 .tip(() -> glowTrimMain()
@@ -1966,7 +1968,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
                         : tipLines("screen.customglint.glint_table.tip.glow")));
 
         nameToggleBtn = addRenderableWidget(new BevelButton(leftPos + nameS.x - 7, topPos + nameS.y + 26, 30, 11, 2, false,
-                () -> boolLabel(modNamed).getString(),
+                GlintGuiWidgets.follow(() -> modNamed, v -> boolLabel(v).getString()),
                 () -> modNamed ? COST_OK : LABEL_HDR,
                 () -> GUI_FACE, b -> modNamed = !modNamed)
                 .tip(() -> tipLines("screen.customglint.glint_table.tip.name")));
@@ -2040,11 +2042,10 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    private String glowModeLabel() {
-        if (glowTrimMain()) return naLabel();
-        if (!modGlow) return Component.translatable("screen.customglint.glint_table.glow_off").getString();
-        return Component.translatable(glowAuto
-                ? "screen.customglint.glint_table.glow_auto" : "screen.customglint.glint_table.glow_manual").getString();
+    private String glowModeKey() {
+        if (glowTrimMain()) return "screen.customglint.glint_table.na";
+        if (!modGlow) return "screen.customglint.glint_table.glow_off";
+        return glowAuto ? "screen.customglint.glint_table.glow_auto" : "screen.customglint.glint_table.glow_manual";
     }
 
     private static Component boolLabel(boolean value) {
@@ -2118,11 +2119,11 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
     }
 
     private void drawModifierControls(GuiGraphics g) {
-        drawModControl(g, GlintTableMenu.SLOT_REDSTONE, label("speed"));
-        drawModControl(g, GlintTableMenu.SLOT_GLASS,    label("opacity"));
-        drawModControl(g, GlintTableMenu.SLOT_SLIME,    label("scale"));
-        drawControlLabel(g, GlintTableMenu.SLOT_GLOWSTONE, label("glow"));
-        drawControlLabel(g, GlintTableMenu.SLOT_NAMETAG,   label("name_label"));
+        drawModControl(g, GlintTableMenu.SLOT_REDSTONE, txtSpeed);
+        drawModControl(g, GlintTableMenu.SLOT_GLASS,    txtOpacity);
+        drawModControl(g, GlintTableMenu.SLOT_SLIME,    txtScale);
+        drawControlLabel(g, GlintTableMenu.SLOT_GLOWSTONE, txtGlow);
+        drawControlLabel(g, GlintTableMenu.SLOT_NAMETAG,   txtName);
         drawTearLabel(g);
         if (modScrollDir == CustomGlint.SCROLL_STATIC) {
             fitValue(g, String.format("%.2f", modScrollOffset), leftPos + SCROLL_X + SCROLL_W / 2, topPos + SCROLL_OFF_Y + 1);
@@ -2152,7 +2153,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void drawTearLabel(GuiGraphics g) {
         int cx = tearToggleCx(), top = topPos + menu.slots.get(GlintTableMenu.SLOT_TEAR).y;
-        smallLabel(g, label("type"), cx, top + 19, LABEL_HDR);
+        smallLabel(g, txtType, cx, top + 19, LABEL_HDR);
         Slot off = menu.slots.get(tearSimultaneous ? GlintTableMenu.SLOT_TEAR_SEQ : GlintTableMenu.SLOT_TEAR);
         int dx = leftPos + off.x - 1, dy = topPos + off.y - 1;
         overlay(g, dx, dy, dx + 18, dy + 18, DIM_GHOST);
@@ -2167,11 +2168,11 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
 
     private void drawSectionLabels(GuiGraphics g) {
         int x = leftPos, y = topPos;
-        g.drawString(font, label("empty_trims"), x + LGRID_X, y + GRID_Y - 11, 0xFF000000 | LABEL_HDR, false);
-        g.drawString(font, label("printed"),     x + RGRID_X, y + GRID_Y - 11, 0xFF000000 | LABEL_HDR, false);
-        topSlotLabel(g, GlintTableMenu.SLOT_TRIM,       label("main"));
-        topSlotLabel(g, GlintTableMenu.SLOT_LAYER_TEAR, label("layer"));
-        topSlotLabel(g, GlintTableMenu.SLOT_TRIM_B,     label("merge"));
+        g.drawString(font, txtEmptyTrims, x + LGRID_X, y + GRID_Y - 11, 0xFF000000 | LABEL_HDR, false);
+        g.drawString(font, txtPrinted,    x + RGRID_X, y + GRID_Y - 11, 0xFF000000 | LABEL_HDR, false);
+        topSlotLabel(g, GlintTableMenu.SLOT_TRIM,       txtMain);
+        topSlotLabel(g, GlintTableMenu.SLOT_LAYER_TEAR, txtLayer);
+        topSlotLabel(g, GlintTableMenu.SLOT_TRIM_B,     txtMerge);
     }
 
     private void topSlotLabel(GuiGraphics g, int slotConst, String label) {

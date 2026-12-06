@@ -1,13 +1,12 @@
 package net.tunamods.customglint.module.network;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 import net.tunamods.customglint.module.blueprint.ServerBlueprints;
+import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.module.item.GlintWandItem;
 
 import java.util.function.Supplier;
@@ -45,13 +44,14 @@ public class GlintWandSaveBlueprintPacket {
             try {
                 JsonObject obj = JsonParser.parseString(pkt.json).getAsJsonObject();
                 if (!obj.has("layers") || obj.getAsJsonArray("layers").isEmpty()) return;
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-                clean = gson.toJson(obj);
+                clean = TrimJson.GSON.toJson(obj);
             } catch (Exception e) {
                 return;
             }
+            // Pretty printing can grow it past the cap, and the folder read skips a file that big.
+            if (clean.length() > MAX_JSON) return;
             ServerBlueprints.saveUnique(pkt.baseName, clean);
-            ServerBlueprints.syncTo(sp);
+            ServerBlueprints.syncToOffThread(sp);
         });
     }
 }

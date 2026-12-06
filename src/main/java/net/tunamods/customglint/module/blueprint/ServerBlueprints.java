@@ -1,5 +1,6 @@
 package net.tunamods.customglint.module.blueprint;
 
+import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.PacketDistributor;
 import net.tunamods.customglint.module.ModConfigPaths;
@@ -75,6 +76,8 @@ public final class ServerBlueprints {
             stream.filter(p -> p.toString().endsWith(".json"))
                   .sorted()
                   .forEach(p -> {
+                      // Files dropped in by hand skip the save cap, and every one goes into one sync packet.
+                      if (out.size() >= MAX_BLUEPRINTS) return;
                       try {
                           // Past what the sync packet will carry, one oversized file dropped in by hand
                           // would fail the encode and break the Import list for everyone.
@@ -152,9 +155,20 @@ public final class ServerBlueprints {
         }
     }
 
-    public static void syncTo(ServerPlayer sp) {
-        ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> sp),
-                new GlintServerBlueprintsSyncPacket(readAll()));
+    // Sends the pool, read off the server thread. readAll opens and reads every trim file, and the first read in a
+    // world hits a cold file cache: a server-thread stall felt on the client as a lag spike, on every path a player
+    // starts (opening the table, the wand's Import list, a save or delete). The reply goes back on the server thread,
+    // and is dropped if the player left while the read was in flight.
+    public static void syncToOffThread(ServerPlayer sp) {
+        Util.ioPool().execute(() -> {
+            Map<String, String> all = readAll();
+            sp.server.execute(() -> {
+                if (!sp.hasDisconnected()) {
+                    ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> sp),
+                            new GlintServerBlueprintsSyncPacket(all));
+                }
+            });
+        });
     }
 
     private static String sanitize(String s) {

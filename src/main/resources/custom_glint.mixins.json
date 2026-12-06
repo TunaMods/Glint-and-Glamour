@@ -4,11 +4,13 @@
   "package": "net.tunamods.customglint.common.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "custom_glint.mixins.refmap.json",
+  "plugin": "net.tunamods.customglint.common.CoreMixinPlugin",
   "mixins": [
     "CraftingMenuMixin",
     "SmithingTrimRecipeMixin"
   ],
   "client": [
+    "BufferSourceMixin",
     "CompositeRenderTypeAccessor",
     "CompositeStateAccessor",
     "ElytraLayerMixin",
@@ -25,7 +27,8 @@
     "RenderBuffersMixin",
     "RenderLayerMixin",
     "SlimeOuterLayerMixin",
-    "TextureStateShardAccessor"
+    "TextureStateShardAccessor",
+    "VertexBufferMixin"
   ],
   "injectors": {
     "defaultRequire": 1

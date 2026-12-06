@@ -2,6 +2,7 @@ package net.tunamods.customglint.module.client;
 
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.tunamods.customglint.module.compat.epicfight.client.EpicFightEntityGlow;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
@@ -38,6 +39,7 @@ public final class GlintTableClientInit {
             FoundTreasures.setClientFound(Set.of()); // and its own treasure log
             GlintTableScreen.clearSavedBuild();
             GlintTableModelClient.clearTracked();
+            EpicFightEntityGlow.clear();
         });
     }
 

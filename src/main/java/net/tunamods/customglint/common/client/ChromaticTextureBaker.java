@@ -11,7 +11,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.tunamods.customglint.common.CustomGlint;
@@ -267,7 +266,7 @@ public final class ChromaticTextureBaker {
         // cells across 0..1 itself), so all 16 slots are free and the vsh reads these as plain uniform elements.
         // Layout mirrors the comment block in chromatic.vsh; keep the two in step.
         private Matrix4f payload() {
-            double t = (Util.getMillis() / 1000.0) * FLOW_RATE * Math.max(0.05, layer.speed());
+            double t = (GlintClock.millis() / 1000.0) * FLOW_RATE * Math.max(0.05, layer.speed());
             Matrix4f m = new Matrix4f();
             m.m00(seedX);
             m.m01(seedY);

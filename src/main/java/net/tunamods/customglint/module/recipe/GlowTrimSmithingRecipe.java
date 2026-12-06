@@ -42,9 +42,7 @@ public class GlowTrimSmithingRecipe extends AbstractTrimSmithingRecipe {
 
     @Override
     public NonNullList<Ingredient> getIngredients() {
-        ItemStack trimExample = new ItemStack(ModItems.GLOW_TRIM.get());
-        GlowTrimItem.addColor(trimExample, 0xFFFF0000);
-        return ingredientsWithTemplate(trimExample);
+        return ingredientsWithTemplate(GlowTrimItem.example(0xFFFF0000));
     }
 
     @Override

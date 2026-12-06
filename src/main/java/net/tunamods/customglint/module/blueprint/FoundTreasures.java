@@ -59,9 +59,13 @@ public final class FoundTreasures {
 
     public static void note(ServerPlayer player, ItemStack stack) {
         String name = treasureOf(stack);
-        if (name == null || BuiltinTrims.get(name) == null) return;
+        if (name == null) return;
+        // The scan runs this for every stack each second, so the common "already logged" case must not copy.
+        ListTag logged = persisted(player).getList(FOUND_KEY, Tag.TAG_STRING);
+        for (int i = 0; i < logged.size(); i++) if (logged.getString(i).equals(name)) return;
+        if (BuiltinTrims.get(name) == null) return;
         Set<String> found = found(player);
-        if (!found.add(name)) return;
+        found.add(name);
         ListTag list = new ListTag();
         for (String n : found) list.add(StringTag.valueOf(n));
         CompoundTag persisted = persisted(player);

@@ -44,6 +44,8 @@ public final class CustomGlint {
     // Alpha at the last opacity level. Level 0 is opaque (255).
     public static final int GLINT_ALPHA_MIN = 32;
     private static final float OPACITY_LEVELS = 8f;
+    // The speed and scale steppers' span.
+    public static final float STEP_MIN = 0.10f, STEP_MAX = 8.0f;
 
     // Stepper clicks from 1x, one redstone or slime each.
     public static int stepCost(float value) {
@@ -65,6 +67,15 @@ public final class CustomGlint {
         return 1.0f + steps * 0.5f;
     }
 
+    // A speed or scale from outside (a packet, a file) within the steppers' span; 1x when it isn't a number.
+    public static float clampStep(float value) {
+        return Float.isFinite(value) ? Math.max(STEP_MIN, Math.min(STEP_MAX, value)) : 1.0f;
+    }
+
+    public static float clampOffset(float offset) {
+        return Float.isFinite(offset) ? Math.max(0.0f, Math.min(1.0f, offset)) : 0.0f;
+    }
+
     public record Layer(ResourceLocation design, int[] colors, float speed, boolean interpolate,
                         float patternScale, boolean simultaneous, int scrollDir, float scrollOffset, int seed) {
         public Layer(ResourceLocation design, int[] colors, float speed, boolean interpolate,
@@ -74,6 +85,27 @@ public final class CustomGlint {
         public Layer(ResourceLocation design, int[] colors, float speed, boolean interpolate,
                      float patternScale, boolean simultaneous) {
             this(design, colors, speed, interpolate, patternScale, simultaneous, SCROLL_E, 0.0f, 0);
+        }
+
+        public Layer withSeed(int seed) {
+            return new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
+        }
+
+        public Layer withSimultaneous(boolean simultaneous) {
+            return new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
+        }
+
+        public Layer withPatternScale(float patternScale) {
+            return new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
+        }
+
+        // In range for every value a client can send: steps finite and within the stepper's span, a known scroll
+        // direction, an offset in 0..1, at most MAX_COLORS_PER_LAYER colours.
+        public Layer sanitized() {
+            int dir = scrollDir >= SCROLL_STATIC && scrollDir <= SCROLL_SE ? scrollDir : SCROLL_E;
+            int[] c = colors.length > MAX_COLORS_PER_LAYER ? Arrays.copyOf(colors, MAX_COLORS_PER_LAYER) : colors;
+            return new Layer(design, c, clampStep(speed), interpolate, clampStep(patternScale),
+                    simultaneous, dir, clampOffset(scrollOffset), seed);
         }
 
         // The record default compares colors by identity, which breaks renderer cache keys and recipe matching.
@@ -265,8 +297,7 @@ public final class CustomGlint {
             Layer l = layers[i];
             if (isChromatic(l) && l.seed() == 0 && isChromatic(oldL[i]) && oldL[i].seed() != 0) {
                 if (out == layers) out = layers.clone();
-                out[i] = new Layer(l.design(), l.colors(), l.speed(), l.interpolate(), l.patternScale(),
-                        l.simultaneous(), l.scrollDir(), l.scrollOffset(), oldL[i].seed());
+                out[i] = l.withSeed(oldL[i].seed());
             }
         }
         return out;
@@ -280,8 +311,7 @@ public final class CustomGlint {
             Layer l = layers[i];
             if (isChromatic(l) && l.seed() == 0) {
                 if (out == layers) out = layers.clone();
-                out[i] = new Layer(l.design(), l.colors(), l.speed(), l.interpolate(), l.patternScale(),
-                        l.simultaneous(), l.scrollDir(), l.scrollOffset(), randomChromaticSeed());
+                out[i] = l.withSeed(randomChromaticSeed());
             }
         }
         return out;
@@ -597,13 +627,11 @@ public final class CustomGlint {
     }
 
     public static float getGlowSpeed(ItemStack stack) {
-        CompoundTag tag = glowSubTag(stack);
-        return tag != null && tag.contains(GLOW_SPEED_KEY) ? tag.getFloat(GLOW_SPEED_KEY) : 1.0f;
+        return tagGlowSpeed(glowSubTag(stack));
     }
 
     public static boolean getGlowInterpolate(ItemStack stack) {
-        CompoundTag tag = glowSubTag(stack);
-        return tag == null || !tag.contains(GLOW_INTERP_KEY) || tag.getBoolean(GLOW_INTERP_KEY);
+        return tagGlowInterpolate(glowSubTag(stack));
     }
 
     public static void setGlowAnim(ItemStack stack, float speed, boolean interpolate) {
@@ -847,6 +875,14 @@ public final class CustomGlint {
     public static int[] tagGlowColors(@Nullable CompoundTag glintTag) {
         if (glintTag == null || !glintTag.contains(GLOW_COLORS_KEY)) return EMPTY_INT_ARRAY;
         return glintTag.getIntArray(GLOW_COLORS_KEY);
+    }
+
+    public static float tagGlowSpeed(@Nullable CompoundTag glintTag) {
+        return glintTag != null && glintTag.contains(GLOW_SPEED_KEY) ? glintTag.getFloat(GLOW_SPEED_KEY) : 1.0f;
+    }
+
+    public static boolean tagGlowInterpolate(@Nullable CompoundTag glintTag) {
+        return glintTag == null || !glintTag.contains(GLOW_INTERP_KEY) || glintTag.getBoolean(GLOW_INTERP_KEY);
     }
 
     public static CompoundTag toTag(Layer[] layers) {

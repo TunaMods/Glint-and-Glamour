@@ -44,9 +44,7 @@ public class GlintTearApplyRecipe extends AbstractTearRecipe {
         result.setCount(1);
         CustomGlint.Layer[] src = data.layers();
         CustomGlint.Layer[] newLayers = new CustomGlint.Layer[src.length];
-        for (int i = 0; i < src.length; i++)
-            newLayers[i] = new CustomGlint.Layer(src[i].design(), src[i].colors(), src[i].speed(), src[i].interpolate(),
-                    src[i].patternScale(), simultaneous, src[i].scrollDir(), src[i].scrollOffset(), src[i].seed());
+        for (int i = 0; i < src.length; i++) newLayers[i] = src[i].withSimultaneous(simultaneous);
         CustomGlint.write(result, newLayers);
         return result;
     }

@@ -47,6 +47,7 @@ public final class GlintRules {
     private GlintRules() {}
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     public enum Kind {
         LOOT("loot", "table"), DROP("drop", "entity"), ITEM("item", null);
@@ -189,7 +190,6 @@ public final class GlintRules {
         for (Rule r : RULES) rules.add(toJson(r));
         JsonObject root = new JsonObject();
         root.add("rules", rules);
-        Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
         Path file = file();
         try {
             Files.createDirectories(file.getParent());
@@ -199,7 +199,7 @@ public final class GlintRules {
                 LOGGER.warn("{} had entries that did not load; the file as it was is kept at {}", file, kept);
             }
             Path temp = file.resolveSibling("rules.json.tmp");
-            Files.writeString(temp, gson.toJson(root));
+            Files.writeString(temp, GSON.toJson(root));
             try {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {

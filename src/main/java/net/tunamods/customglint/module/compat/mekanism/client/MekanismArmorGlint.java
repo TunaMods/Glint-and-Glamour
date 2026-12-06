@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Mekanism draws the MekaSuit, Jetpacks, Free Runners and the Scuba set through ICustomArmor.render from a layer of its
  * own. They are still ArmorItems, so the vanilla armor layer would glint a plain armor model no Mekanism piece uses;
- * wire has it leave them to this in the world.
+ * wire has it leave them to this.
  *
  * <p>ENTITY surface (EQUAL, NO_LAYERING): MekanismRenderType sets no layering shard, so it writes raw depth, and
  * ARMOR's VIEW_OFFSET_Z_LAYERING tests at D-epsilon and never matches, which made every layer vanish.
@@ -31,8 +31,8 @@ public final class MekanismArmorGlint {
     private static final Map<Item, Boolean> SPECIAL = new ConcurrentHashMap<>();
 
     public static void wire() {
-        CustomGlintRenderer.addArmorGlintedElsewhere(stack -> CustomGlintRenderer.isRenderingWorld()
-                && SPECIAL.computeIfAbsent(stack.getItem(), item -> WornGlintTee.implementsNamed(
+        CustomGlintRenderer.addArmorGlintedElsewhere(stack ->
+                SPECIAL.computeIfAbsent(stack.getItem(), item -> WornGlintTee.implementsNamed(
                         IClientItemExtensions.of(item).getClass(), SPECIAL_GEAR)));
     }
 

@@ -7,10 +7,13 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.network.chat.Component;
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.client.GlintGuiConfig;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -22,12 +25,37 @@ final class GlintGuiWidgets {
     // Speed and scale steps: 0.10 below 1x, 0.5 above (the costs in CustomGlint.stepCost count the same clicks).
     static float stepUp(float v) {
         float nv = v < 1.0f ? v + 0.10f : v + 0.5f;
-        return Math.min(8.0f, Math.round(nv * 100f) / 100f);
+        return Math.min(CustomGlint.STEP_MAX, Math.round(nv * 100f) / 100f);
+    }
+
+    static Supplier<String> fixed(String key) {
+        String s = Component.translatable(key).getString();
+        return () -> s;
+    }
+
+    // Rebuilt only when its state changes, so a button doesn't re-translate every frame.
+    static <K> Supplier<String> follow(Supplier<K> state, Function<K, String> text) {
+        return new Supplier<>() {
+            private boolean built;
+            private K last;
+            private String value;
+
+            @Override
+            public String get() {
+                K k = state.get();
+                if (!built || !Objects.equals(k, last)) {
+                    last = k;
+                    value = text.apply(k);
+                    built = true;
+                }
+                return value;
+            }
+        };
     }
 
     static float stepDown(float v) {
         float nv = v <= 1.0f ? v - 0.10f : v - 0.5f;
-        return Math.max(0.10f, Math.round(nv * 100f) / 100f);
+        return Math.max(CustomGlint.STEP_MIN, Math.round(nv * 100f) / 100f);
     }
 
     static String fmtVal(float v) {

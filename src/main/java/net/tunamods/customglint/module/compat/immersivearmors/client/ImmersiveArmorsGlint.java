@@ -39,7 +39,7 @@ public final class ImmersiveArmorsGlint {
 
         Model get(Object piece) {
             try {
-                Object m = method != null ? method.invoke(piece) : field != null ? field.get(piece) : null;
+                Object m = method != null ? method.invoke(piece, NO_ARGS) : field != null ? field.get(piece) : null;
                 return m instanceof Model ? (Model) m : null;
             } catch (ReflectiveOperationException e) {
                 return null;
@@ -48,6 +48,10 @@ public final class ImmersiveArmorsGlint {
     }
 
     private static final Map<Class<?>, ModelAccess> MODEL_ACCESS = new ConcurrentHashMap<>();
+    // Method.invoke's varargs, made once: a bare invoke(piece) builds an empty array on every call, per piece per
+    // frame. TEXTURE_ARGS is filled per call; render thread only, and invoke doesn't keep it.
+    private static final Object[] NO_ARGS = new Object[0];
+    private static final Object[] TEXTURE_ARGS = { null, Boolean.FALSE };
     // Resolved lazily off the first piece: Piece.getTexture(ExtendedArmorItem, boolean).
     private static volatile boolean textureLookupTried = false;
     private static Method textureMethod;
@@ -64,7 +68,7 @@ public final class ImmersiveArmorsGlint {
         if (model == null) return;
 
         long started = GlintProfiler.begin();
-        if (glint != null) EntityGlintRender.renderGlint(model, pose, light, buffer, glint, CustomGlintRenderer.ARMOR);
+        if (glint != null) EntityGlintRender.renderGlint(model, pose, light, buffer, glint, surfaceOf(piece));
 
         // Keyed on the wearer, so every piece and the body form one ring.
         if (glowing && entity != null) {
@@ -75,6 +79,41 @@ public final class ImmersiveArmorsGlint {
             }
         }
         GlintProfiler.end(GlintProfiler.Stat.COMPAT_IMMERSIVE_ARMORS, started);
+    }
+
+    // The depth IA's own draw wrote (Piece.renderParts): a translucent piece (the slime set) draws entityTranslucent and
+    // a glowing one beaconBeam, neither with a layering shard, so they take the entity glint; the rest draw
+    // armorCutoutNoCull. ARMOR on every piece tested at the armor's polygon offset, matched nothing on the slime set,
+    // and its glint never showed.
+    private static CustomGlintRenderer.GlintSurface surfaceOf(Object piece) {
+        Method[] flags = pieceFlags;
+        if (flags == null) pieceFlags = flags = new Method[] { booleanGetter(piece, "isTranslucent"), booleanGetter(piece, "isGlowing") };
+        if (read(flags[0], piece)) {
+            // not entitySurface: see forWornTranslucentGlint
+            return CustomGlintRenderer.isShaderPackActive() ? CustomGlintRenderer.ENTITY_TRANSLUCENT_WORN : CustomGlintRenderer.ENTITY;
+        }
+        return read(flags[1], piece) ? CustomGlintRenderer.ENTITY : CustomGlintRenderer.ARMOR;
+    }
+
+    // Piece.isTranslucent / isGlowing, public on the base class every piece extends. null when IA renamed one.
+    private static volatile Method[] pieceFlags;
+
+    private static Method booleanGetter(Object piece, String name) {
+        try {
+            Method m = piece.getClass().getMethod(name);
+            return m.getReturnType() == boolean.class ? m : null;
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
+    }
+
+    private static boolean read(Method flag, Object piece) {
+        if (flag == null) return false;
+        try {
+            return (boolean) flag.invoke(piece, NO_ARGS);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
     }
 
     private static ModelAccess buildAccess(Class<?> pieceClass) {
@@ -117,7 +156,8 @@ public final class ImmersiveArmorsGlint {
             if (m == null) return null;
         }
         try {
-            return (ResourceLocation) m.invoke(piece, stack.getItem(), Boolean.FALSE);
+            TEXTURE_ARGS[0] = stack.getItem();
+            return (ResourceLocation) m.invoke(piece, TEXTURE_ARGS);
         } catch (ReflectiveOperationException | RuntimeException e) {
             // RuntimeException too: invoke throws IllegalArgumentException for an item that is not an
             // ExtendedArmorItem, and that must not reach the render thread.

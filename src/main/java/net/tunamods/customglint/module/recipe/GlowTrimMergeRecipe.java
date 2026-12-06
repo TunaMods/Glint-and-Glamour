@@ -26,17 +26,11 @@ public class GlowTrimMergeRecipe extends AbstractTrimMergeRecipe {
         return GlowTrimItem.mergeColors(into, from);
     }
 
-    private static ItemStack glowTrim(int... colors) {
-        ItemStack trim = new ItemStack(ModItems.GLOW_TRIM.get());
-        for (int c : colors) GlowTrimItem.addColor(trim, c);
-        return trim;
-    }
+    @Override protected ItemStack sampleFirst() { return GlowTrimItem.example(0xFFFF0000); }
 
-    @Override protected ItemStack sampleFirst() { return glowTrim(0xFFFF0000); }
+    @Override protected ItemStack sampleSecond() { return GlowTrimItem.example(0xFF00AAFF); }
 
-    @Override protected ItemStack sampleSecond() { return glowTrim(0xFF00AAFF); }
-
-    @Override protected ItemStack sampleResult() { return glowTrim(0xFFFF0000, 0xFF00AAFF); }
+    @Override protected ItemStack sampleResult() { return GlowTrimItem.example(0xFFFF0000, 0xFF00AAFF); }
 
     @Override
     public RecipeSerializer<?> getSerializer() {

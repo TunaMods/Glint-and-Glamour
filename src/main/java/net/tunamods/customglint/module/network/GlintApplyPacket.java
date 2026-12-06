@@ -200,20 +200,16 @@ public class GlintApplyPacket {
             int[] colors = new int[keepLen];
             for (int j = 0; j < sentLen; j++) { int c = buf.readInt(); if (j < keepLen) colors[j] = c; }
             float speed = buf.readFloat();
-            if (speed <= 0 || !Float.isFinite(speed)) speed = 1.0f;
             boolean interp = buf.readBoolean();
             float scale = buf.readFloat();
-            if (scale <= 0 || !Float.isFinite(scale)) scale = 1.0f;
             boolean sim = buf.readBoolean();
             int scrollDir = buf.readVarInt();
-            if (scrollDir < CustomGlint.SCROLL_STATIC || scrollDir > CustomGlint.SCROLL_SE) scrollDir = CustomGlint.SCROLL_E;
             float scrollOffset = buf.readFloat();
-            if (!Float.isFinite(scrollOffset)) scrollOffset = 0.0f;
             ResourceLocation rl = ResourceLocation.tryParse(design);
             // A design with no colors only reads back for chromatic. Any other would make the whole glint
             // unreadable once written: has() true, read() null, and the materials already spent.
             if (rl != null && layers.size() < cap && (colors.length > 0 || CustomGlint.isChromatic(rl)))
-                layers.add(new CustomGlint.Layer(rl, colors, speed, interp, scale, sim, scrollDir, scrollOffset));
+                layers.add(new CustomGlint.Layer(rl, colors, speed, interp, scale, sim, scrollDir, scrollOffset).sanitized());
         }
         return layers.toArray(new CustomGlint.Layer[0]);
     }

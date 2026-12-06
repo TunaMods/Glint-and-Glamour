@@ -39,6 +39,7 @@ import javax.annotation.Nullable;
 import java.nio.file.Path;
 import jdk.jfr.Recording;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -68,7 +69,23 @@ public final class GlintProfilerScreen extends Screen {
     // slower than scenarios that draw more. It gets a longer warm-up so its numbers compare with the rest.
     private static final long FIRST_WARMUP_NANOS = 4_000_000_000L;
     private static final int FIRST_WARMUP_FRAMES = 400;
+    // Past those minimums a scenario warms up until the world behind it has built every chunk
+    // (LevelRenderer.hasRenderedAllChunks, which Embeddium answers from isTerrainRenderComplete) and then until its
+    // frame time stops moving: the median interval of its last SETTLE_WINDOW frames within SETTLE_TOLERANCE of the
+    // window before and its p95 within SETTLE_MAX_SPREAD of its median, counted only from terrain completion. A run
+    // started soon after joining a world read its first GUI scenarios slow (on 1.20.1, gui_plain 3.87 ms against 1.73
+    // with p95 33.7 ms in one no-mods run; on 1.21.1 3.0-3.9 ms against 0.84 in several, frame.level 1.4-1.8 ms against
+    // 0.22): the world behind the screen still building chunks. Those stretches are slow and steady in median but
+    // jittery (1.21.1 gui_plain p95 4.6x its median; no scenario of a clean run goes past 1.67x), so the spread is
+    // what tells them apart. Capped, so a scene that never settles still gets measured; the first scenario waits
+    // longest, for a fresh join.
+    private static final int SETTLE_WINDOW = 100;
+    private static final double SETTLE_TOLERANCE = 0.05;
+    private static final double SETTLE_MAX_SPREAD = 2.0;
+    private static final long SETTLE_CAP_NANOS = 10_000_000_000L;
+    private static final long FIRST_SETTLE_CAP_NANOS = 90_000_000_000L;
     private static final long SCENARIO_CAP_NANOS = 12_000_000_000L;
+    private static final int MIN_CANCELLED_FRAMES = 10;
     // Client-only entity ids, far below anything a server hands out.
     private static final int FAKE_ID_BASE = -7_300_000;
     // Compat scenes lay their things out in rows this wide, this far apart past the widest of them.
@@ -119,9 +136,14 @@ public final class GlintProfilerScreen extends Screen {
         // BODY_GLINT_GLOW only. Client-side data, which the suite's fake mobs never send anywhere.
         public void dressBody(LivingEntity mob, int seed) {
             if (this != BODY_GLINT_GLOW) return;
-            CustomGlint.writeEntity(mob, layers(seed, 2, 3, false));
-            CustomGlint.setEntityGlowColors(mob, palette(seed, 4));
+            CustomGlint.writeEntity(mob, layers(seed + BODY_SEED_OFFSET, 2, 3, false));
+            CustomGlint.setEntityGlowColors(mob, palette(seed + BODY_SEED_OFFSET, 4));
         }
+
+        // Offset from the seed the mob's armor gets, so the body glint never matches the armor's own: with the same
+        // seed a glinted mount's armor looked exactly like the body glint bleeding onto it. 27 moves both the design
+        // (54 of them) and the colors (11).
+        private static final int BODY_SEED_OFFSET = 27;
     }
 
     // Icon grids other parts of the mod add to the gui group (the full mod's trims), measured against the plain grid.
@@ -251,6 +273,9 @@ public final class GlintProfilerScreen extends Screen {
         @Override boolean setup(Minecraft mc) {
             mobs = make.apply(mc);
             units = mobs.size();
+            // The ids the world scenes use. A mob built outside a level takes the next id off the global counter, and
+            // GeckoLib keeps animation state per armor item per wearer id for good: 12 new entries a piece every run.
+            for (int i = 0; i < mobs.size(); i++) mobs.get(i).setId(FAKE_ID_BASE - i);
             if (!mobs.isEmpty()) return true;
             cleanup.accept(mc);
             return false;
@@ -362,7 +387,7 @@ public final class GlintProfilerScreen extends Screen {
 
     private static final class Hand extends Scenario {
         private final Supplier<ItemStack> held;
-        private ItemStack saved = ItemStack.EMPTY;
+        private ItemStack saved = ItemStack.EMPTY, shown = ItemStack.EMPTY;
         private int slot = -1;
 
         Hand(String name, @Nullable String baseline, String note, Supplier<ItemStack> held) {
@@ -375,15 +400,19 @@ public final class GlintProfilerScreen extends Screen {
             slot = mc.player.getInventory().selected;
             saved = mc.player.getInventory().items.get(slot);
             // The client's copy only. The server never hears of it, and teardown puts the real stack back.
-            mc.player.getInventory().items.set(slot, held.get());
+            shown = held.get();
+            mc.player.getInventory().items.set(slot, shown);
             units = 1;
             return true;
         }
 
         @Override void teardown(Minecraft mc) {
-            if (slot >= 0 && mc.player != null) mc.player.getInventory().items.set(slot, saved);
+            // Only while the slot still holds our stack: a server update during the scenario put the real one back.
+            if (slot >= 0 && mc.player != null && mc.player.getInventory().items.get(slot) == shown) {
+                mc.player.getInventory().items.set(slot, saved);
+            }
             slot = -1;
-            saved = ItemStack.EMPTY;
+            saved = shown = ItemStack.EMPTY;
         }
 
         @Override String skipReason() { return "needs first person with the HUD shown"; }
@@ -589,11 +618,22 @@ public final class GlintProfilerScreen extends Screen {
     private boolean active, measuring, finished;
     private long scenarioStartedAt;
     private int warmupFrames;
+    // the warm-up's frame intervals, the last 2 * SETTLE_WINDOW of them, oldest at warmupIntervalCount % length
+    private final long[] warmupIntervals = new long[SETTLE_WINDOW * 2];
+    private final long[] settleScratch = new long[SETTLE_WINDOW];
+    private int warmupIntervalCount;
+    private long lastWarmupFrame;
     // /glintprofile jfr: each scenario's measured frames go to a flight recording of their own, in this folder
     @Nullable private final Path jfrDir;
     @Nullable private Recording recording;
+    // Runs for the whole suite, so the events are already on when a scenario's own recording starts. Turning them on
+    // makes the JVM recompile what it instruments: in a jfr run the first GUI scenarios read up to twice their plain
+    // time (gui_plain 4.3 ms with p95 17 against 2.4, the 8x8 rows 9.4-11.1 against 5.1-6.0). Started before the first
+    // warm-up, that lands in the settle wait.
+    @Nullable private Recording jfrHold;
 
-    // match keeps the scenarios whose name contains it and their baselines, in suite order.
+    // match keeps the scenarios whose name contains it or whose group it names (only compat), and their baselines,
+    // in suite order.
     public GlintProfilerScreen(@Nullable String match, boolean jfr) {
         super(Component.literal("Glint profile"));
         this.jfrDir = jfr ? GlintProfilerJfr.newRunDir() : null;
@@ -604,7 +644,7 @@ public final class GlintProfilerScreen extends Screen {
         }
         Set<String> keep = new HashSet<>();
         for (Scenario s : all) {
-            if (!s.name.contains(match)) continue;
+            if (!s.name.contains(match) && !s.group.equals(match)) continue;
             keep.add(s.name);
             if (s.baseline != null) keep.add(s.baseline);
         }
@@ -620,6 +660,7 @@ public final class GlintProfilerScreen extends Screen {
         mc.getWindow().updateVsync(false);
         mc.getWindow().setFramerateLimit(260); // vanilla's "unlimited"
         GlintProfiler.start();
+        if (jfrDir != null) jfrHold = GlintProfilerJfr.hold();
         advance(mc);
     }
 
@@ -644,6 +685,8 @@ public final class GlintProfilerScreen extends Screen {
                 active = true;
                 scenarioStartedAt = System.nanoTime();
                 warmupFrames = 0;
+                warmupIntervalCount = 0;
+                lastWarmupFrame = 0L;
                 return;
             }
             skipped.add(next.name + " (" + next.skipReason() + ")");
@@ -669,8 +712,7 @@ public final class GlintProfilerScreen extends Screen {
                 if (finished) return;
                 now = System.nanoTime();
             }
-        } else if (++warmupFrames >= (results.isEmpty() ? FIRST_WARMUP_FRAMES : WARMUP_FRAMES)
-                && now - scenarioStartedAt >= (results.isEmpty() ? FIRST_WARMUP_NANOS : WARMUP_NANOS)) {
+        } else if (warmedUp(mc, now)) {
             measuring = true;
             if (jfrDir != null) recording = GlintProfilerJfr.start();
             scenarioStartedAt = System.nanoTime(); // after the recording's start, which takes a moment
@@ -690,12 +732,64 @@ public final class GlintProfilerScreen extends Screen {
         g.drawString(font, "Keep still. Esc cancels.", 8, 17, 0xA0A0A0);
     }
 
+    // Counts this warm-up frame. True once the minimums are met, the world's chunks are built and the frame time has
+    // settled, or the cap is reached.
+    private boolean warmedUp(Minecraft mc, long now) {
+        boolean first = results.isEmpty();
+        long elapsed = now - scenarioStartedAt;
+        boolean capped = elapsed >= (first ? FIRST_SETTLE_CAP_NANOS : SETTLE_CAP_NANOS);
+        if (!mc.levelRenderer.hasRenderedAllChunks()) {
+            // the settle window counts from terrain completion
+            warmupIntervalCount = 0;
+            lastWarmupFrame = 0L;
+            ++warmupFrames;
+            return capped;
+        }
+        if (lastWarmupFrame != 0L) {
+            warmupIntervals[warmupIntervalCount++ % warmupIntervals.length] = now - lastWarmupFrame;
+        }
+        lastWarmupFrame = now;
+        if (++warmupFrames < (first ? FIRST_WARMUP_FRAMES : WARMUP_FRAMES)
+                || elapsed < (first ? FIRST_WARMUP_NANOS : WARMUP_NANOS)) return false;
+        return settled() || capped;
+    }
+
+    private boolean settled() {
+        int len = warmupIntervals.length;
+        if (warmupIntervalCount < len) return false;
+        int oldest = warmupIntervalCount % len;
+        long older = sortedWindow(oldest)[SETTLE_WINDOW / 2];
+        long[] newerWindow = sortedWindow(oldest + SETTLE_WINDOW);
+        long newer = newerWindow[SETTLE_WINDOW / 2];
+        long newerP95 = newerWindow[SETTLE_WINDOW * 95 / 100];
+        return Math.abs(newer - older) <= older * SETTLE_TOLERANCE && newerP95 <= newer * SETTLE_MAX_SPREAD;
+    }
+
+    // SETTLE_WINDOW intervals starting at ring position from, sorted, in the shared scratch.
+    private long[] sortedWindow(int from) {
+        long[] w = settleScratch;
+        for (int i = 0; i < SETTLE_WINDOW; i++) w[i] = warmupIntervals[(from + i) % warmupIntervals.length];
+        Arrays.sort(w);
+        return w;
+    }
+
     // closeScreen is false when the screen is already on its way out (removed), so it isn't closed twice.
     private void finish(Minecraft mc, boolean complete, boolean closeScreen) {
         if (finished) return;
         finished = true;
+        // A run is usually cancelled because the scenario on screen crawls, so that one is kept, recording included.
+        if (measuring && sampler.count() >= MIN_CANCELLED_FRAMES) {
+            Scenario cut = suite.get(index);
+            results.add(sampler.finish(cut.group, cut.name, cut.baseline, cut.note + ", cancelled part way", cut.units));
+            if (recording != null) {
+                GlintProfilerJfr.stop(recording, jfrDir, cut.name);
+                recording = null;
+            }
+        }
         GlintProfilerJfr.discard(recording);
         recording = null;
+        GlintProfilerJfr.discard(jfrHold);
+        jfrHold = null;
         if (jfrDir != null && !results.isEmpty()) GlintProfilerClient.say("Flight recordings: " + jfrDir);
         if (active && index >= 0 && index < suite.size()) suite.get(index).teardown(mc);
         active = false;

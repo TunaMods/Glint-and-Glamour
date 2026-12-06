@@ -27,12 +27,11 @@ public final class GeckoArmorGlint {
     private static final String GEO_ITEM = "software.bernie.geckolib.animatable.GeoItem";
     private static final Map<Item, Boolean> GEO_ARMOR = new ConcurrentHashMap<>();
 
-    // Client setup. In the world the tee glints GeckoLib armor inside GeckoLib's own draw, so the vanilla
-    // armor layer leaves it alone there; its re-render of the piece ran the Geo render again, which the tee
-    // caught as well. Off the world (the inventory preview) the tee is off and the armor layer glints it.
+    // Client setup. The tee glints and rings GeckoLib armor inside GeckoLib's own draw, so the vanilla armor layer
+    // leaves it alone; its re-render of the piece ran the whole Geo render again, into GeckoLib's own buffer.
     public static void wire() {
-        CustomGlintRenderer.addArmorGlintedElsewhere(stack -> CustomGlintRenderer.isRenderingWorld()
-                && GEO_ARMOR.computeIfAbsent(stack.getItem(), item -> WornGlintTee.implementsNamed(item.getClass(), GEO_ITEM)));
+        CustomGlintRenderer.addArmorGlintedElsewhere(stack ->
+                GEO_ARMOR.computeIfAbsent(stack.getItem(), item -> WornGlintTee.implementsNamed(item.getClass(), GEO_ITEM)));
     }
 
     public static void stash(Entity entity, ItemStack stack) {

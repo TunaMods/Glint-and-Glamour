@@ -65,7 +65,9 @@ public class ItemRendererMixin {
         GlintProfiler.count(GlintProfiler.Stat.ITEM_RENDER);
         // Flat or special is kept beside the stack because applyGlint needs it and is handed no model.
         CustomGlintRenderer.pushItem(stack, model != null && !model.isCustomRenderer());
-        if (ctx == ItemDisplayContext.GUI && (CustomGlint.readCached(stack) != null || CustomGlint.isGlowing(stack))) {
+        // A trim-glinted icon animates too (its trim layer's glint), so it can't stay a cached HUD element either.
+        if (ctx == ItemDisplayContext.GUI && (CustomGlint.readCached(stack) != null || CustomGlint.isGlowing(stack)
+                || CustomGlint.hasTrim(stack))) {
             GnetumHudCompat.disableHudCachingForCurrentElement();
         }
     }

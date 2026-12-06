@@ -1,5 +1,6 @@
 package net.tunamods.customglint.module.blueprint;
 
+import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -27,6 +28,9 @@ public record TrimJson(CustomGlint.Layer[] layers, boolean glowing, int[] glowCo
 
     // nameRgb when the file sets no name colour.
     public static final int NO_NAME_COLOR = -1;
+
+    // Every trim file is written through this one, the save packet re-serializing a client's JSON included.
+    public static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     // Null on malformed JSON. Layers past maxLayers are dropped, and a file with no layers parses to an empty
     // array so each caller decides what an empty trim means.
@@ -94,7 +98,7 @@ public record TrimJson(CustomGlint.Layer[] layers, boolean glowing, int[] glowCo
             layersArray.add(lo);
         }
         root.add("layers", layersArray);
-        return new GsonBuilder().setPrettyPrinting().create().toJson(root);
+        return GSON.toJson(root);
     }
 
     public static String toJson(@Nullable String name, CustomGlint.Layer[] layers, ItemStack stack) {

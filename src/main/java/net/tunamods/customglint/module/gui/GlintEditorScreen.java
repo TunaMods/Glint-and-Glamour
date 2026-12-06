@@ -20,6 +20,7 @@ import net.tunamods.customglint.module.ModConfigPaths;
 import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.blueprint.TrimJson;
 import net.tunamods.customglint.module.client.GlintGuiConfig;
+import net.tunamods.customglint.module.client.PersonalTrims;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.network.GiveGlintTrimPacket;
 import net.tunamods.customglint.module.network.GlintApplyPacket;
@@ -51,6 +52,9 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+
+import static net.tunamods.customglint.module.gui.GlintGuiWidgets.fixed;
+import static net.tunamods.customglint.module.gui.GlintGuiWidgets.follow;
 
 /** Client-only. The glint lives in memory here and reaches the server only as packets. */
 @OnlyIn(Dist.CLIENT)
@@ -185,8 +189,11 @@ public class GlintEditorScreen extends Screen {
     private final Set<String>  localGlints = new HashSet<>();
     // Read once per rebuild. Absent means the trim sets no name color.
     private final Map<String, Integer> importNameColors = new HashMap<>();
-    // The server-pool size the list was last built from, so the picker rebuilds when the sync lands.
-    private int lastListedCount = -1;
+    // The versions of the two sources the list was last built from, so the picker rebuilds when either moves.
+    private int lastServerVersion = -1, lastPersonalVersion = -1;
+    // Flat items stay at 5x. 3D BEWLR items (the troll weapons etc.) shrink to 4.4x so their glow ring fits inside the
+    // 80px recess; a flat item's ring clips to the rect anyway. Set with the stack, not looked up every frame.
+    private float previewScale = 5.0f;
 
     private EditBox hexBox, rBox, gBox, bBox, aBox;
     private EditBox trimNameBox, nameHexBox;
@@ -430,6 +437,9 @@ public class GlintEditorScreen extends Screen {
         if (glowEnabled && !glowOverrideColors.isEmpty()) {
             CustomGlint.setGlowColors(previewStack, glowColorArray());
         }
+        Minecraft mc = Minecraft.getInstance();
+        boolean preview3d = mc.getItemRenderer().getModel(previewStack, mc.level, mc.player, 0).isCustomRenderer();
+        previewScale = preview3d ? 4.4f : 5.0f;
     }
 
     @Override
@@ -691,27 +701,19 @@ public class GlintEditorScreen extends Screen {
         sendApply("", true);
     }
 
-    // The server's pool reply arrives a tick later; render rebuilds the list when it lands.
+    // The server's pool reply and the folder scan both land later; render rebuilds the list when either does.
     private void scanGlintConfigs() {
         ModNetworking.CHANNEL.sendToServer(new GlintWandRequestBlueprintsPacket());
-        localGlints.clear();
-        try {
-            Path configDir = ModConfigPaths.TRIMS_DIR;
-            if (Files.exists(configDir)) {
-                try (var stream = Files.list(configDir)) {
-                    stream.filter(p -> p.toString().endsWith(".json"))
-                        .map(p -> p.getFileName().toString().replace(".json", ""))
-                        .forEach(localGlints::add);
-                }
-            }
-        } catch (Exception e) {
-        }
+        PersonalTrims.rescan();
         rebuildImportList();
     }
 
     // Personal trims and the server pool, then the built-ins. A personal entry wins a name clash, and a saved trim
     // under a built-in's name stands in for it.
     private void rebuildImportList() {
+        Map<String, Integer> personal = PersonalTrims.get();
+        localGlints.clear();
+        localGlints.addAll(personal.keySet());
         Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         names.addAll(localGlints);
         names.addAll(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.keySet());
@@ -726,11 +728,12 @@ public class GlintEditorScreen extends Screen {
             int rgb;
             BuiltinTrims.Entry builtin = builtinRow(name);
             if (builtin != null) rgb = builtin.trim().nameRgb();
-            else if (localGlints.contains(name)) rgb = TrimJson.nameRgbOf(ModConfigPaths.trimFile(name));
+            else if (localGlints.contains(name)) rgb = personal.get(name);
             else rgb = TrimJson.nameRgbOf(GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.get(name));
             if (rgb != TrimJson.NO_NAME_COLOR) importNameColors.put(name, rgb);
         }
-        lastListedCount = GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.size();
+        lastServerVersion = GlintServerBlueprintsSyncPacket.clientVersion();
+        lastPersonalVersion = PersonalTrims.version();
         importPicker.refilter();
     }
 
@@ -747,10 +750,12 @@ public class GlintEditorScreen extends Screen {
             try {
                 Files.deleteIfExists(ModConfigPaths.trimFile(name));
             } catch (Exception ignored) {}
-            localGlints.remove(name);
+            PersonalTrims.forget(name);
+            // In single player the integrated server's pool is this same folder, so its mirror holds the file too.
+            if (Minecraft.getInstance().hasSingleplayerServer()) GlintServerBlueprintsSyncPacket.forgetClient(name);
         } else {
             ModNetworking.CHANNEL.sendToServer(new GlintWandDeleteBlueprintPacket(name));
-            GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.remove(name);
+            GlintServerBlueprintsSyncPacket.forgetClient(name);
         }
         rebuildImportList();
     }
@@ -817,31 +822,6 @@ public class GlintEditorScreen extends Screen {
 
     private void centered(GuiGraphics g, String s, int x, int y, int color) {
         g.drawString(this.font, s, x - this.font.width(s) / 2, y, 0xFF000000 | color, false);
-    }
-
-    private static Supplier<String> fixed(String key) {
-        String s = tr(key);
-        return () -> s;
-    }
-
-    // Rebuilt only when its state changes, so a button doesn't re-translate every frame.
-    private static <K> Supplier<String> follow(Supplier<K> state, Function<K, String> text) {
-        return new Supplier<>() {
-            private boolean built;
-            private K last;
-            private String value;
-
-            @Override
-            public String get() {
-                K k = state.get();
-                if (!built || !Objects.equals(k, last)) {
-                    last = k;
-                    value = text.apply(k);
-                    built = true;
-                }
-                return value;
-            }
-        };
     }
 
     private static final class ValueLabel {
@@ -1118,11 +1098,6 @@ public class GlintEditorScreen extends Screen {
             var pose = g.pose();
             pose.pushPose();
             pose.translate(bx + PREVIEW_SZ / 2f, by + PREVIEW_SZ / 2f, 200);
-            // 3D BEWLR items shrink to 4.4x so their glow ring fits inside the 80px recess. A flat item stays at 5x;
-            // its ring clips to the rect anyway.
-            boolean preview3d = this.minecraft != null && this.minecraft.getItemRenderer()
-                    .getModel(previewStack, this.minecraft.level, this.minecraft.player, 0).isCustomRenderer();
-            float previewScale = preview3d ? 4.4f : 5.0f;
             pose.scale(previewScale, previewScale, 1.0f);
             // GuiGraphics.renderItem queues the glowing icon's silhouette; the glow-outline drain runs later
             // (ScreenEvent.Render.Post) but captures this scissor at queue time, so the recess box still clips
@@ -1161,10 +1136,8 @@ public class GlintEditorScreen extends Screen {
             centered(g, offsetLabel.of(layer.scrollOffset), px + 227, py + 204, skin.labelHdr);
         }
 
-        // The server's reply to the Import open-time request (or a save/delete re-sync) arrives
-        // asynchronously; rebuild the merged list when the synced pool changes size so new/removed
-        // blueprints show up.
-        if (importPicker.open && GlintServerBlueprintsSyncPacket.CLIENT_SERVER_BLUEPRINTS.size() != lastListedCount) {
+        if (importPicker.open && (GlintServerBlueprintsSyncPacket.clientVersion() != lastServerVersion
+                || PersonalTrims.version() != lastPersonalVersion)) {
             rebuildImportList();
         }
 

@@ -29,6 +29,11 @@ public final class EpicFightEntityGlow {
     // ArrayDeque takes no null. Render thread only.
     private static final Deque<CaptureSource> STACK = new ArrayDeque<>();
     private static final CaptureSource NONE = new CaptureSource();
+
+    // Leaving a world: a render whose RETURN never ran would otherwise keep its entity's buffers and glint.
+    public static void clear() {
+        STACK.clear();
+    }
     // Sources flush has emptied, with the recorders they grew, for the next glowing figure: a new source and a
     // 16 KB recorder per render type per glowing entity per frame was the alternative.
     private static final Deque<CaptureSource> SPARE = new ArrayDeque<>();

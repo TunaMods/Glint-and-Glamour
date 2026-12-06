@@ -25,9 +25,9 @@ public final class TrimItemColors {
     // Explicit glow colours win. Without them a Glow Trim uses its own colours, and a Glint Trim's auto glow follows
     // layer 1's glint colours (never the focused-layer editing colours the flat getColors returns).
     private static int glowTint(ItemStack stack, boolean glintTrim) {
-        GlintProfiler.count(GlintProfiler.Stat.TRIM_TINT);
         int frame = CustomGlintRenderer.glintFrame();
         if (stack == lastStack && frame == lastFrame) return lastTint;
+        GlintProfiler.count(GlintProfiler.Stat.TRIM_TINT);
         int[] glow = CustomGlint.getGlowColors(stack);
         if (glow.length == 0) glow = glintTrim ? GlintTrimItem.getBaseLayerColorsCached(stack) : GlowTrimItem.getColors(stack);
         int tint = glow.length == 0 ? 0xFFFFFFFF

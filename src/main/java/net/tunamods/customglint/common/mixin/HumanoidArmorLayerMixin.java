@@ -91,6 +91,7 @@ public class HumanoidArmorLayerMixin {
         // there is no armor for a glint, trim cover or glow ring to sit on.
         if (armor.getEquipmentSlot() != slot) return;
         if (CustomGlintRenderer.isInShadowPass()) return;
+        // A piece another mod draws: its tee glints and rings it inside that draw, in the world and on figures.
         if (CustomGlintRenderer.armorGlintedElsewhere(stack)) return;
         CustomGlint.Data glint = CustomGlint.readCached(stack);
         CustomGlint.Data trimGlint = CustomGlint.readTrimCached(stack);
@@ -109,7 +110,21 @@ public class HumanoidArmorLayerMixin {
         // types and the trims sheet pass that wrapper straight through to this source. The shader mod's batching
         // source ignores these flushes and orders by bucket instead: glint, then cover, then trim glint (see
         // CustomGlintRenderer.forTrimCover).
-        MultiBufferSource.BufferSource batched = EntityGlintRender.batchedSource(buffer);
+        //
+        // In the level pass's main source the batch end already orders a trimmed piece's draws: a request for another
+        // type ends the shared armor batch at once (vanilla), or the batch end draws every non-fixed layer first
+        // (ImmediatelyFast's), and fixed buffers go in insertion order, where the cover (permanent, made before any
+        // trim glint type) comes before every trim glint type. The rest is depth: the cover is lifted, so the piece
+        // glint's EQUAL test fails on it whichever goes first, and vanilla's trim (decal or not) can't land over it.
+        // Flushed per piece, with no shader mod every trimmed piece cost up to six draw calls of its own (on 1.21.1,
+        // 24 trimmed, glinted mobs spent 1.6-2.4 ms in armor.glint against 0.2-0.3 with Iris installed). Any other
+        // case keeps them: another source, a GUI figure, the hand pass, and the camera entity, which First Person
+        // Model draws outside the entity loop.
+        Minecraft mc = Minecraft.getInstance();
+        MultiBufferSource.BufferSource source = EntityGlintRender.batchedSource(buffer);
+        MultiBufferSource.BufferSource batched = source != null && !(CustomGlintRenderer.isRenderingWorld()
+                && !GlowOutlineRenderer.isFpHand() && entity != mc.getCameraEntity()
+                && source == mc.renderBuffers().bufferSource()) ? source : null;
         if (glint != null) {
             EntityGlintRender.renderGlint(rendererModel, poseStack, packedLight, buffer, glint, CustomGlintRenderer.ARMOR);
             // This glint waits in fixed buffers until the entity batch ends; it has to be down before the cover.

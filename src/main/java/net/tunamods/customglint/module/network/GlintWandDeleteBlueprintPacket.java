@@ -29,7 +29,7 @@ public class GlintWandDeleteBlueprintPacket {
         NetHandlers.withSender(ctx, sp -> {
             if (!GlintWandItem.isHeld(sp)) return;
             ServerBlueprints.delete(pkt.name);
-            ServerBlueprints.syncTo(sp);
+            ServerBlueprints.syncToOffThread(sp);
         });
     }
 }

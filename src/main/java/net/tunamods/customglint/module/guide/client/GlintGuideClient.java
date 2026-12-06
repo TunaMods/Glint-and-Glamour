@@ -8,7 +8,6 @@ import net.minecraft.network.chat.Style;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
-import net.tunamods.customglint.common.GlintDev;
 import net.tunamods.customglint.module.ModConfigPaths;
 
 import javax.annotation.Nullable;
@@ -23,9 +22,8 @@ public final class GlintGuideClient {
     @Nullable private static GlintGuideScreen.PictureExport running;
 
     public static void register() {
-        if (!GlintDev.toolsEnabled()) return;
         MinecraftForge.EVENT_BUS.addListener(GlintGuideClient::onRegisterCommands);
-        MinecraftForge.EVENT_BUS.addListener(GlintGuideClient::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(GlintGuideClient::onRenderTick);
     }
 
     public static void open() {
@@ -34,7 +32,6 @@ public final class GlintGuideClient {
 
     private static void onRegisterCommands(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("glintguide")
-                .requires(s -> s.hasPermission(2))
                 .then(Commands.literal("export").executes(ctx -> { export(); return 1; })));
     }
 
@@ -48,16 +45,17 @@ public final class GlintGuideClient {
             }
             try {
                 running = GlintGuideScreen.PictureExport.start(EXPORT_DIR);
-                say("Recording " + running.pages() + " pages for " + running.seconds()
-                        + " seconds. Close any menus so the game keeps running.");
+                say("Recording " + running.pages() + " pages, the longest GIF " + running.seconds()
+                        + " seconds. Glints in the world stand still until it is done.");
             } catch (IOException e) {
                 say("Export failed: " + e.getMessage());
             }
         });
     }
 
-    // A frame every tick, so glints move at their real speed in the GIFs.
-    private static void onClientTick(TickEvent.ClientTickEvent event) {
+    // At the end of a rendered frame, once per frame: the chromatic slicks a step asks for are baked at the start of
+    // the next one, at the moment the step left the glint clock on.
+    private static void onRenderTick(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.END || running == null) return;
         GlintGuideScreen.PictureExport export = running;
         try {

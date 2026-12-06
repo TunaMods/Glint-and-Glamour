@@ -19,7 +19,7 @@ public class GlintWandRequestBlueprintsPacket {
     public static void handle(GlintWandRequestBlueprintsPacket pkt, Supplier<NetworkEvent.Context> ctx) {
         // Nothing gates this request, so it is rate-limited: the answer is every shared blueprint in one packet.
         NetHandlers.withSender(ctx, sp -> {
-            if (ServerBlueprints.mayRequest(sp)) ServerBlueprints.syncTo(sp);
+            if (ServerBlueprints.mayRequest(sp)) ServerBlueprints.syncToOffThread(sp);
         });
     }
 }

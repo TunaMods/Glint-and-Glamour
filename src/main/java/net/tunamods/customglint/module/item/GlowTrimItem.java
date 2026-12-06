@@ -46,6 +46,13 @@ public class GlowTrimItem extends Item {
         return true;
     }
 
+    // A display Glow Trim for recipe results and ingredients and the recipe viewers.
+    public static ItemStack example(int... colors) {
+        ItemStack stack = new ItemStack(ModItems.GLOW_TRIM.get());
+        for (int c : colors) addColor(stack, c);
+        return stack;
+    }
+
     public static ItemStack mergeColors(ItemStack first, ItemStack second) {
         ItemStack result = first.copy();
         result.setCount(1);
