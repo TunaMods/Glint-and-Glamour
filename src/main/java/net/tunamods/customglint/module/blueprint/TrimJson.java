@@ -54,7 +54,8 @@ public record TrimJson(CustomGlint.Layer[] layers, boolean glowing, int[] glowCo
                     boolean sim = !lo.has("simultaneous") || lo.get("simultaneous").getAsBoolean();
                     int scroll = lo.has("scroll") ? lo.get("scroll").getAsInt() : CustomGlint.SCROLL_E;
                     float offset = lo.has("offset") ? lo.get("offset").getAsFloat() : 0.0f;
-                    layers.add(new CustomGlint.Layer(design, colors, speed, interp, pscale, sim, scroll, offset));
+                    // A file edited by hand can hold any number; the packets clamp the same way.
+                    layers.add(new CustomGlint.Layer(design, colors, speed, interp, pscale, sim, scroll, offset).sanitized());
                 }
             }
 

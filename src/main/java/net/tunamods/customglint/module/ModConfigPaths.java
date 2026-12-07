@@ -29,6 +29,12 @@ public final class ModConfigPaths {
         return TRIMS_DIR.resolve(name + ".json");
     }
 
+    // The inverse of trimFile. Only the extension goes: a name may hold ".json" itself.
+    public static String trimName(Path file) {
+        String fileName = file.getFileName().toString();
+        return fileName.endsWith(".json") ? fileName.substring(0, fileName.length() - ".json".length()) : fileName;
+    }
+
     public static Path guiProperties() {
         return CONFIG_DIR.resolve("gui.properties");
     }

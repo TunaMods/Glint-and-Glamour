@@ -83,7 +83,7 @@ public final class ServerBlueprints {
                           // Past what the sync packet will carry, one oversized file dropped in by hand
                           // would fail the encode and break the Import list for everyone.
                           if (Files.size(p) > MAX_BLUEPRINT_BYTES) return;
-                          out.put(p.getFileName().toString().replace(".json", ""), Files.readString(p));
+                          out.put(ModConfigPaths.trimName(p), Files.readString(p));
                       } catch (Exception ignored) {
                       }
                   });
@@ -127,7 +127,7 @@ public final class ServerBlueprints {
             for (int n = 2; Files.exists(file); n++) file = dir.resolve(base + "_" + n + ".json");
             Files.writeString(file, json);
             invalidate();
-            return file.getFileName().toString().replace(".json", "");
+            return ModConfigPaths.trimName(file);
         } catch (Exception e) {
             return null;
         }

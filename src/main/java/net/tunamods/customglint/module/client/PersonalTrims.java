@@ -70,7 +70,7 @@ public final class PersonalTrims {
         try (var stream = Files.list(dir)) {
             stream.filter(p -> p.toString().endsWith(".json"))
                   .sorted()
-                  .forEach(p -> out.put(p.getFileName().toString().replace(".json", ""), TrimJson.nameRgbOf(p)));
+                  .forEach(p -> out.put(ModConfigPaths.trimName(p), TrimJson.nameRgbOf(p)));
         } catch (Exception ignored) {
             // Unreadable folder: whatever was listed before the failure.
         }

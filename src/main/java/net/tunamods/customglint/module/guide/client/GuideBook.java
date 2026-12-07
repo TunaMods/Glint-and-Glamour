@@ -429,7 +429,7 @@ public final class GuideBook {
     private static CustomGlint.Layer layer(JsonObject g) {
         return new CustomGlint.Layer(CustomGlint.designFromName(str(g, "design", "vanilla")), colors(g.get("colors")),
                 num(g, "speed", 1.0f), true, num(g, "scale", 1.0f),
-                !g.has("simultaneous") || g.get("simultaneous").getAsBoolean());
+                !g.has("simultaneous") || g.get("simultaneous").getAsBoolean()).sanitized();
     }
 
     // A dye name (the colors dyeing a trim gives) or #RRGGBB.
