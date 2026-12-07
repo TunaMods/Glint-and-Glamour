@@ -58,6 +58,7 @@ import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -83,6 +84,7 @@ public class GlintGuideScreen extends Screen {
     // Tabs stick out above the top edge, so the book needs this much room above it.
     private static final int TAB_H = 14, TAB_RISE = 11;
     private static final float MAX_SCALE = 3.0f;
+    private static final int TICKS_PER_STACK = 20;
     // Text shrinks in these steps to fit its page, down to half size.
     private static final float TEXT_STEP = 0.05f, MIN_TEXT_SCALE = 0.5f;
     private static final int INK = 0x3B2A1A, HEADER = 0x5A2E8C, FAINT = 0x8C7550, TAB_TEXT = 0xF6E7C1;
@@ -102,6 +104,7 @@ public class GlintGuideScreen extends Screen {
     private record FitKey(String text, int maxHeight) {}
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
+    private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -597,7 +600,7 @@ public class GlintGuideScreen extends Screen {
 
     private ItemStack cycle(List<ItemStack> stacks) {
         if (stacks.isEmpty()) return ItemStack.EMPTY;
-        return stacks.get((cycleTicks / 20) % stacks.size());
+        return stacks.get((cycleTicks / TICKS_PER_STACK) % stacks.size());
     }
 
     // Turning, tilted toward the reader so its top shows.
@@ -622,9 +625,12 @@ public class GlintGuideScreen extends Screen {
     @Nullable
     private LivingEntity entity(EntityPage p) {
         LivingEntity cached = entities.get(p);
-        if (cached != null || Minecraft.getInstance().level == null) return cached;
+        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
         Entity e = p.entity().create(Minecraft.getInstance().level);
-        if (!(e instanceof LivingEntity living)) return null;
+        if (!(e instanceof LivingEntity living)) {
+            notLiving.add(p); // or the page would make a new entity every frame
+            return null;
+        }
         if (p.glint() != null) CustomGlint.writeEntity(living, p.glint());
         p.equipment().forEach((slot, stack) -> living.setItemSlot(slot, stack.copy()));
         entities.put(p, living);
@@ -888,9 +894,9 @@ public class GlintGuideScreen extends Screen {
             }
         }
         if (spreads() > 1) {
-            if (in(mx, my, 16, FOOTER_Y - 1, 18 + 2 + font.width("Prev") + 2, 12)) { turn(-1); return true; }
+            if (in(mx, my, 16, FOOTER_Y - 1, 18 + 2 + font.width(PREV) + 2, 12)) { turn(-1); return true; }
             int nextX = BOOK_W - 16 - 18;
-            if (in(mx, my, nextX - 2 - font.width("Next"), FOOTER_Y - 1, font.width("Next") + 2 + 18, 12)) {
+            if (in(mx, my, nextX - 2 - font.width(NEXT), FOOTER_Y - 1, font.width(NEXT) + 2 + 18, 12)) {
                 turn(1);
                 return true;
             }
