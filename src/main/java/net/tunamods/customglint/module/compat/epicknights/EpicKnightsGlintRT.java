@@ -19,6 +19,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.SodiumBridge;
 import org.joml.Matrix4f;
 
 import javax.annotation.Nullable;
@@ -61,16 +62,6 @@ import java.util.Optional;
  */
 public final class EpicKnightsGlintRT extends RenderStateShard {
     private EpicKnightsGlintRT() { super("", () -> {}, () -> {}); }
-
-    // Is Sodium's entity render path on the classpath this run? Gates the per-buffer glint draw in the off-pack
-    // cutout, exactly as HorseArmorLayerMixin does for the horse cutout.
-    private static final boolean SODIUM_PRESENT =
-            cg_classPresent("net.caffeinemc.mods.sodium.client.render.immediate.model.EntityRenderer");
-
-    private static boolean cg_classPresent(String fqn) {
-        try { Class.forName(fqn, false, EpicKnightsGlintRT.class.getClassLoader()); return true; }
-        catch (Throwable t) { return false; }
-    }
 
     /** Two-mask decoration cutout program (off-pack); loaded in core alongside {@code glint_cutout}. */
     private static final RenderStateShard.ShaderStateShard DECO_CUTOUT_SHADER_SHARD =
@@ -299,7 +290,7 @@ public final class EpicKnightsGlintRT extends RenderStateShard {
         // support optimized vertex writing"), dropping the glint to the vanilla per-vertex path while the
         // decoration stays on renderCuboid, so the bias can't arbitrate. Per-buffer walks keep every layer on
         // renderCuboid alongside the decoration; without Sodium the single combined draw is fine.
-        if (SODIUM_PRESENT) {
+        if (SodiumBridge.RENDERS_ENTITIES) {
             CustomGlintRenderer.prune(glintVCs);
             for (VertexConsumer vc : glintVCs) {
                 for (ModelPart part : parts) {

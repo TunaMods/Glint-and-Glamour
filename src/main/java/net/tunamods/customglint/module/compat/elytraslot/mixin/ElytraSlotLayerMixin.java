@@ -15,6 +15,7 @@ import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.SodiumBridge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
@@ -56,15 +57,6 @@ public class ElytraSlotLayerMixin {
     private static volatile Method CG_TEXTURE_M;
     // Method.invoke builds an empty varargs array on every bare call, per elytra per frame
     private static final Object[] CG_NO_ARGS = new Object[0];
-
-    // Is Sodium's entity render path on the classpath this run? Gates the per-buffer glint draw below.
-    private static final boolean SODIUM_PRESENT =
-            cg_classPresent("net.caffeinemc.mods.sodium.client.render.immediate.model.EntityRenderer");
-
-    private static boolean cg_classPresent(String fqn) {
-        try { Class.forName(fqn, false, ElytraSlotLayerMixin.class.getClassLoader()); return true; }
-        catch (Throwable t) { return false; }
-    }
 
     @Inject(method = "lambda$render$0", at = @At("TAIL"), require = 0, remap = false)
     private void cg_elytraSlotGlint(LivingEntity entity, PoseStack poseStack,
@@ -130,7 +122,7 @@ public class ElytraSlotLayerMixin {
                         ? CustomGlintRenderer.forElytraGlint(glint, l, c, i)
                         : CustomGlintRenderer.forArmorGlint(glint, l, c, i));
             }
-            if (!list.isEmpty() && !(cutout && SODIUM_PRESENT)) {
+            if (!list.isEmpty() && !(cutout && SodiumBridge.RENDERS_ENTITIES)) {
                 combined = CustomGlintRenderer.combine(list);
             }
         }
@@ -139,7 +131,7 @@ public class ElytraSlotLayerMixin {
         // preserved (model state, not pose), so the re-rendered silhouette matches the drawn wings.
         poseStack.pushPose();
         poseStack.translate(0.0f, 0.0f, 0.125f);
-        if (cutout && SODIUM_PRESENT && !list.isEmpty()) {
+        if (cutout && SodiumBridge.RENDERS_ENTITIES && !list.isEmpty()) {
             // Sodium coplanar z-fight (mirrors HorseArmorLayerMixin): a combined VertexMultiConsumer breaks
             // Sodium's renderCuboid fast-path ("does not support optimized vertex writing"), so the glint would
             // fall to the vanilla per-vertex path while the elytra stays on renderCuboid and the two coplanar

@@ -50,6 +50,20 @@ public final class SodiumBridge {
         PUSH = push;
     }
 
+    // Sodium's own entity renderer is installed. A glint over a model then draws one walk per buffer, since a
+    // multi-consumer takes the whole draw off Sodium's cuboid writer.
+    public static final boolean RENDERS_ENTITIES = classPresent(
+            "net.caffeinemc.mods.sodium.client.render.immediate.model.EntityRenderer");
+
+    private static boolean classPresent(String name) {
+        try {
+            Class.forName(name, false, SodiumBridge.class.getClassLoader());
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static boolean present() {
         return TRY_OF != null && PUSH != null;
     }
