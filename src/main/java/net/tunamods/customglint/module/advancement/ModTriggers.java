@@ -2,14 +2,16 @@ package net.tunamods.customglint.module.advancement;
 
 import net.minecraft.advancements.CriterionTrigger;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.tunamods.customglint.common.CustomGlint;
 
+import javax.annotation.Nullable;
 import java.util.function.Supplier;
 
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
 
-/** Full-jar (module) advancement criterion triggers. Standalone-only, like the rest of {@code module/}. */
 public final class ModTriggers {
     private ModTriggers() {}
 
@@ -30,6 +32,15 @@ public final class ModTriggers {
 
     public static final Supplier<DesignsCollectedTrigger> DESIGNS_COLLECTED =
             TRIGGERS.register("designs_collected", DesignsCollectedTrigger::new);
+
+    // For a Glint Trim just made. colors is how many colors its config (the active layer) holds.
+    public static void triggerTrimMilestones(ServerPlayer sp, int colors, @Nullable CustomGlint.Data data) {
+        if (colors >= CustomGlint.MAX_COLORS_PER_LAYER) EIGHT_COLOR_TRIM.get().trigger(sp);
+        int layers = data != null ? data.layers().length : 0;
+        if (layers >= 2) LAYERED_TRIM.get().trigger(sp);
+        if (layers >= CustomGlint.MAX_LAYERS) EIGHT_LAYER_TRIM.get().trigger(sp);
+        if (EightByEightTrimTrigger.matches(data)) EIGHT_BY_EIGHT_TRIM.get().trigger(sp);
+    }
 
     public static void register(IEventBus modEventBus) {
         TRIGGERS.register(modEventBus);
