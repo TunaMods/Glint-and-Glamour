@@ -32,6 +32,19 @@ final class GlintGuiWidgets {
         return Math.max(CustomGlint.STEP_MIN, Math.round(nv * 100f) / 100f);
     }
 
+    // A hex box's "RRGGBB" as 0xRRGGBB, or -1 until it holds six hex digits. Integer.parseInt alone takes a sign,
+    // so "-12345" read as a negative colour.
+    static int parseHex6(String s) {
+        if (s.length() != 6) return -1;
+        int rgb = 0;
+        for (int i = 0; i < 6; i++) {
+            int digit = Character.digit(s.charAt(i), 16);
+            if (digit < 0) return -1;
+            rgb = rgb << 4 | digit;
+        }
+        return rgb;
+    }
+
     static Supplier<String> fixed(String key) {
         String s = Component.translatable(key).getString();
         return () -> s;

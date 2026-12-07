@@ -130,7 +130,7 @@ public final class GlintTableModelClient {
 
         private BakedModel pick() {
             int idx = Math.floorMod(GlintGuiConfig.tableSkin(), SKINS.length);
-            BakedModel m = perSkin == null ? null : perSkin.get(SKINS[idx]);
+            BakedModel m = perSkin.get(SKINS[idx]);
             return m != null ? m : fallback;
         }
 
