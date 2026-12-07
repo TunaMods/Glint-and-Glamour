@@ -75,6 +75,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -120,6 +121,7 @@ public class GlintGuideScreen extends Screen {
     private record FitKey(String text, int maxHeight) {}
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
+    private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -620,7 +622,7 @@ public class GlintGuideScreen extends Screen {
 
     private ItemStack cycle(List<ItemStack> stacks) {
         if (stacks.isEmpty()) return ItemStack.EMPTY;
-        return stacks.get((cycleTicks / 20) % stacks.size());
+        return stacks.get((cycleTicks / TICKS_PER_STACK) % stacks.size());
     }
 
     // Turning, tilted toward the reader so its top shows.
@@ -645,9 +647,12 @@ public class GlintGuideScreen extends Screen {
     @Nullable
     private LivingEntity entity(EntityPage p) {
         LivingEntity cached = entities.get(p);
-        if (cached != null || Minecraft.getInstance().level == null) return cached;
+        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
         Entity e = p.entity().create(Minecraft.getInstance().level);
-        if (!(e instanceof LivingEntity living)) return null;
+        if (!(e instanceof LivingEntity living)) {
+            notLiving.add(p); // a pack's page naming an arrow, say: asked once, not built again every frame
+            return null;
+        }
         if (p.glint() != null) CustomGlint.writeEntity(living, p.glint());
         p.equipment().forEach((slot, stack) -> living.setItemSlot(slot, stack.copy()));
         entities.put(p, living);
@@ -748,7 +753,7 @@ public class GlintGuideScreen extends Screen {
     // Parchment around each picture, in book units
     private static final int EXPORT_MARGIN = 4;
     // Ten frames a second, the usual GIF rate, each moving the glints on by 50 ms: half the book's speed, so a
-    // design's detail can be followed. Slots step a stack a second as in the book (cycle() steps every 20 ticks), a
+    // design's detail can be followed. Slots step a stack a second as in the book (cycle steps every TICKS_PER_STACK), a
     // mob or block turns once a loop, and a loop is at least 3 seconds, longer for a page whose slots cycle.
     private static final int GIF_FRAME_CENTISECONDS = 10;
     private static final int ANIMATION_MILLIS_PER_FRAME = 50;
@@ -877,9 +882,16 @@ public class GlintGuideScreen extends Screen {
             ImageWriter writer = ImageIO.getImageWritersByFormatName("gif").next();
             Files.deleteIfExists(gif);
             ImageOutputStream out = ImageIO.createImageOutputStream(gif.toFile());
-            writer.setOutput(out);
-            writer.prepareWriteSequence(null);
-            return new Job(page, png, loopFrames(page), new TextureTarget(w, h, true, Minecraft.ON_OSX), writer, out);
+            try {
+                writer.setOutput(out);
+                writer.prepareWriteSequence(null);
+                return new Job(page, png, loopFrames(page), new TextureTarget(w, h, true, Minecraft.ON_OSX), writer, out);
+            } catch (IOException | RuntimeException e) {
+                // not a job yet, so close() would never reach these
+                writer.dispose();
+                if (out != null) out.close();
+                throw e;
+            }
         }
 
         private static int loopFrames(Page page) {
@@ -1003,6 +1015,7 @@ public class GlintGuideScreen extends Screen {
         }
     }
     //endregion
+
     //region Layout
     private int pictureHeight(Page page) {
         if (page instanceof SpotlightPage) return 50;
