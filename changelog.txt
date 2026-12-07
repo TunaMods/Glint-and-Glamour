@@ -10,9 +10,7 @@ Added:
 - The Mob Glint Tear: craft it with a colored trim or any glinted item and it takes on that glint and glow, then right-click a mob to give it that glint. Found in structure chests with the other tears
 
 Altered:
-- Glints and glow outlines cost less to draw, most of all on glinted mobs and armor, with a shader pack on, and on laptops and integrated graphics. They look exactly the same
-- Glints use much less memory
-- Inventories, recipe viewers like JEI and EMI, and the creative menu stay fast after you've seen a lot of different glints
+- Reduced memory allocation and improved performance of glints in every scenario
 - Crafting a trim's speed, size and brightness now works the same as the Glint Table. Each Redstone Dust or Slimeball adds 0.5 to the speed or size, and each Glass dims the colors a step
 - Dye, speed, size and brightness crafting no longer take a trim with more than one layer. They used up the materials without changing it; change those trims at the Glint Table
 - The Glint Bag's auto-collect only picks up trims, tears and Rainbow Dye. Your redstone, glass, slimeballs, glowstone, name tags and dyes stay where they are
@@ -43,7 +41,6 @@ Fixed:
 - In a crowd of glowing mobs and items, two that touch on screen no longer lose the glow outline between them
 - Armor in a slot it doesn't belong in, like a chestplate put on the head with a command, no longer gets a glow outline around armor that isn't drawn
 - With more than 256 different glints on screen at once, some of them no longer drop out
-- Chromatic glints no longer build up memory while you try colors at the Glint Table, and stay smooth with lots of them on screen
 - Horse armor glints stay on the armor when the horse has a glint of its own and other glinted horses are nearby
 - A glinted horse or llama no longer spreads its glint onto its horse armor or carpet. Armor only shows its own glint
 - /glint rule: a mistake in rules.json no longer wipes every rule the next time one changes
@@ -52,7 +49,6 @@ Fixed:
 - Items with a glint of two or more colors or layers, like a Glint Tear, no longer crash the game with EMI or ImmediatelyFast installed
 - EMI: glints animate in its item lists, the same as in inventory slots
 - ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
-- ImmediatelyFast: inventories and recipe viewers showing lots of different glints no longer stutter from constant garbage collection
 - Glinted GeckoLib armor (Iron's Spells, Ars Nouveau and others), Mekanism armor and Artifacts items no longer show the wrong texture or vanish next to other mobs, including mobs and players with the glowing effect
 - Epic Knights: decoration glints follow their scroll direction like every other glint
 - Epic Knights: two decorations whose glints differ only in smooth or step colors, or in simultaneous or sequential, no longer show each other's colors
