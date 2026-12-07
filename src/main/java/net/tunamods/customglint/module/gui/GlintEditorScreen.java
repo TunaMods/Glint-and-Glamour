@@ -220,7 +220,7 @@ public class GlintEditorScreen extends Screen {
 
     private final ValueLabel speedLabel  = new ValueLabel(v -> GlintGuiWidgets.fmtVal((float) v) + "×");
     private final ValueLabel scaleLabel  = new ValueLabel(v -> GlintGuiWidgets.fmtVal((float) v) + "×");
-    private final ValueLabel offsetLabel = new ValueLabel(v -> String.format("%.2f", v));
+    private final ValueLabel offsetLabel = new ValueLabel(v -> String.format(Locale.ROOT, "%.2f", v));
 
     public GlintEditorScreen(InteractionHand hand) {
         super(Component.translatable("screen.customglint.glint_editor.title"));
@@ -341,14 +341,11 @@ public class GlintEditorScreen extends Screen {
         glowHexBox.setResponder(null);
         glowHexBox.setValue(String.format("%06X", glowOverrideColors.get(editingGlowColorIdx) & 0xFFFFFF));
         glowHexBox.setResponder(s -> {
-            if (s.length() == 6 && editingGlowColorIdx < glowOverrideColors.size()) {
-                try {
-                    int rgb = Integer.parseInt(s, 16);
-                    int alpha = (glowOverrideColors.get(editingGlowColorIdx) >> 24) & 0xFF;
-                    glowOverrideColors.set(editingGlowColorIdx, (alpha << 24) | rgb);
-                    refreshPreview();
-                } catch (NumberFormatException ignored) {}
-            }
+            int rgb = GlintGuiWidgets.parseHex6(s);
+            if (rgb < 0 || editingGlowColorIdx >= glowOverrideColors.size()) return;
+            int alpha = (glowOverrideColors.get(editingGlowColorIdx) >> 24) & 0xFF;
+            glowOverrideColors.set(editingGlowColorIdx, (alpha << 24) | rgb);
+            refreshPreview();
         });
     }
 
@@ -359,18 +356,15 @@ public class GlintEditorScreen extends Screen {
         if (aBox != null) { aBox.setResponder(null); aBox.setValue(String.valueOf(editA)); aBox.setResponder(this::onAChanged); }
     }
 
-
     private void onHexChanged(String s) {
-        if (s.length() != 6) return;
-        try {
-            int rgb = Integer.parseInt(s, 16);
-            editR = (rgb >> 16) & 0xFF;
-            editG = (rgb >>  8) & 0xFF;
-            editB =  rgb        & 0xFF;
-            saveEditRGB();
-            syncChannelBoxes();
-            refreshPreview();
-        } catch (NumberFormatException ignored) {}
+        int rgb = GlintGuiWidgets.parseHex6(s);
+        if (rgb < 0) return;
+        editR = (rgb >> 16) & 0xFF;
+        editG = (rgb >>  8) & 0xFF;
+        editB =  rgb        & 0xFF;
+        saveEditRGB();
+        syncChannelBoxes();
+        refreshPreview();
     }
 
     /** Parse and clamp one 0-255 channel box, apply it, and refresh. syncHex re-derives the hex field from
@@ -552,7 +546,7 @@ public class GlintEditorScreen extends Screen {
         tip(bevel(px + 100, py + 202, 90, 14,
                 follow(() -> sel().scrollDir, dir -> Component.translatable("screen.customglint.glint_editor.scroll",
                         GlintTrimItem.scrollLabel(dir)).getString()),
-                () -> { sel().scrollDir = (sel().scrollDir + 1) % 9; refreshPreview(); rebuildWidgets(); }),
+                () -> { sel().scrollDir = (sel().scrollDir + 1) % (CustomGlint.SCROLL_SE + 1); refreshPreview(); rebuildWidgets(); }),
                 sd == CustomGlint.SCROLL_STATIC ? "screen.customglint.glint_editor.tip.scroll_static"
                                                 : "screen.customglint.glint_editor.tip.scroll");
 
@@ -631,7 +625,7 @@ public class GlintEditorScreen extends Screen {
         // Name text field. Re-seed the value from trimName BEFORE wiring the responder, so an init() re-run
         // (resize, or the rebuildWidgets that follows loading an import) keeps the name instead of blanking it.
         trimNameBox = addRenderableWidget(new EditBox(font, px + 100, py + 254, 90, 12, Component.translatable("screen.customglint.glint_editor.trim_name")));
-        trimNameBox.setMaxLength(32);
+        trimNameBox.setMaxLength(GlintApplyPacket.MAX_NAME_LENGTH);
         trimNameBox.setValue(trimName);
         trimNameBox.setResponder(s -> trimName = s);
         trimNameBox.setVisible(!trimName.isEmpty());
@@ -640,12 +634,8 @@ public class GlintEditorScreen extends Screen {
         nameHexBox.setMaxLength(6);
         nameHexBox.setValue(String.format("%06X", GlintApplyPacket.nameRgb(trimNameColor)));
         nameHexBox.setResponder(s -> {
-            if (s.length() == 6) {
-                try {
-                    int rgb = Integer.parseInt(s, 16);
-                    trimNameColor = GlintApplyPacket.packNameColor(rgb);
-                } catch (NumberFormatException ignored) {}
-            }
+            int rgb = GlintGuiWidgets.parseHex6(s);
+            if (rgb >= 0) trimNameColor = GlintApplyPacket.packNameColor(rgb);
         });
         nameHexBox.setVisible(!trimName.isEmpty());
 
