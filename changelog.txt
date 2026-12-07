@@ -10,8 +10,7 @@ Added:
 - The Mob Glint Tear: craft it with a colored trim or any glinted item and it takes on that glint and glow, then right-click a mob to give it that glint. Found in structure chests with the other tears
 
 Altered:
-- Glow outlines are cheaper on the GPU, which mostly helps laptops and integrated graphics. Each outline only scans as far as its own ring reaches, so far-away and dropped items cost less. They look exactly the same
-- Glints cost less every frame, most of all on glinted mobs and armor. A layer that shows several colors at once now draws in one pass instead of one per color (without a shader pack), glinted mobs no longer churn memory while they render, and a large glowing item's outline skips the empty space around it. Same look as before
+- Reduced memory allocation and improved performance of glints in every scenario
 - Crafting a trim's speed, size and brightness now works the same as the Glint Table. Each Redstone Dust or Slimeball adds 0.5 to the speed or size, and each Glass dims the colors a step
 - Dye, speed, size and brightness crafting no longer take a trim with more than one layer. They used up the materials without changing it; change those trims at the Glint Table
 - The wand editor only gives you its preview item in creative mode or if you're an operator
@@ -22,29 +21,29 @@ Altered:
 - A mod in your pack that includes the Glint & Glamour API from 1.9.0 or earlier needs an update before it loads next to 2.0.0
 
 Fixed:
-- A trim given from the wand editor now keeps its manual glow colors
-- The game no longer crashes on launch with Excessive Utilities installed, and Mo' Bends no longer leaves wool, saddles and mob clothing out of glow outlines. Glint & Glamour now shares the entity draws it hooks with other mods instead of claiming them, so mods that tint or reshape mobs work alongside it
-- ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
-- With more than 256 different glints on screen at once, some of them no longer drop out
-- Two identical glint layers on one armor piece no longer crash the game
-- With a shader pack on, glinted items and armor no longer leak a little memory every frame
-- A chromatic glint no longer turns into the missing-texture pattern after more than 256 different chromatic color sets in one session
-- Epic Knights: two glinted decorations that differ only in scroll direction, scroll offset or color timing no longer draw with the same scroll and timing
-- Items with a glint of two or more colors or layers, like a Glint Tear, no longer crash the game with "Not building!" when EMI, ImmediatelyFast or another mod draws them through its own buffers
-- EMI: glinted items in its lists draw their glint the same way inventory slots do
-- Recipe viewers showing lots of multi-color glints no longer drop FPS
 - Smithing a trim onto an item keeps its scroll direction, its chromatic pattern and its manual glow colors
 - A Glint Tear no longer resets a glint's scroll direction
 - Crafting a trim printed at the Glint Table (dyeing, speed, size, brightness, merging, glow) keeps its color mode and its smooth or step setting
 - Stripping a Glint Trim with a Black Tear gives a blank that stacks with other blank trims
 - /glint extract and /glint export keep a glint's manual glow colors and glow speed
+- A trim given from the wand editor keeps its manual glow colors
 - Data pack designs with their own namespace can be printed and copied at the Glint Table
 - Data pack designs from one server no longer show up after you join another
 - A trim's tooltip shows speeds and sizes like 1.5x correctly instead of rounding them down
 - A trim left in a Glint Table's main or merge slot from an older version no longer adds its colors to every print for free. It moves to your library the next time you open the table, or back to your inventory
 - A dye stuck in the Glint Table's old glow color slot comes back to you when you open the table
+- With more than 256 different glints on screen at once, some of them no longer drop out
+- After a long session with many different chromatic glints, a chromatic glint no longer shows as the missing texture
+- Two identical glint layers on one armor piece no longer crash the game
+- A glinted horse or llama no longer spreads its glint onto its horse armor or carpet. Armor only shows its own glint
 - /glint rule: a mistake in rules.json no longer wipes every rule the next time one changes
 - Servers with a lot of shared trims no longer lag when players open a Glint Table or save a design
+- The game no longer crashes on launch with Excessive Utilities installed, and Mo' Bends no longer leaves wool, saddles and mob clothing out of glow outlines. Mods that tint or reshape mobs now work alongside Glint & Glamour
+- Items with a glint of two or more colors or layers, like a Glint Tear, no longer crash the game with EMI or ImmediatelyFast installed
+- EMI: glints animate in its item lists, the same as in inventory slots
+- ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
+- Epic Knights: two glinted decorations that differ only in scroll direction, scroll offset or color timing no longer draw with the same scroll and timing
+- Give Item and Give Trim in the wand editor drop the item at your feet when your inventory is full, where it used to be lost
 
 [1.9.0]
 
