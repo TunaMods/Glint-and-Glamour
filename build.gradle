@@ -45,9 +45,14 @@ base {
 // Mojang ships Java 25 to end users in 26.1.2, so mods should target Java 25.
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
+sourceSets {
+    sodiumApi
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
+    addModdingDependenciesTo(sourceSets.sodiumApi)
 
     // This line is optional. Access Transformers are automatically detected
     // accessTransformers = project.files('src/main/resources/META-INF/accesstransformer.cfg')
@@ -125,6 +130,9 @@ dependencies {
     compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
     localRuntime "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+    // The signatures of Sodium's VertexBufferWriter (src/sodiumApi), for the glow consumers Sodium would otherwise
+    // refuse (common/sodium/mixin). Compile only: those mixins apply only with Sodium installed (SodiumMixinPlugin).
+    compileOnly sourceSets.sodiumApi.output
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -189,6 +197,7 @@ def apiJarTask = tasks.register('apiJar', Jar) {
         include 'net/tunamods/customglint/common/**'
         include 'META-INF/accesstransformer.cfg'
         include 'custom_glint.mixins.json'
+        include 'custom_glint.sodium.mixins.json'
         include 'assets/customglint/textures/glint/**'
         // The pipelines in common/client are the only thing that loads these, so they ship with the
         // api half. Without them a client that has the api on its path dies in the first resource
@@ -251,6 +260,7 @@ tasks.named('jar', Jar).configure {
     exclude 'net/tunamods/customglint/common/**'
     exclude 'META-INF/accesstransformer.cfg'
     exclude 'custom_glint.mixins.json'
+    exclude 'custom_glint.sodium.mixins.json'
     exclude 'assets/customglint/textures/glint/**'
     exclude 'assets/customglint/shaders/**'
     // The dev neoforge.mods.toml declares both mods + all mixins; the full jar uses its own.
