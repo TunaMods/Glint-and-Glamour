@@ -30,13 +30,14 @@ public final class EpicFightEntityGlow {
     private static final Deque<CaptureSource> STACK = new ArrayDeque<>();
     private static final CaptureSource NONE = new CaptureSource();
 
+    // Sources flush has emptied, with the recorders they grew, for the next glowing figure: a new source and a
+    // 16 KB recorder per render type per glowing entity per frame was the alternative.
+    private static final Deque<CaptureSource> SPARE = new ArrayDeque<>();
+
     // Leaving a world: a render whose RETURN never ran would otherwise keep its entity's buffers and glint.
     public static void clear() {
         STACK.clear();
     }
-    // Sources flush has emptied, with the recorders they grew, for the next glowing figure: a new source and a
-    // 16 KB recorder per render type per glowing entity per frame was the alternative.
-    private static final Deque<CaptureSource> SPARE = new ArrayDeque<>();
 
     // HEAD hook. Two jobs, both because Epic Fight draws its mesh through a TRIANGLES-mode RenderType:
     //
@@ -49,7 +50,7 @@ public final class EpicFightEntityGlow {
     //
     // Always pushes a stack frame (NONE when not capturing) so the RETURN pop stays balanced.
     public static MultiBufferSource wrap(LivingEntity entity, MultiBufferSource original) {
-        if (original instanceof CaptureSource) { STACK.push((CaptureSource) original); return original; }
+        if (original instanceof CaptureSource nested) { STACK.push(nested); return original; }
         if (CustomGlintRenderer.isInShadowPass()) { STACK.push(NONE); return original; }
         long started = GlintProfiler.begin();
         try {

@@ -598,6 +598,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         dyeDisplays.add(new DyeDisplay(CustomGlint.res("jei_dye_5"), swirl,   Items.LIME_DYE,   GlintTrimItem.DYE_COLORS[5]));
         registration.addRecipes(RecipeTypes.CRAFTING, dyeDisplays);
 
+        // shared by the Glint Trim and Glow Trim merge displays, which take the first two up to all eight
         int[] mergeColors = { 0xFFFF0000, 0xFF0000FF, 0xFF00FFFF, 0xFFFFFF00, 0xFF8800CC, 0xFF00FF00, 0xFFFF8000, 0xFFFF80A0 };
         List<CraftingRecipe> mergeDisplays = new ArrayList<>();
         for (int n = 2; n <= 8; n++) {
@@ -650,12 +651,11 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new GlowDyeDisplay(CustomGlint.res("jei_glow_dye"))));
 
-        int[] glowMergeColors = { 0xFFFF0000, 0xFF0000FF, 0xFF00FFFF, 0xFFFFFF00, 0xFF8800CC, 0xFF00FF00, 0xFFFF8000, 0xFFFF80A0 };
         List<CraftingRecipe> glowMergeDisplays = new ArrayList<>();
         for (int n = 2; n <= 8; n++) {
             glowMergeDisplays.add(new GlowMergeDisplay(
                 CustomGlint.res("jei_glow_merge_" + (n - 2)),
-                Arrays.copyOfRange(glowMergeColors, 0, n)
+                Arrays.copyOfRange(mergeColors, 0, n)
             ));
         }
         registration.addRecipes(RecipeTypes.CRAFTING, glowMergeDisplays);

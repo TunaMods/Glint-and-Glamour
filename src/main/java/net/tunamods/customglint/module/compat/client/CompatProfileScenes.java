@@ -258,9 +258,7 @@ public final class CompatProfileScenes {
                 });
     }
 
-    // Curios: players that exist only on this client, in the world, wearing the items. The worn tee is off
-    // outside the world (see WornGlintTee.arm), so a scene drawn as the inventory draws the player measured no
-    // Artifacts glint at all.
+    // Curios: players that exist only on this client, in the world, wearing the items.
 
     private static void curios(String id, String note, Predicate<Item> pick) {
         GlintProfilerScreen.addCompatWorld(id, MOBS + " players with " + note, false, (level, variant) -> {
