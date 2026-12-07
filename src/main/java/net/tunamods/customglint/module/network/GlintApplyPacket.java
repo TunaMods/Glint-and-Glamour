@@ -115,17 +115,9 @@ public class GlintApplyPacket {
                 CustomGlint.Layer[] layers = CustomGlint.ensureChromaticSeeds(pkt.layers);
                 if (!pkt.wandOnly) {
                     ItemStack target = player.getItemInHand(otherHand);
-                    if (!target.isEmpty() && !ModItemGlints.keepsOwnLook(target)) {
-                        CustomGlint.write(target, layers);
-                        applyGlow(pkt, target);
-                        applyName(pkt, target);
-                    }
+                    if (!target.isEmpty() && !ModItemGlints.keepsOwnLook(target)) dress(pkt, target, layers);
                 }
-                if (wandIsWand) {
-                    CustomGlint.write(wand, layers);
-                    applyGlow(pkt, wand);
-                    applyName(pkt, wand);
-                }
+                if (wandIsWand) dress(pkt, wand, layers);
             } else {
                 // Give-item path: require the sender to actually hold a wand, and to be someone who could have
                 // had the item anyway. The id comes off the wire and names any item in the game; the wand
@@ -142,27 +134,20 @@ public class GlintApplyPacket {
                 if (ModItemGlints.keepsOwnLook(given)) {
                     given = item.getDefaultInstance();
                 } else {
-                    CustomGlint.write(given, layers);
-                    applyGlow(pkt, given);
-                    applyName(pkt, given);
+                    dress(pkt, given, layers);
                 }
-                player.addItem(given);
-                if (wandIsWand) {
-                    CustomGlint.write(wand, layers);
-                    applyGlow(pkt, wand);
-                    applyName(pkt, wand);
-                }
+                if (!player.addItem(given)) player.drop(given, false);
+                dress(pkt, wand, layers);
             }
         });
     }
 
-    private static void applyGlow(GlintApplyPacket pkt, ItemStack stack) {
+    // The packet's glint, glow and name onto one stack.
+    private static void dress(GlintApplyPacket pkt, ItemStack stack, CustomGlint.Layer[] layers) {
+        CustomGlint.write(stack, layers);
         CustomGlint.clearGlowColors(stack);
         CustomGlint.setGlowing(stack, pkt.glowing);
         if (pkt.glowColors.length > 0) CustomGlint.setGlowColors(stack, pkt.glowColors);
-    }
-
-    private static void applyName(GlintApplyPacket pkt, ItemStack stack) {
         if (!pkt.trimName.isEmpty()) {
             stack.setHoverName(GlintTrimItem.coloredName(pkt.trimName, nameRgb(pkt.trimNameColor)));
         }

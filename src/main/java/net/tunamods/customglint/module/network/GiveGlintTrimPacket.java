@@ -51,8 +51,9 @@ public class GiveGlintTrimPacket {
         NetHandlers.withSender(ctx, player -> {
             if (!GlintWandItem.isHeld(player)) return;
 
-            player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
-                    GlintApplyPacket.nameRgb(pkt.trimNameColor)));
+            ItemStack trim = GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
+                    GlintApplyPacket.nameRgb(pkt.trimNameColor));
+            if (!player.addItem(trim)) player.drop(trim, false);
         });
     }
 }
