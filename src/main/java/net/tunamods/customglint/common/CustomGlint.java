@@ -17,7 +17,7 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,41 +45,57 @@ public final class CustomGlint {
 
     private CustomGlint() {}
 
-    // ── Layer ─────────────────────────────────────────────────────────────────
+    private static final int[] NO_COLORS = new int[0];
 
-    /** {@link Layer#scrollDir} values: the direction the animated glint drifts. {@code STATIC} freezes the
-     *  animation and uses {@link Layer#scrollOffset} as a manual position instead. The eight compass values
-     *  go counter-clockwise from East. Default is {@code E} (the historical horizontal scroll). */
+    //region Layer
+
+    // Layer.scrollDir values. STATIC freezes the animation and uses Layer.scrollOffset as a manual position.
+    // The compass values go counter-clockwise from East.
     public static final int SCROLL_STATIC = 0, SCROLL_E = 1, SCROLL_NE = 2, SCROLL_N = 3, SCROLL_NW = 4,
             SCROLL_W = 5, SCROLL_SW = 6, SCROLL_S = 7, SCROLL_SE = 8;
 
-    /** Max colors a single layer may carry. Enforced at every input boundary (wand editor, packets, NBT
-     *  decode via {@link Layer#CODEC}); the renderer cycles through them, so more would never display. */
+    // Enforced at every input boundary (wand editor, packets, Layer.CODEC). The renderer cycles through them, so
+    // more would never display.
     public static final int MAX_COLORS_PER_LAYER = 8;
+    public static final int MAX_LAYERS = 8;
 
-    /** Codec for a color/glow-color array, capped at {@link #MAX_COLORS_PER_LAYER} at every decode. The
-     *  explicit primitive round-trip is required: {@code List<Integer>::toArray} yields {@code Object[]},
-     *  not {@code int[]}. Shared by {@link Layer#CODEC} (colors) and {@link GlintState#MAP_CODEC} (glowColors). */
+    // The primitive round-trip is spelled out because List<Integer>::toArray yields Object[], not int[].
     private static final Codec<int[]> COLOR_ARRAY_CODEC = Codec.INT.sizeLimitedListOf(MAX_COLORS_PER_LAYER).xmap(
             list -> { int[] a = new int[list.size()]; for (int n = 0; n < a.length; n++) a[n] = list.get(n); return a; },
             arr -> Arrays.stream(arr).boxed().toList());
 
     public record Layer(Identifier design, int[] colors, float speed, boolean interpolate, float patternScale,
                         boolean simultaneous, int scrollDir, float scrollOffset, int seed) {
-        /** Truncate to {@link #MAX_COLORS_PER_LAYER} at construction so every path (embedder API, direct
-         *  record build, codec decode) honors the cap the {@code sizeLimitedListOf(8)} codec enforces on
-         *  encode. Without this a >8-color layer round-trips fine in memory but throws {@code EncoderException}
-         *  the moment it hits a component sync or a disk save. */
+        // The codec refuses to encode past the cap, so a longer layer would live fine in memory and then throw
+        // EncoderException on its first component sync or save.
         public Layer {
             if (colors != null && colors.length > MAX_COLORS_PER_LAYER)
                 colors = Arrays.copyOf(colors, MAX_COLORS_PER_LAYER);
         }
 
-        /** Back-compat constructor for the eight-field call sites (recipes, packets, tear apply): the
-         *  procedural-chromatic {@link #seed} defaults to 0 (only {@link #CHROMATIC} layers use it). */
         public Layer(Identifier design, int[] colors, float speed, boolean interpolate, float patternScale,
                      boolean simultaneous, int scrollDir, float scrollOffset) {
             this(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, 0);
+        }
+
+        public Layer(Identifier design, int[] colors, float speed, boolean interpolate, float patternScale,
+                     boolean simultaneous) {
+            this(design, colors, speed, interpolate, patternScale, simultaneous, SCROLL_E, 0.0f, 0);
+        }
+
+        public Layer withSeed(int seed) {
+            return new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
+        }
+
+        public Layer withSimultaneous(boolean simultaneous) {
+            return new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed);
+        }
+
+        // A client can send any numbers it likes. The color cap is the constructor's.
+        public Layer sanitized() {
+            int dir = scrollDir >= SCROLL_STATIC && scrollDir <= SCROLL_SE ? scrollDir : SCROLL_E;
+            return new Layer(design, colors, clampStep(speed), interpolate, clampStep(patternScale),
+                    simultaneous, dir, clampOffset(scrollOffset), seed);
         }
 
         public static final Codec<Layer> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -119,13 +135,12 @@ public final class CustomGlint {
             return h * 31 + Arrays.hashCode(colors);
         }
     }
+    //endregion
 
-    // ── Data ─────────────────────────────────────────────────────────────────
+    //region Data and GlintState
 
     public record Data(Layer[] layers) {
-        /** Root form: {@code { "layers": [ {design, colors, speed, interpolate, scale, simultaneous, scroll, offset, seed}, ... ] }}.
-         *  Glow state (glowing / glowColors) is stored as sibling keys in the same tag,
-         *  outside this codec. */
+        // Glow state is stored as sibling keys in the same tag, outside this codec.
         public static final Codec<Data> CODEC = Layer.CODEC.listOf().xmap(
                 list -> new Data(list.toArray(new Layer[0])),
                 data -> List.of(data.layers())
@@ -137,24 +152,30 @@ public final class CustomGlint {
         @Override public int hashCode() { return Arrays.hashCode(layers); }
     }
 
-    // ── Entity glint state (attachment payload) ───────────────────────────────
-
     /**
-     * Per-entity glint state: the glint {@link Data} (nullable) plus the three glow flags. The payload for
-     * both glint registries, the {@link CustomGlintComponents#GLINT} item data component and the
-     * {@link CustomGlintComponents#ENTITY_GLINT} entity attachment. Codec-serialized; the attachment
-     * auto-syncs on write, so there is no manual sync packet.
+     * The payload of both the {@link CustomGlintComponents#GLINT} item component and the
+     * {@link CustomGlintComponents#ENTITY_GLINT} entity attachment. The attachment syncs itself on write.
      */
     public record GlintState(@Nullable Data data, boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp) {
-        /** Same cap as {@link Layer}: {@code setGlowColors} / {@code setEntityGlowColors} feed the raw array
-         *  straight in, and the glowColors codec is {@code sizeLimitedListOf(8)} on encode, so truncate here to
-         *  keep a >8-color glow from throwing {@code EncoderException} on the auto-syncing attachment / save. */
+        // The same cap as Layer, for the same reason.
         public GlintState {
-            if (glowColors != null && glowColors.length > MAX_COLORS_PER_LAYER)
-                glowColors = Arrays.copyOf(glowColors, MAX_COLORS_PER_LAYER);
+            if (glowColors == null) glowColors = NO_COLORS;
+            else if (glowColors.length > MAX_COLORS_PER_LAYER) glowColors = Arrays.copyOf(glowColors, MAX_COLORS_PER_LAYER);
         }
 
-        public static final GlintState EMPTY = new GlintState(null, false, new int[0], 1.0f, true);
+        public static final GlintState EMPTY = new GlintState(null, false, NO_COLORS, 1.0f, true);
+
+        public GlintState withData(@Nullable Data data) {
+            return new GlintState(data, glowing, glowColors, glowSpeed, glowInterp);
+        }
+
+        public GlintState withGlow(boolean glowing, int[] glowColors) {
+            return new GlintState(data, glowing, glowColors, glowSpeed, glowInterp);
+        }
+
+        public GlintState withGlowAnim(float glowSpeed, boolean glowInterp) {
+            return new GlintState(data, glowing, glowColors, glowSpeed, glowInterp);
+        }
 
         public boolean isEmpty() {
             // glowSpeed / glowInterp are modifiers of an existing glow, meaningless without it, so they don't
@@ -165,7 +186,7 @@ public final class CustomGlint {
         public static final MapCodec<GlintState> MAP_CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
                 Data.CODEC.optionalFieldOf("glint").forGetter(s -> Optional.ofNullable(s.data())),
                 Codec.BOOL.optionalFieldOf("glowing", false).forGetter(GlintState::glowing),
-                COLOR_ARRAY_CODEC.optionalFieldOf("glowColors", new int[0]).forGetter(GlintState::glowColors),
+                COLOR_ARRAY_CODEC.optionalFieldOf("glowColors", NO_COLORS).forGetter(GlintState::glowColors),
                 // Glow-outline animation speed + interpolation, kept alongside the glow colors. Default 1.0 /
                 // true so any pre-existing item decodes to the vanilla cycle (they're absent from its tag).
                 Codec.FLOAT.optionalFieldOf("glowSpeed", 1.0f).forGetter(GlintState::glowSpeed),
@@ -190,37 +211,53 @@ public final class CustomGlint {
             return h * 31 + Arrays.hashCode(glowColors);
         }
     }
+    //endregion
 
-    // ── Glint Table cost math ─────────────────────────────────────────────────
+    //region Glint Table cost
     // Shared so the client preview/cost readout and the server-side print charge the same materials.
 
-    /** Most-translucent glint alpha (at the 8th glass); 0 glass = fully opaque (255). */
+    // At the 8th glass. No glass is fully opaque (255).
     public static final int GLINT_ALPHA_MIN = 32;
+    private static final float OPACITY_LEVELS = 8f;
+    public static final float STEP_MIN = 0.10f, STEP_MAX = 8.0f;
 
-    /** Material cost of a speed / scale value: the number of ± stepper clicks it sits from the 1×
-     *  default (0.10 per click below 1×, 0.5 per click above). Each click costs one redstone / slime, so a
-     *  fully-tuned layer is a real material sink. Both sides tally this per layer. */
+    // Stepper clicks from 1x: 0.10 a click below it, 0.5 above. A click costs one redstone or slime.
     public static int stepCost(float value) {
         if (value >= 1.0f) return Math.round((value - 1.0f) / 0.5f);
         return Math.round((1.0f - value) / 0.10f);
     }
 
-    /** Glass cost for a colour's alpha: the opacity level (0..8) it encodes, i.e. one glass per opacity
-     *  click. Inverts the opacity→alpha mapping ({@code alpha = 255 - level*(255-MIN)/8}). */
+    // The opacity level (0 to 8) an alpha encodes. One glass a level.
     public static int glassCost(int alpha) {
-        return Math.round((255f - alpha) * 8f / (255f - GLINT_ALPHA_MIN));
+        return Math.round((255f - alpha) * OPACITY_LEVELS / (255f - GLINT_ALPHA_MIN));
     }
 
-    // ── Colors ────────────────────────────────────────────────────────────────
+    // Inverse of glassCost, so crafted brightness matches the table.
+    public static int opacityAlpha(int level) {
+        return Math.round(255f - level * (255f - GLINT_ALPHA_MIN) / OPACITY_LEVELS);
+    }
 
-    /** Parses a {@code "RRGGBB"} / {@code "#RRGGBB"} hex string to an opaque ARGB int. For string color
-     *  sources, commands, data packs, the config, where the value isn't a compile-time constant. The
-     *  named constants below come from {@link DyeColor}; only external string input flows through here. */
+    // What N redstone or slime buys when crafted.
+    public static float stepsAbove(int steps) {
+        return 1.0f + steps * 0.5f;
+    }
+
+    public static float clampStep(float value) {
+        return Float.isFinite(value) ? Math.max(STEP_MIN, Math.min(STEP_MAX, value)) : 1.0f;
+    }
+
+    public static float clampOffset(float offset) {
+        return Float.isFinite(offset) ? Math.max(0.0f, Math.min(1.0f, offset)) : 0.0f;
+    }
+    //endregion
+
+    //region Colors
+
+    // "RRGGBB" or "#RRGGBB" to opaque ARGB.
     public static int color(String hex) {
         return Integer.parseUnsignedInt(hex.startsWith("#") ? hex.substring(1) : hex, 16) | 0xFF000000;
     }
 
-    /** Builds an {@link Identifier} under this mod's namespace. */
     public static Identifier res(String path) {
         return Identifier.fromNamespaceAndPath(MOD_ID, path);
     }
@@ -243,14 +280,13 @@ public final class CustomGlint {
     public static final int LIGHT_GRAY = DyeColor.LIGHT_GRAY.getTextColor();
     public static final int GRAY       = DyeColor.GRAY.getTextColor();
     public static final int BLACK      = DyeColor.BLACK.getTextColor();
+    //endregion
 
-    // ── Designs ───────────────────────────────────────────────────────────────
+    //region Designs
 
     public static final Identifier VANILLA    = Identifier.fromNamespaceAndPath("minecraft", "textures/misc/enchanted_glint_item.png");
-    /** Procedural chromatic "design", has no PNG. Each {@link Layer} carries a random {@link Layer#seed};
-     *  the chromatic shader generates per-seed oil-slick noise tinted by the layer's colors (or a rainbow
-     *  hue fallback when none are set). The render factories route it specially and never sample it as a
-     *  texture. Because the seed is rolled per trim, no two chromatic trims look alike. */
+    // Has no PNG and is never sampled as a texture: the chromatic shader makes oil-slick noise from the layer's
+    // seed, tinted by its colors (a rainbow when it has none).
     public static final Identifier CHROMATIC  = res("chromatic");
     public static final Identifier ARCS      = res("textures/glint/arcs.png");
     public static final Identifier AURORA    = res("textures/glint/aurora.png");
@@ -318,19 +354,17 @@ public final class CustomGlint {
             TIDE, TILE, VEIN, WAVE, WEAVE, ZIGZAG
     };
 
-    /** Saturated colors only, used by JEI plugin and trim creative tab for preset display. */
+    // Saturated colors only.
     public static final int[] VIBRANT_COLORS = {
             RED, ORANGE, YELLOW, LIME, GREEN, CYAN, LIGHT_BLUE, BLUE, PURPLE, MAGENTA, PINK
     };
 
-    /** All 16 named colors including neutrals, full palette for downstream mod use. */
     public static final int[] ALL_COLORS = {
             RED, ORANGE, YELLOW, LIME, GREEN, CYAN, LIGHT_BLUE, BLUE, PURPLE, MAGENTA, PINK,
             BROWN, WHITE, LIGHT_GRAY, GRAY, BLACK
     };
 
-    /** A fresh nonzero seed for a new {@link #CHROMATIC} layer (0 means "no seed / not chromatic"), so two
-     *  chromatic glints never share an oil-slick pattern. */
+    // Never 0, which means unseeded.
     public static int randomChromaticSeed() {
         int s;
         do { s = ThreadLocalRandom.current().nextInt(); } while (s == 0);
@@ -340,62 +374,73 @@ public final class CustomGlint {
     public static boolean isChromatic(Identifier design) { return CHROMATIC.equals(design); }
     public static boolean isChromatic(Layer layer) { return layer != null && CHROMATIC.equals(layer.design()); }
 
-    /** Returns {@code layers} with a fresh nonzero {@link Layer#seed} rolled into every {@link #CHROMATIC}
-     *  layer that arrives unseeded (seed 0). Non-chromatic layers and already-seeded chromatic layers pass
-     *  through unchanged. Call this server-side at the point layers are committed (packet handlers, the Glint
-     *  Table) so editor / wire paths that build layers without rolling a seed still get unique patterns. */
+    // Call server-side where layers are committed (packet handlers, the Glint Table): the editor and wire paths
+    // build chromatic layers without a seed. The same array comes back when none needed one.
     public static Layer[] ensureChromaticSeeds(Layer[] layers) {
         Layer[] out = layers;
         for (int i = 0; i < layers.length; i++) {
             Layer l = layers[i];
             if (isChromatic(l) && l.seed() == 0) {
                 if (out == layers) out = layers.clone();
-                out[i] = new Layer(l.design(), l.colors(), l.speed(), l.interpolate(), l.patternScale(),
-                        l.simultaneous(), l.scrollDir(), l.scrollOffset(), randomChromaticSeed());
+                out[i] = l.withSeed(randomChromaticSeed());
             }
         }
         return out;
     }
 
-    /** Resolves a design <em>name</em> (as stored on a Trim / typed in a command / shown in the picker)
-     *  to its design {@link Identifier}. Handles the {@code vanilla} and {@code chromatic} sentinels and
-     *  {@code namespace:name} qualified names; everything else maps to {@code <ns>:textures/glint/<name>.png}.
-     *  Single source of truth for the editor, creative tab, and command resolvers. */
-    public static Identifier designFromName(String name) {
+    // A design name as stored on a trim, typed in a command or shown in the picker. "vanilla" and "chromatic" are
+    // sentinels and namespace:name is allowed. A malformed name gives VANILLA.
+    public static Identifier designFromName(@Nullable String name) {
+        if (name == null) return VANILLA;
         if ("vanilla".equals(name)) return VANILLA;
         if ("chromatic".equals(name)) return CHROMATIC;
         // tryParse (not the throwing fromNamespaceAndPath), this runs server-side on remote-controlled
         // strings (e.g. GlintGiveDesignPacket), so a malformed name must fall back, never crash the tick.
-        Identifier id;
-        if (name.indexOf(':') >= 0) {
-            int c = name.indexOf(':');
-            id = Identifier.tryParse(name.substring(0, c) + ":textures/glint/" + name.substring(c + 1) + ".png");
-        } else {
-            id = Identifier.tryParse(MOD_ID + ":textures/glint/" + name + ".png");
-        }
+        int c = name.indexOf(':');
+        Identifier id = c >= 0
+                ? Identifier.tryParse(name.substring(0, c) + ":" + DESIGN_PATH_PREFIX + name.substring(c + 1) + DESIGN_PATH_SUFFIX)
+                : Identifier.tryParse(MOD_ID + ":" + DESIGN_PATH_PREFIX + name + DESIGN_PATH_SUFFIX);
         return id != null ? id : VANILLA;
     }
 
-    // ── Item glint storage ────────────────────────────────────────────────────
+    private static final String DESIGN_PATH_PREFIX = "textures/glint/";
+    private static final String DESIGN_PATH_SUFFIX = ".png";
+
+    // Inverse of designFromName. Store, compare and send designs by name only through this pair, on both
+    // sides, so a namespaced design is the same string everywhere.
+    public static String designName(Identifier design) {
+        if (VANILLA.equals(design)) return "vanilla";
+        if (CHROMATIC.equals(design)) return "chromatic";
+        String path = design.getPath();
+        String name = path.startsWith(DESIGN_PATH_PREFIX) && path.endsWith(DESIGN_PATH_SUFFIX)
+                ? path.substring(DESIGN_PATH_PREFIX.length(), path.length() - DESIGN_PATH_SUFFIX.length())
+                : path;
+        return MOD_ID.equals(design.getNamespace()) ? name : design.getNamespace() + ":" + name;
+    }
+    //endregion
+
+    //region Item glint
     // Item glint state is a typed GlintState data component (see GLINT); field names live in the
     // codecs (Layer.CODEC / Data.CODEC / GlintState.MAP_CODEC), no loose NBT keys. These accessors
     // keep their old signatures so callers (recipes, GUI, packets, trim items, renderer) are
     // unaffected by the storage change.
 
     private static GlintState itemState(ItemStack stack) {
+        GlintProfiler.count(GlintProfiler.Stat.READ);
         if (stack.isEmpty()) return GlintState.EMPTY;
         GlintState s = stack.get(CustomGlintComponents.GLINT.get());
         return s == null ? GlintState.EMPTY : s;
     }
 
-    /** Stores the state, or removes the component when the state is empty. */
     private static void setItemState(ItemStack stack, GlintState state) {
+        // ItemStack.EMPTY is one shared instance: a component written to it shows on every empty stack in the game.
+        if (stack.isEmpty()) return;
+        GlintProfiler.count(GlintProfiler.Stat.WRITE);
         if (state.isEmpty()) stack.remove(CustomGlintComponents.GLINT.get());
         else stack.set(CustomGlintComponents.GLINT.get(), state);
     }
 
-    // Trim glint
-    // Drawn only on the texels of the piece's vanilla armor trim, and the piece's own glint stays off them.
+    // The trim glint is drawn only on the texels of the piece's vanilla armor trim, and the piece's own glint stays off them.
     // Does nothing on a piece with no trim. Never filled in from a type-wide glint.
     @Nullable
     public static Data readTrim(ItemStack stack) {
@@ -405,6 +450,7 @@ public final class CustomGlint {
         return readTrim(stack) != null;
     }
     public static void writeTrim(ItemStack stack, Layer[] layers) {
+        if (stack.isEmpty()) return; // the shared ItemStack.EMPTY, as in setItemState
         if (layers == null || layers.length == 0) { removeTrim(stack); return; }
         stack.set(CustomGlintComponents.TRIM_GLINT.get(), new Data(layers.clone()));
     }
@@ -412,15 +458,12 @@ public final class CustomGlint {
         stack.remove(CustomGlintComponents.TRIM_GLINT.get());
     }
 
-    /** The stack's full glint state (never null; {@link GlintState#EMPTY} when none). This is the
-     *  component-era transfer primitive: {@code GlintState} is an immutable value, so copying it to
-     *  another holder ({@link #writeState} / {@link #writeEntityState}) needs no serialization. Prefer
-     *  this over the {@link #itemGlintTag} CompoundTag bridge for in-memory item↔entity transfer. */
+    // Never null. A GlintState is an immutable value, so handing it to writeState or writeEntityState copies a
+    // glint with no serialization.
     public static GlintState readState(ItemStack stack) {
         return itemState(stack);
     }
 
-    /** Overwrites the stack's full glint state in one shot ({@link GlintState#EMPTY} clears it). */
     public static void writeState(ItemStack stack, GlintState state) {
         setItemState(stack, state);
     }
@@ -430,21 +473,18 @@ public final class CustomGlint {
         return itemState(stack).data();
     }
 
-    /** Render-side {@link #readState}: the stack's own state, with its glint layers filled in from the
-     *  type-wide glint ({@link #getItemGlint}) when the stack has none. Glow fields always stay the stack's own.
-     *  Only the render paths call this. Server logic uses {@link #readState} / {@link #read}, which never fall
-     *  back, so a type-wide glint is never written to the component, copied by a recipe, or counted by the
-     *  Glint Table. */
+    // The stack's own state, with its layers filled in from the type-wide glint (getItemGlint) when it has none.
+    // Glow stays the stack's own. Only the render paths call this: server logic uses readState and read, which
+    // never fall back, so a type-wide glint is never written to the component, copied by a recipe or counted by
+    // the Glint Table.
     public static GlintState readStateForRender(ItemStack stack) {
+        GlintProfiler.count(GlintProfiler.Stat.READ_FOR_RENDER);
         GlintState own = itemState(stack);
         if (own.data() != null) return own;
         Data type = getItemGlint(stack.getItem());
-        return type == null ? own
-                : new GlintState(type, own.glowing(), own.glowColors(), own.glowSpeed(), own.glowInterp());
+        return type == null ? own : own.withData(type);
     }
 
-    /** Render-side {@link #read}: the stack's own glint, else its item's type-wide glint. See
-     *  {@link #readStateForRender}. */
     @Nullable
     public static Data readForRender(ItemStack stack) {
         return readStateForRender(stack).data();
@@ -454,10 +494,9 @@ public final class CustomGlint {
         return !itemState(stack).isEmpty();
     }
 
-    /** Sets the glint layers, preserving the stack's existing glow flags. */
+    // Keeps the stack's glow.
     public static void write(ItemStack stack, Layer[] layers) {
-        GlintState cur = itemState(stack);
-        setItemState(stack, new GlintState(new Data(layers), cur.glowing(), cur.glowColors(), cur.glowSpeed(), cur.glowInterp()));
+        setItemState(stack, itemState(stack).withData(new Data(layers)));
     }
 
     public static void write(ItemStack stack, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
@@ -469,7 +508,6 @@ public final class CustomGlint {
         write(stack, design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, 0);
     }
 
-    /** As above plus the procedural-chromatic {@link Layer#seed} (ignored by non-{@link #CHROMATIC} designs). */
     public static void write(ItemStack stack, Identifier design, int[] colors, float speed, boolean interpolate,
                              float patternScale, boolean simultaneous, int scrollDir, float scrollOffset, int seed) {
         write(stack, new Layer[]{ new Layer(design, colors, speed, interpolate, patternScale, simultaneous, scrollDir, scrollOffset, seed) });
@@ -493,10 +531,9 @@ public final class CustomGlint {
 
     public static void setGlowing(ItemStack stack, boolean glowing) {
         GlintState cur = itemState(stack);
-        setItemState(stack, new GlintState(cur.data(), glowing, cur.glowColors(), cur.glowSpeed(), cur.glowInterp()));
+        setItemState(stack, cur.withGlow(glowing, cur.glowColors()));
     }
 
-    /** Glow Trim colors, drive the outline color animation independently of any glint Data. */
     public static int[] getGlowColors(ItemStack stack) {
         return itemState(stack).glowColors();
     }
@@ -505,34 +542,29 @@ public final class CustomGlint {
         return getGlowColors(stack).length > 0;
     }
 
-    /** Sets glowColors AND glowing=true. Independent of any glint Data on the stack. */
-    public static void setGlowColors(ItemStack stack, int[] colors) {
-        GlintState cur = itemState(stack);
-        setItemState(stack, new GlintState(cur.data(), true, colors, cur.glowSpeed(), cur.glowInterp()));
+    // Also turns glowing on.
+    public static void setGlowColors(ItemStack stack, @Nullable int[] colors) {
+        if (colors == null) { clearGlowColors(stack); return; }
+        setItemState(stack, itemState(stack).withGlow(true, colors));
     }
 
     public static void clearGlowColors(ItemStack stack) {
         GlintState cur = itemState(stack);
         if (cur.glowColors().length == 0) return;
-        setItemState(stack, new GlintState(cur.data(), cur.glowing(), new int[0], cur.glowSpeed(), cur.glowInterp()));
+        setItemState(stack, cur.withGlow(cur.glowing(), NO_COLORS));
     }
 
-    /** Glow-outline animation speed (how fast the outline cycles its glow colors), default 1.0. */
     public static float getGlowSpeed(ItemStack stack) {
         return itemState(stack).glowSpeed();
     }
 
-    /** Whether the glow outline blends smoothly between its colors (default true) or steps hard between them. */
     public static boolean getGlowInterpolate(ItemStack stack) {
         return itemState(stack).glowInterp();
     }
 
-    /** Sets the glow outline's animation speed + interpolation (kept alongside {@code glowColors}). Only
-     *  meaningful on a glowing stack, {@link GlintState#isEmpty()} ignores these, so calling it on an
-     *  otherwise-empty stack still stores nothing. */
+    // Stores nothing on a stack with no glint and no glow: GlintState.isEmpty ignores these two.
     public static void setGlowAnim(ItemStack stack, float speed, boolean interpolate) {
-        GlintState cur = itemState(stack);
-        setItemState(stack, new GlintState(cur.data(), cur.glowing(), cur.glowColors(), speed, interpolate));
+        setItemState(stack, itemState(stack).withGlowAnim(speed, interpolate));
     }
 
     public static ItemStack glinted(Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
@@ -548,15 +580,15 @@ public final class CustomGlint {
     public static ItemStack glinted(Item item, Identifier design, int color) {
         return glinted(item, design, new int[]{color}, 1.0f, true, 1.0f, true);
     }
+    //endregion
 
-    // ── Auto-apply registries ─────────────────────────────────────────────────
+    //region Auto-apply registries
     //
     // CRAFT / FISHING / MOB_DROP share one shape: a per-Item Data map with register/apply helpers. The
     // public registerX/applyX names are thin wrappers over the shared helpers so the API is unchanged.
 
-    /** The single-layer Data (default east scroll, no offset) that every auto-apply registry stores. */
     private static Data oneLayer(Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
-        return new Data(new Layer[]{ new Layer(design, colors, speed, interpolate, patternScale, simultaneous, SCROLL_E, 0.0f) });
+        return new Data(new Layer[]{ new Layer(design, colors, speed, interpolate, patternScale, simultaneous) });
     }
 
     private static void registerGlint(Map<Item, Data> registry, Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
@@ -568,7 +600,7 @@ public final class CustomGlint {
         if (data != null) write(stack, data.layers());
     }
 
-    public static final Map<Item, Data> CRAFT_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> CRAFT_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerCraftGlint(Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         registerGlint(CRAFT_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -582,7 +614,7 @@ public final class CustomGlint {
         applyGlint(CRAFT_GLINTS, stack);
     }
 
-    public static final Map<Item, Data> FISHING_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> FISHING_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerFishingGlint(Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         registerGlint(FISHING_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -596,7 +628,7 @@ public final class CustomGlint {
         applyGlint(FISHING_GLINTS, stack);
     }
 
-    public static final Map<Item, Data> MOB_DROP_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> MOB_DROP_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerMobDropGlint(Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
         registerGlint(MOB_DROP_GLINTS, item, design, colors, speed, interpolate, patternScale, simultaneous);
@@ -612,17 +644,18 @@ public final class CustomGlint {
 
     // Loot glints key on the loot table first, so they get their own nested map rather than the shared
     // per-Item helpers above. The loot modifier walks the inner map itself.
-    public static final Map<Identifier, Map<Item, Data>> LOOT_GLINTS = new HashMap<>();
+    public static final Map<Identifier, Map<Item, Data>> LOOT_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerLootGlint(Identifier lootTable, Item item, Identifier design, int[] colors, float speed, boolean interpolate, float patternScale, boolean simultaneous) {
-        LOOT_GLINTS.computeIfAbsent(lootTable, k -> new HashMap<>()).put(item, oneLayer(design, colors, speed, interpolate, patternScale, simultaneous));
+        LOOT_GLINTS.computeIfAbsent(lootTable, k -> new ConcurrentHashMap<>()).put(item, oneLayer(design, colors, speed, interpolate, patternScale, simultaneous));
     }
 
     public static void registerLootGlint(Identifier lootTable, Item item, Identifier design, int[] colors) {
         registerLootGlint(lootTable, item, design, colors, 1.0f, true, 1.0f, true);
     }
+    //endregion
 
-    // ── Item-type glints ──────────────────────────────────────────────────────
+    //region Item-type glints
     //
     // Every stack of a registered item renders with its glint, with nothing written to the component: /give,
     // creative, other mods' loot and items that existed before the registration all show it. A stack's own
@@ -633,7 +666,7 @@ public final class CustomGlint {
     // owned by the full mod's /glint rule item command: the server syncs it to each client, which replaces it
     // wholesale through setRuleItemGlints. Rules take precedence, so a pack author can override a mod.
 
-    public static final Map<Item, Data> ITEM_GLINTS = new HashMap<>();
+    public static final Map<Item, Data> ITEM_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerItemGlint(Item item, Data data) {
         ITEM_GLINTS.put(item, data);
@@ -643,23 +676,21 @@ public final class CustomGlint {
         registerItemGlint(item, oneLayer(design, colors, 1.0f, true, 1.0f, true));
     }
 
-    /** Synced copy of the server's item rules. Replaced, never mutated, so the render thread can read it while
-     *  a sync lands without locking. */
+    // Replaced, never mutated, so the render thread can read it while a sync lands without locking.
     private static volatile Map<Item, Data> ruleItemGlints = Map.of();
 
-    /** Replaces the item rules (the full mod's sync packet, and an empty map on disconnect). */
     public static void setRuleItemGlints(Map<Item, Data> glints) {
         ruleItemGlints = Map.copyOf(glints);
     }
 
-    /** The type-wide glint for {@code item}: an item rule first, then {@link #ITEM_GLINTS}, else null. */
     @Nullable
     public static Data getItemGlint(Item item) {
         Data rule = ruleItemGlints.get(item);
         return rule != null ? rule : ITEM_GLINTS.get(item);
     }
+    //endregion
 
-    // ── Entity glint API ──────────────────────────────────────────────────────
+    //region Entity glint
     //
     // Per-instance state is the synced {@link CustomGlintComponents#ENTITY_GLINT} attachment; writing it
     // server-side auto-syncs to tracking clients and the renderer reads it directly. Type-wide defaults
@@ -670,25 +701,20 @@ public final class CustomGlint {
         return s == null ? GlintState.EMPTY : s;
     }
 
-    /** Stores the state, or removes the attachment when empty. Either path auto-syncs to trackers. */
     private static void setEntityState(LivingEntity entity, GlintState state) {
         if (state.isEmpty()) entity.removeData(CustomGlintComponents.ENTITY_GLINT);
         else entity.setData(CustomGlintComponents.ENTITY_GLINT, state);
     }
 
-    /** The entity's full glint state (never null; {@link GlintState#EMPTY} when none). The typed
-     *  counterpart to {@link #readState}; copy the value straight to an item with {@link #writeState}
-     *  for a serialization-free entity→item transfer. */
     public static GlintState readEntityState(LivingEntity entity) {
         return entityState(entity);
     }
 
-    /** Overwrites the entity's full glint state in one shot ({@link GlintState#EMPTY} clears it). Auto-syncs. */
     public static void writeEntityState(LivingEntity entity, GlintState state) {
         setEntityState(entity, state);
     }
 
-    public static final Map<EntityType<?>, Data> ENTITY_GLINTS = new HashMap<>();
+    public static final Map<EntityType<?>, Data> ENTITY_GLINTS = new ConcurrentHashMap<>();
 
     public static void registerEntityGlint(EntityType<?> type, Data data) {
         ENTITY_GLINTS.put(type, data);
@@ -703,7 +729,6 @@ public final class CustomGlint {
         return ENTITY_GLINTS.get(type);
     }
 
-    /** The per-instance entity glint Data (null if none). */
     @Nullable
     public static Data readEntity(LivingEntity entity) {
         return entityState(entity).data();
@@ -713,10 +738,9 @@ public final class CustomGlint {
         return !entityState(entity).isEmpty();
     }
 
-    /** Sets the glint layers, preserving the entity's existing glow flags. Auto-syncs to trackers. */
+    // Keeps the entity's glow.
     public static void writeEntity(LivingEntity entity, Layer[] layers) {
-        GlintState cur = entityState(entity);
-        setEntityState(entity, new GlintState(new Data(layers), cur.glowing(), cur.glowColors(), cur.glowSpeed(), cur.glowInterp()));
+        setEntityState(entity, entityState(entity).withData(new Data(layers)));
     }
 
     public static void removeEntity(LivingEntity entity) {
@@ -729,11 +753,9 @@ public final class CustomGlint {
 
     public static void setEntityGlowing(LivingEntity entity, boolean glowing) {
         GlintState cur = entityState(entity);
-        setEntityState(entity, new GlintState(cur.data(), glowing, cur.glowColors(), cur.glowSpeed(), cur.glowInterp()));
+        setEntityState(entity, cur.withGlow(glowing, cur.glowColors()));
     }
 
-    /** Per-entity Glow Trim colors, drive the outline color animation independently of any
-     *  glint Data, identical semantics to {@link #getGlowColors(ItemStack)} but on a mob. */
     public static int[] getEntityGlowColors(LivingEntity entity) {
         return entityState(entity).glowColors();
     }
@@ -742,23 +764,23 @@ public final class CustomGlint {
         return getEntityGlowColors(entity).length > 0;
     }
 
-    /** Sets glowColors AND glowing=true on the entity. Auto-syncs to tracking clients (no manual call). */
-    public static void setEntityGlowColors(LivingEntity entity, int[] colors) {
-        GlintState cur = entityState(entity);
-        setEntityState(entity, new GlintState(cur.data(), true, colors, cur.glowSpeed(), cur.glowInterp()));
+    // Also turns glowing on.
+    public static void setEntityGlowColors(LivingEntity entity, @Nullable int[] colors) {
+        if (colors == null) { clearEntityGlowColors(entity); return; }
+        setEntityState(entity, entityState(entity).withGlow(true, colors));
     }
 
     public static void clearEntityGlowColors(LivingEntity entity) {
         GlintState cur = entityState(entity);
         if (cur.glowColors().length == 0) return;
-        setEntityState(entity, new GlintState(cur.data(), cur.glowing(), new int[0], cur.glowSpeed(), cur.glowInterp()));
+        setEntityState(entity, cur.withGlow(cur.glowing(), NO_COLORS));
     }
+    //endregion
 
-    // ── CompoundTag bridge (serialized snapshot / restore) ────────────────────
-    // The GlintState codec driven through NbtOps, for the cases that genuinely need a serialized form:
-    // a stored snapshot, give NBT, /data, a custom packet. For in-memory item↔entity transfer prefer the
-    // typed readState/writeState accessors above, GlintState is an immutable value, so a direct copy
-    // skips this encode/decode round-trip. An item tag and an entity tag share one shape (same codec).
+    //region CompoundTag bridge
+    // The GlintState codec driven through NbtOps, for what needs a serialized form: a stored snapshot, give NBT,
+    // /data, a custom packet. To copy between an item and an entity in memory use readState and writeState, which
+    // skip the encode and decode. An item tag and an entity tag share one shape.
 
     private static CompoundTag stateToTag(GlintState state) {
         if (state.isEmpty()) return new CompoundTag();
@@ -770,31 +792,25 @@ public final class CustomGlint {
         return GlintState.CODEC.parse(NbtOps.INSTANCE, tag).result().orElse(GlintState.EMPTY);
     }
 
-    /** The stack's glint state as a CompoundTag (empty if none). */
+    // Empty when the stack has none.
     public static CompoundTag itemGlintTag(ItemStack stack) {
         return stateToTag(itemState(stack));
     }
 
-    /** The entity's glint state as a CompoundTag (empty if none). Same shape as {@link #itemGlintTag}.
-     *  For a live item↔entity copy prefer {@link #readEntityState} + {@link #writeState}; reach for this
-     *  only when you actually want the serialized tag. */
     public static CompoundTag entityGlintTag(LivingEntity entity) {
         return stateToTag(entityState(entity));
     }
 
-    /** Overwrites the entity's glint state from a tag in one shot (empty/null clears it). Auto-syncs. */
+    // An empty or null tag clears it.
     public static void writeEntityTag(LivingEntity entity, CompoundTag glintTag) {
         setEntityState(entity, stateFromTag(glintTag));
     }
 
-    /** Overwrites the stack's glint state from a tag in one shot (empty/null clears it). */
+    // An empty or null tag clears it.
     public static void writeItemTag(ItemStack stack, CompoundTag glintTag) {
         setItemState(stack, stateFromTag(glintTag));
     }
 
-    // ── Tag inspectors (pull fields out of a glint CompoundTag) ───────────────
-
-    /** The glint {@link Data} from a glint tag, or null if none. */
     @Nullable
     public static Data fromTag(@Nullable CompoundTag glintTag) {
         return stateFromTag(glintTag).data();
@@ -808,8 +824,9 @@ public final class CustomGlint {
         return stateFromTag(glintTag).glowColors();
     }
 
-    /** A glint tag holding just these layers (no glow flags). */
+    // No glow.
     public static CompoundTag toTag(Layer[] layers) {
-        return stateToTag(new GlintState(new Data(layers), false, new int[0], 1.0f, true));
+        return stateToTag(GlintState.EMPTY.withData(new Data(layers)));
     }
+    //endregion
 }
