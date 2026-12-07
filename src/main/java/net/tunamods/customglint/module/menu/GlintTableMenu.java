@@ -683,19 +683,19 @@ public class GlintTableMenu extends AbstractContainerMenu {
         return stack.getItem() instanceof GlintLayerTearItem;
     }
 
-    private static int[] candidateSlots(ItemStack stack) {
-        if (isLayerTear(stack))             return new int[]{SLOT_LAYER_TEAR};
-        if (isSimTear(stack))               return new int[]{SLOT_TEAR};
-        if (isSeqTear(stack))               return new int[]{SLOT_TEAR_SEQ};
-        if (stack.is(Items.SLIME_BALL))  return new int[]{SLOT_SLIME};
-        if (stack.is(Items.REDSTONE))    return new int[]{SLOT_REDSTONE};
-        if (stack.is(Items.GLASS))          return new int[]{SLOT_GLASS};
-        if (stack.is(Items.GLOWSTONE_DUST)) return new int[]{SLOT_GLOWSTONE};
-        if (stack.is(Items.NAME_TAG))       return new int[]{SLOT_NAMETAG};
-        if (isRainbowDye(stack))            return new int[]{SLOT_RAINBOW_DYE};
+    // The table slot a material goes in, or -1 for anything else.
+    private static int materialSlot(ItemStack stack) {
+        if (isLayerTear(stack))             return SLOT_LAYER_TEAR;
+        if (isSimTear(stack))               return SLOT_TEAR;
+        if (isSeqTear(stack))               return SLOT_TEAR_SEQ;
+        if (stack.is(Items.SLIME_BALL))     return SLOT_SLIME;
+        if (stack.is(Items.REDSTONE))       return SLOT_REDSTONE;
+        if (stack.is(Items.GLASS))          return SLOT_GLASS;
+        if (stack.is(Items.GLOWSTONE_DUST)) return SLOT_GLOWSTONE;
+        if (stack.is(Items.NAME_TAG))       return SLOT_NAMETAG;
+        if (isRainbowDye(stack))            return SLOT_RAINBOW_DYE;
         DyeColor dye = dyeOf(stack);
-        if (dye != null)                    return new int[]{SLOT_DYE_START + dye.getId()};
-        return new int[0];
+        return dye != null ? SLOT_DYE_START + dye.getId() : -1;
     }
 
     public void depositCarried() {
@@ -788,9 +788,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
         for (int i = 0; i < handler.getSlots(); i++) {
             ItemStack s = handler.getStackInSlot(i);
             if (s.isEmpty() || isAnyTrim(s)) continue; // trims go to the library, not the build slots
-            int[] targets = candidateSlots(s);
-            if (targets.length == 0) continue; // not a table material (e.g. a Black Tear)
-            int slot = targets[0];
+            int slot = materialSlot(s);
+            if (slot < 0) continue; // a Black Tear, say
             int cap = slot == SLOT_NAMETAG ? 1 : SLOT_MAX;
             ItemStack cur = table.getItem(slot);
             if (!cur.isEmpty() && !ItemStack.isSameItemSameTags(cur, s)) continue;
@@ -888,16 +887,8 @@ public class GlintTableMenu extends AbstractContainerMenu {
             else slot.setChanged();
             return ItemStack.EMPTY;
         } else {
-            int[] candidates = candidateSlots(stack);
-            if (candidates.length == 0) return ItemStack.EMPTY;
-            boolean moved = false;
-            for (int c : candidates) {
-                if (moveItemStackTo(stack, c, c + 1, false)) {
-                    moved = true;
-                    if (stack.isEmpty()) break;
-                }
-            }
-            if (!moved) return ItemStack.EMPTY;
+            int target = materialSlot(stack);
+            if (target < 0 || !moveItemStackTo(stack, target, target + 1, false)) return ItemStack.EMPTY;
         }
 
         if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
