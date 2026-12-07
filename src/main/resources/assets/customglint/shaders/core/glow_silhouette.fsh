@@ -64,10 +64,12 @@ void main() {
     vec2 uv = (screenPos.xy / screenPos.w) * 0.5 + 0.5;
     float sceneDepth = texture(DepthSampler, uv).r;
 
-    // Window depth → linear eye distance via the same projection the body was drawn with. ndc in [-1,1];
-    // ProjMat[3][2] / (ndc + ProjMat[2][2]) yields the positive eye-space distance (near→near, far→far).
+    // Window depth → linear eye distance via the same projection the body was drawn with (ndc in [-1,1]).
+    // Perspective: ProjMat[3][2] / (ndc + ProjMat[2][2]), the positive eye-space distance. A GUI picture is drawn
+    // with an orthographic projection (ProjMat[3][3] == 1), where depth is already linear in eye z and that
+    // formula reads 0 everywhere, which marked every texel of an inventory figure occluded.
     float ndc = sceneDepth * 2.0 - 1.0;
-    float sceneDist = ProjMat[3][2] / (ndc + ProjMat[2][2]);
+    float sceneDist = ProjMat[3][3] == 0.0 ? ProjMat[3][2] / (ndc + ProjMat[2][2]) : (ProjMat[3][2] - ndc) / ProjMat[2][2];
 
     float bias = max(MIN_BIAS, SLOPE_BIAS * fwidth(viewDist));
     bool visible = viewDist <= sceneDist + bias;
