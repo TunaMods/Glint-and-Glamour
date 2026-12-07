@@ -11,6 +11,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.tunamods.customglint.CustomGlintMod;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.guide.GlintGuide;
 
 public final class ModCreativeTabs {
     private ModCreativeTabs() {}
@@ -29,13 +30,14 @@ public final class ModCreativeTabs {
                 return icon;
             })
             .displayItems((parameters, output) -> {
-                output.accept(ModItems.GLINT_GUIDE.get());
+                output.accept(GlintGuide.create());
                 output.accept(ModItems.GLINT_WAND.get());
                 output.accept(ModItems.GLINT_TABLE_ITEM.get());
                 output.accept(ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance());
+                output.accept(ModItems.GLINT_MOB_TEAR.get().getDefaultInstance());
                 output.accept(ModItems.RAINBOW_DYE.get().getDefaultInstance());
                 output.accept(ModItems.GLINT_BAG.get().getDefaultInstance());
                 output.accept(new ItemStack(ModItems.TRIM_POWDER.get()));
