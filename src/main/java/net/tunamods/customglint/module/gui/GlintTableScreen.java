@@ -2436,7 +2436,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         drawTearLabel(g);
         // The static-offset value sits between its −/+ stepper widgets, shown only while on Static.
         if (modScrollDir == CustomGlint.SCROLL_STATIC) {
-            fitValue(g, String.format("%.2f", modScrollOffset), leftPos + SCROLL_X + SCROLL_W / 2, topPos + SCROLL_OFF_Y + 1);
+            fitValue(g, String.format(Locale.ROOT, "%.2f", modScrollOffset), leftPos + SCROLL_X + SCROLL_W / 2, topPos + SCROLL_OFF_Y + 1);
         }
     }
 

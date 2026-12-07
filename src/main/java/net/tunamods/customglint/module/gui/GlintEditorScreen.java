@@ -941,7 +941,7 @@ public class GlintEditorScreen extends Screen {
         centered(g, GuiHelpers.fmtVal(layerSpeeds.get(selectedLayer)) + "×", px + 175, py + 154, skin.labelHdr);
         centered(g, GuiHelpers.fmtVal(layerScales.get(selectedLayer)) + "×", px + 175, py + 170, skin.labelHdr);
         if (layerScrollDirs.get(selectedLayer) == CustomGlint.SCROLL_STATIC) {
-            centered(g, String.format("%.2f", layerScrollOffsets.get(selectedLayer)), px + 227, py + 204, skin.labelHdr);
+            centered(g, String.format(Locale.ROOT, "%.2f", layerScrollOffsets.get(selectedLayer)), px + 227, py + 204, skin.labelHdr);
         }
 
         // The server's reply to the open-time request (or a save/delete re-sync) arrives asynchronously;
