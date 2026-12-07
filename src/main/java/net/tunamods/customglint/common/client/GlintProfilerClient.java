@@ -69,6 +69,10 @@ public final class GlintProfilerClient {
         return FMLPaths.CONFIGDIR.get().resolve("glint-and-glamour").resolve("profile");
     }
 
+    static String stamp() {
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+    }
+
     private static void onRegisterCommands(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("glintprofile")
                 .executes(ctx -> { startSuite(null, false); return 1; })
@@ -268,8 +272,7 @@ public final class GlintProfilerClient {
         else out.addAll(flags);
 
         Path dir = profileDir();
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path file = dir.resolve("profile-" + kind + "-" + stamp + ".txt");
+        Path file = dir.resolve("profile-" + kind + "-" + stamp() + ".txt");
         try {
             Files.createDirectories(dir);
             Files.write(file, out, StandardCharsets.UTF_8);

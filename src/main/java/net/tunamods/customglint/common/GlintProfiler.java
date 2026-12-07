@@ -99,9 +99,15 @@ public final class GlintProfiler {
     private static final long[] COUNT = new long[STATS.length];
     private static final long[] NANOS = new long[STATS.length];
     private static final long[] BYTES = new long[STATS.length];
+    private static final long[] WIDE_TOKEN = new long[STATS.length];
+    private static final int[] WIDE_DEPTH = new int[STATS.length];
 
     private static boolean on;
     private static Thread thread;
+    // A section begun before the last reset ends after it with time from the run before: end drops it.
+    private static long resetAt;
+    // Bumped by every reset, so a measurement that comes back after the next scenario began (a GPU query) is dropped.
+    private static int generation;
 
     // The sections begun and not yet ended, innermost last: the token begin handed out and the thread's allocated
     // bytes at that point. A section a throw skipped the end of is dropped when an enclosing one ends.
@@ -156,9 +162,6 @@ public final class GlintProfiler {
         on = true;
     }
 
-    private static final long[] WIDE_TOKEN = new long[STATS.length];
-    private static final int[] WIDE_DEPTH = new int[STATS.length];
-
     // From a HEAD inject whose RETURN calls exit. Only the outermost pair counts, so a render nested in another
     // of its kind (a passenger, an entity drawn inside a screen) is timed once.
     public static void enter(Stat s) {
@@ -187,12 +190,6 @@ public final class GlintProfiler {
         resetAt = Math.max(System.nanoTime(), lastToken + 1);
         lastToken = resetAt;
     }
-
-    // A section begun before the last reset ends after it with time from the run before: end drops it.
-    private static long resetAt;
-
-    // Bumped by every reset, so a measurement that comes back after the next scenario began (a GPU query) is dropped.
-    private static int generation;
 
     public static int generation() {
         return generation;
