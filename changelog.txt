@@ -58,6 +58,8 @@ Fixed:
 - Epic Knights: two decorations whose glints differ only in smooth or step colors, or in simultaneous or sequential, no longer show each other's colors
 - Epic Knights: a glinted decoration keeps its glint when you attach it to armor and when you take it off again
 - A glint on a player now shows to that player too, and stays after they die, come back from the End or log back in
+- Give Item and Give Trim in the wand editor drop the item at your feet when your inventory is full, where it used to be lost
+- The static scroll offset in the wand editor and the Glint Table shows a decimal point in every language
 
 [1.9.0]
 
