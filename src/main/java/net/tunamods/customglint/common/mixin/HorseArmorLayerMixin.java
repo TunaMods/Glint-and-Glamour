@@ -70,6 +70,8 @@ public class HorseArmorLayerMixin {
             int packedLight, Horse entity, HorseModel<Horse> model) {
         ItemStack stack = entity.getArmor();
         if (stack.isEmpty()) return;
+        // No glint or ring is drawn in the shadow pass, so the stencil mask would be stamped for nothing.
+        if (CustomGlintRenderer.isInShadowPass()) return;
         CustomGlint.Data glint = CustomGlint.readCached(stack);
         boolean glowing = CustomGlint.isGlowing(stack);
         if (glint == null && !glowing) return;
