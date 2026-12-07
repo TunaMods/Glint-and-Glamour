@@ -63,8 +63,9 @@ public class GiveGlintTrimPacket implements CustomPacketPayload {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             // No game-mode check, as in GlintApplyPacket: the wand works in survival too.
             if (!GlintWandItem.isHeldBy(player)) return;
-            player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
-                    GlintApplyPacket.nameRgb(pkt.trimNameColor)));
+            ItemStack trim = GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
+                    GlintApplyPacket.nameRgb(pkt.trimNameColor));
+            if (!player.addItem(trim)) player.drop(trim, false);
         });
     }
 }

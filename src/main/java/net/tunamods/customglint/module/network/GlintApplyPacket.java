@@ -142,7 +142,7 @@ public class GlintApplyPacket implements CustomPacketPayload {
                 ItemStack given = new ItemStack(item);
                 if (ModItemGlints.keepsOwnLook(given)) given = item.getDefaultInstance();
                 else applyAll(pkt, given, seeded);
-                player.addItem(given);
+                if (!player.addItem(given)) player.drop(given, false);
                 applyAll(pkt, wand, seeded);
             }
         });
