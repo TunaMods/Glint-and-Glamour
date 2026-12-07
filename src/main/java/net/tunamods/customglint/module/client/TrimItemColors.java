@@ -10,7 +10,7 @@ import net.tunamods.customglint.common.CustomGlint;
  * inventory icons.
  *
  * <p>26.1 replaced {@code RegisterColorHandlersEvent.Item} (where 1.21.1 registered an {@code ItemColor}
- * lambda per item) with a data-driven pipeline: an {@link net.minecraft.client.color.item.ItemTintSource}
+ * lambda per item) with a data-driven pipeline: an {@code ItemTintSource}
  * is registered by id via {@code RegisterColorHandlersEvent.ItemTintSources}, and the trim item-model JSON
  * references it from a {@code tints} entry. So instead of binding to specific items in code, we register
  * one source under {@code customglint:glow} and reference it from {@code items/glow_trim.json} and the
