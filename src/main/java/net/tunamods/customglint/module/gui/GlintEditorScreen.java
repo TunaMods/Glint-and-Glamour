@@ -213,7 +213,7 @@ public class GlintEditorScreen extends Screen {
 
     private final ValueLabel speedLabel  = new ValueLabel(v -> GlintGuiWidgets.fmtVal((float) v) + "×");
     private final ValueLabel scaleLabel  = new ValueLabel(v -> GlintGuiWidgets.fmtVal((float) v) + "×");
-    private final ValueLabel offsetLabel = new ValueLabel(v -> String.format("%.2f", v));
+    private final ValueLabel offsetLabel = new ValueLabel(v -> String.format(Locale.ROOT, "%.2f", v));
 
     public GlintEditorScreen(InteractionHand hand) {
         super(Component.translatable("screen.customglint.glint_editor.title"));

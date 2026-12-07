@@ -2126,7 +2126,7 @@ public class GlintTableScreen extends AbstractContainerScreen<GlintTableMenu> {
         drawControlLabel(g, GlintTableMenu.SLOT_NAMETAG,   txtName);
         drawTearLabel(g);
         if (modScrollDir == CustomGlint.SCROLL_STATIC) {
-            fitValue(g, String.format("%.2f", modScrollOffset), leftPos + SCROLL_X + SCROLL_W / 2, topPos + SCROLL_OFF_Y + 1);
+            fitValue(g, String.format(Locale.ROOT, "%.2f", modScrollOffset), leftPos + SCROLL_X + SCROLL_W / 2, topPos + SCROLL_OFF_Y + 1);
         }
     }
 
