@@ -53,7 +53,7 @@ public class GiveGlintTrimPacket implements CustomPacketPayload {
         CustomGlint.Layer[] layers = NetworkCodecs.readLayers(buf, NetworkCodecs.MAX_TRIM_LAYERS);
         boolean glowing = buf.readBoolean();
         int[] glowColors = NetworkCodecs.readCappedColors(buf);
-        String trimName = buf.readUtf(32767);
+        String trimName = buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH);
         int trimNameColor = buf.readInt();
         return new GiveGlintTrimPacket(layers, glowing, glowColors, trimName, trimNameColor);
     }
@@ -61,18 +61,10 @@ public class GiveGlintTrimPacket implements CustomPacketPayload {
     public static void handle(GiveGlintTrimPacket pkt, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
-            // Server-authoritative gate. The give-trim button is reached only through the wand editor, and
-            // the wand is creative/command-only (no recipe), so holding one is the authorization. The packet
-            // is client-sent, so re-verify the player still holds the wand before minting a finished trim.
-            // (Mirrors GlintApplyPacket's gate: hold-the-wand only, no game-mode check, so it works in
-            // survival too.)
-            boolean holdingWand = player.getMainHandItem().getItem() instanceof GlintWandItem
-                    || player.getOffhandItem().getItem() instanceof GlintWandItem;
-            if (!holdingWand) return;
-
-            // trimNameColor is packed RGBA; drop the low alpha byte to the 0xRRGGBB TextColor expects.
+            // No game-mode check, as in GlintApplyPacket: the wand works in survival too.
+            if (!GlintWandItem.isHeldBy(player)) return;
             player.addItem(GlintTrimItem.finishedTrim(pkt.layers, pkt.glowing, pkt.glowColors, pkt.trimName,
-                    (pkt.trimNameColor >>> 8) & 0xFFFFFF));
+                    GlintApplyPacket.nameRgb(pkt.trimNameColor)));
         });
     }
 }

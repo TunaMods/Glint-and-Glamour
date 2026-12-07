@@ -13,10 +13,7 @@ import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
 
 /**
- * Wire helpers shared by the mod's packets: the single-field payload codecs, and the layer / color array
- * format several payloads embed.
- *
- * Naming convention: {@code write*} / {@code read*} are the raw buffer halves of one format and are always
+ * {@code write*} / {@code read*} are the raw buffer halves of one format and are always
  * symmetric; the {@code string} / {@code varInt} / {@code stringList} factories build a whole
  * {@link StreamCodec} out of such a pair.
  *
@@ -27,30 +24,28 @@ import java.util.function.ToIntFunction;
 final class NetworkCodecs {
     private NetworkCodecs() {}
 
-    /** Hard upper bound on any wire-supplied count drained in a read loop (colors, layers, shards). Legit
-     *  values are ≤16; a larger count throws DecoderException at decode instead of underflowing the buffer. */
+    // On any count drained in a read loop (colors, layers, shards). Real ones are 16 at most.
     static final int MAX_WIRE_COUNT = 256;
 
-    /** Layers kept from a trim payload. The editor and the Glint Table both stop at 8 layers, so anything
-     *  past that is a malformed or hostile sender. */
-    static final int MAX_TRIM_LAYERS = 8;
+    static final int MAX_TRIM_LAYERS = CustomGlint.MAX_LAYERS;
 
-    /** Codec for a payload whose whole body is one UTF string. */
+    // An item id or a design.
+    static final int MAX_ID_LENGTH = 256;
+
     static <T> StreamCodec<FriendlyByteBuf, T> string(Function<T, String> getter, Function<String, T> factory) {
         return StreamCodec.of(
                 (buf, pkt) -> buf.writeUtf(getter.apply(pkt)),
                 buf -> factory.apply(buf.readUtf()));
     }
 
-    /** Codec for a payload whose whole body is one VarInt (a library index, in practice). */
     static <T> StreamCodec<FriendlyByteBuf, T> varInt(ToIntFunction<T> getter, IntFunction<T> factory) {
         return StreamCodec.of(
                 (buf, pkt) -> buf.writeVarInt(getter.applyAsInt(pkt)),
                 buf -> factory.apply(buf.readVarInt()));
     }
 
-    /** Length-prefixed {@code List<String>} codec. Decode caps the pre-sized capacity at {@code cap} so a
-     *  bogus count can't pre-allocate a huge array; the loop still drains the real count. */
+    // cap bounds only the list's first allocation, so a bogus count can't size a huge array. The loop still
+    // drains the real count.
     static StreamCodec<FriendlyByteBuf, List<String>> stringList(int cap) {
         return StreamCodec.of(
                 (buf, list) -> {
@@ -65,13 +60,11 @@ final class NetworkCodecs {
                 });
     }
 
-    /** Writes a color array as a VarInt length followed by each ARGB int. Symmetric with {@link #readCappedColors}. */
     static void writeColors(FriendlyByteBuf buf, int[] colors) {
         buf.writeVarInt(colors.length);
         for (int c : colors) buf.writeInt(c);
     }
 
-    /** Reads a color array, keeping at most {@link CustomGlint#MAX_COLORS_PER_LAYER}. */
     static int[] readCappedColors(FriendlyByteBuf buf) {
         int sent = buf.readVarInt();
         if (sent < 0 || sent > MAX_WIRE_COUNT) throw new DecoderException("Bad color count: " + sent);
@@ -84,7 +77,6 @@ final class NetworkCodecs {
         return colors;
     }
 
-    /** Shared layer-array wire format. Symmetric with {@link #readLayers}. */
     static void writeLayers(FriendlyByteBuf buf, CustomGlint.Layer[] layers) {
         buf.writeVarInt(layers.length);
         for (CustomGlint.Layer layer : layers) {
@@ -100,35 +92,34 @@ final class NetworkCodecs {
         }
     }
 
-    /** Reads a layer array, keeping at most {@code cap}. Malformed design strings fall back to the vanilla
-     *  glint and a non-positive speed is clamped to 1, keeping the trailing fields aligned. */
+    // Keeps at most cap layers, each sanitized. A design that does not parse becomes the vanilla glint, so the
+    // layers after it keep their index.
     static CustomGlint.Layer[] readLayers(FriendlyByteBuf buf, int cap) {
         int sent = buf.readVarInt();
         if (sent < 0 || sent > MAX_WIRE_COUNT) throw new DecoderException("Bad layer count: " + sent);
         int keep = Math.max(0, Math.min(sent, cap));
         CustomGlint.Layer[] layers = new CustomGlint.Layer[keep];
         for (int i = 0; i < sent; i++) {
-            String design = buf.readUtf();
+            String design = buf.readUtf(MAX_ID_LENGTH);
             int[] colors = readCappedColors(buf);
             float speed = buf.readFloat();
-            if (speed <= 0) speed = 1.0f;
             boolean interp = buf.readBoolean();
             float scale = buf.readFloat();
             boolean simultaneous = buf.readBoolean();
             int scrollDir = buf.readVarInt();
             float scrollOffset = buf.readFloat();
             int seed = buf.readInt();
-            if (i >= keep) continue; // drained for alignment; not stored
+            if (i >= keep) continue;
             Identifier designRl = Identifier.tryParse(design);
             if (designRl == null) designRl = CustomGlint.VANILLA;
-            layers[i] = new CustomGlint.Layer(designRl, colors, speed, interp, scale, simultaneous, scrollDir, scrollOffset, seed);
+            layers[i] = new CustomGlint.Layer(designRl, colors, speed, interp, scale, simultaneous, scrollDir,
+                    scrollOffset, seed).sanitized();
         }
         return layers;
     }
 
-    /** VarInt-array read that rejects a negative or oversized count as a {@link DecoderException}. Vanilla
-     *  {@link FriendlyByteBuf#readVarIntArray(int)} only checks the upper bound, so a negative size would
-     *  otherwise throw {@code NegativeArraySizeException} rather than the clean decode error used elsewhere. */
+    // Vanilla's readVarIntArray(int) checks only the upper bound, so a negative size throws
+    // NegativeArraySizeException there.
     static int[] readCappedVarIntArray(FriendlyByteBuf buf, int cap) {
         int size = buf.readVarInt();
         if (size < 0 || size > cap) throw new DecoderException("Bad array size: " + size);
