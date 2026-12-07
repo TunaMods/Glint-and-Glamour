@@ -67,7 +67,7 @@ public class SubmitNodeCollectionMixin {
         //      our glint (also mark the entity so its inner body glint is skipped, the shell is the surface),
         //   2. a CHROMATIC layer draws through the EQUAL-depth chromatic RT, which flickers on the ~1 ULP depth
         //      mismatch between our program and the layer surface (both sheep wool and slime shell).
-        boolean translucent = cg_isTranslucent(renderType);
+        boolean translucent = EntityGlintRender.isTranslucentSurface(renderType);
         if (translucent) EntityGlintRender.markTranslucentShell(state);
         if ((translucent || cg_hasChromatic(res.data)) && !CustomGlintRenderer.isShaderPackActive()) {
             EntityGlintRender.queueTranslucentLayerGlint((EntityModel<?>) model, state, poseStack.last(),
@@ -83,13 +83,6 @@ public class SubmitNodeCollectionMixin {
         } finally {
             cg_addingGlint = false;
         }
-    }
-
-    /** True for a translucent entity-surface RenderType (slime outer shell etc.); its depth is re-sorted
-     *  every frame, so an in-phase glint tied to it flickers. Cached per RenderType with the surface check. */
-    @Unique
-    private static boolean cg_isTranslucent(RenderType renderType) {
-        return EntityGlintRender.isTranslucentSurface(renderType);
     }
 
     /** True if any layer of {@code data} is chromatic (procedural). Chromatic layers draw through the

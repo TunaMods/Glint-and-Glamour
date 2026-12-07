@@ -104,7 +104,11 @@ public class ItemStackRenderStateMixin implements CgGlintHolder {
         // Save/restore (push/pop) rather than set/remove so a nested cross-instance submit restores this
         // item's context on return instead of clearing it. Fresh per-item token so all of a special item's
         // sub-model submits share one outline group.
-        GlintCarrier.pushSubmit(this.customglint$glint, this.customglint$glowing, this.customglint$glowColors,
+        // No glint for an icon whose glint is the live GUI overlay: this submit is its bake into the item atlas,
+        // and a glint drawn there (a compat hook forcing the foil on, the special-model glint nodes) would sit
+        // frozen under the overlay.
+        GlintCarrier.pushSubmit(this.customglint$guiGlintOverlay ? null : this.customglint$glint,
+                this.customglint$glowing, this.customglint$glowColors,
                 new Object(), this.customglint$glowSpeed, this.customglint$glowInterp);
     }
 

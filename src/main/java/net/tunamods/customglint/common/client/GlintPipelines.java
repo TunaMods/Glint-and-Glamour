@@ -37,7 +37,7 @@ import net.tunamods.customglint.common.CustomGlint;
  * model is gone; GPU state is now an immutable {@link RenderPipeline} wrapped by a {@link RenderSetup}
  * and finalized with {@link RenderType#create(String, RenderSetup)}. Per-RenderType setup runnables
  * (the old {@code setShaderColor}/{@code setTextureMatrix} hooks) no longer exist, color rides the
- * vertex color (custom {@code customglint:core/glint_color} shader, POSITION_TEX_COLOR), animation
+ * vertex color (custom {@code customglint:core/glint_color} shader, on the ENTITY vertex format), animation
  * rides a per-draw {@link TextureTransform} supplier, and per-call-site depth state is set via
  * {@link DepthStencilState} (the stencil two-pass was removed).
  */
@@ -62,7 +62,7 @@ public final class GlintPipelines {
      * (2D pose, POSITION_TEX_COLOR, TRANSLUCENT blend, Sampler0) with only the fragment shader swapped
      * to {@link #GUI_ITEM_OUTLINE_SHADER}, so a {@code BlitRenderState} of the item's atlas slot draws
      * the slot's silhouette in a flat colour (the blit's vertex colour = the glow colour) rather than the
-     * item texture tinted. {@code GuiRendererMixin} blits this at 1-px offsets behind the real item.
+     * item texture tinted. {@code GuiRendererMixin} blits it once, on a quad grown past the icon.
      */
     public static final RenderPipeline GUI_ITEM_OUTLINE = RenderPipelines.GUI_TEXTURED.toBuilder()
             .withLocation(CustomGlint.res("pipeline/gui_item_outline"))
@@ -139,7 +139,11 @@ public final class GlintPipelines {
             .withLocation(CustomGlint.res("pipeline/glint_color"))
             .withVertexShader(GLINT_COLOR_SHADER)
             .withFragmentShader(GLINT_COLOR_SHADER)
-            .withVertexFormat(DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.QUADS)
+            // ENTITY, though the shaders read position, color and UV0 alone: BufferBuilder writes a vertex in one
+            // go only for ENTITY and BLOCK and takes an element-by-element path for every other format. With
+            // POSITION_TEX_COLOR that path was 45 to 65% of the render thread (JFR, world_glint and the backpack
+            // icons: 47 ns a vertex). Every pipeline built from this one inherits it.
+            .withVertexFormat(DefaultVertexFormat.ENTITY, VertexFormat.Mode.QUADS)
             .withDepthStencilState(new DepthStencilState(CompareOp.EQUAL, false))
             .withCull(false)
             .build();
@@ -344,7 +348,7 @@ public final class GlintPipelines {
      *  occlusion test. Files at {@code assets/customglint/shaders/core/glint_overlay.{vsh,fsh}}. */
     public static final Identifier GLINT_OVERLAY_SHADER = CustomGlint.res("core/glint_overlay");
 
-    /** Post-Iris normal-glint overlay pipeline: {@link #GLINT_COLOR} (GLINT blend, POSITION_TEX_COLOR, no
+    /** Post-Iris normal-glint overlay pipeline: {@link #GLINT_COLOR} (GLINT blend, ENTITY format, no
      *  cull) with the overlay shader pair, a {@code Sampler1} (the cutout texture), a {@code DepthSampler}
      *  (scene depth, sampled in-shader for occlusion), and depth test {@code ALWAYS} with no write (the
      *  geometry re-renders into our OWN target, so the GPU depth test isn't used; occlusion is the shader's). */
@@ -629,7 +633,7 @@ public final class GlintPipelines {
      */
     public static Matrix4f chromaticMatrix(double speed, float patternScale, int colorCount, float seedPacked) {
         float s = Math.max(0.0001f, patternScale); // floor: a 0 scale collapses the UV transform to a point
-        Matrix4f m = new Matrix4f().translation(0.5f, 0.5f, 0.0f);
+        Matrix4f m = ANIMATION_SCRATCH.translation(0.5f, 0.5f, 0.0f);
         m.scale(s, s, 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
         m.m20((float) speed);
@@ -729,7 +733,7 @@ public final class GlintPipelines {
         float[] dir = scrollDir == CustomGlint.SCROLL_STATIC ? STATIC_DRIFT : scrollUnit(scrollDir);
         // Drift first, then scale about the texture centre (0.5, 0.5). Centre-pivot scaling keeps the pattern
         // from sliding off as patternScale grows (was most visible drifting a shield's glint downward).
-        Matrix4f m = new Matrix4f().translation(drift * dir[0], drift * dir[1], 0.0f);
+        Matrix4f m = ANIMATION_SCRATCH.translation(drift * dir[0], drift * dir[1], 0.0f);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(scaleU * patternScale, scaleV * patternScale, 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
@@ -746,7 +750,7 @@ public final class GlintPipelines {
         float phase = (float) colorIdx / Math.max(1, colorCount);
         float drift = scrollAmount(speed, phase, scrollDir, scrollOffset);
         float[] dir = scrollDir == CustomGlint.SCROLL_STATIC ? STATIC_DRIFT : scrollUnit(scrollDir);
-        Matrix4f m = new Matrix4f().translation(drift * dir[0], drift * dir[1], 0.0f);
+        Matrix4f m = ANIMATION_SCRATCH.translation(drift * dir[0], drift * dir[1], 0.0f);
         m.translate(0.5f, 0.5f, 0.0f);
         m.scale(patternScale);
         m.translate(-0.5f, -0.5f, 0.0f);
@@ -754,6 +758,11 @@ public final class GlintPipelines {
     }
 
     private static final float[] STATIC_DRIFT = {1.0f, 0.0f};
+
+    // What the animation matrices and the chromatic matrix are built in and hand back. A RenderType's texture transform is read once per
+    // draw and copied into the transform uniform at once (RenderType.draw, GlintDrawBatch.capture), so one matrix
+    // serves every draw; a new one per draw was a matrix per glint layer per object per frame. Render thread only.
+    private static final Matrix4f ANIMATION_SCRATCH = new Matrix4f();
 
     /** How far along its direction the item and armor scroll matrices drift (along U for a static layer). A
      *  scalar rather than a vector, so the matrices, built per draw every frame, allocate nothing for it.
@@ -807,6 +816,8 @@ public final class GlintPipelines {
             .withVertexShader(GLOW_SILHOUETTE_SHADER)
             .withFragmentShader(GLOW_SILHOUETTE_SHADER)
             .withSampler("DepthSampler")
+            // ENTITY for BufferBuilder's one-go vertex write, as GLINT_COLOR.
+            .withVertexFormat(DefaultVertexFormat.ENTITY, VertexFormat.Mode.QUADS)
             .withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true, 0.0f, 0.0f))
             .withColorTargetState(ColorTargetState.DEFAULT)
             .build();
@@ -873,6 +884,10 @@ public final class GlintPipelines {
     public static final int ROW_SCAN_MIN_SEARCH = 3;
     public static final RenderPipeline[] GLOW_ROWSCAN_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
     public static final RenderPipeline[] GLOW_COMPOSITE_ROWSCAN_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    // The same composites for a mask that holds one object and no other (a held item, a GUI figure): SINGLE_OBJECT
+    // drops every texel inside the shape before the kernel, where a ring could only come from another object.
+    public static final RenderPipeline[] GLOW_COMPOSITE_SINGLE_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
+    public static final RenderPipeline[] GLOW_COMPOSITE_ROWSCAN_SINGLE_PIPES = new RenderPipeline[MAX_GLOW_SEARCH + 1];
     static {
         for (int s = ROW_SCAN_MIN_SEARCH; s <= MAX_GLOW_SEARCH; s++) {
             GLOW_ROWSCAN_PIPES[s] = RenderPipeline.builder()
@@ -888,6 +903,20 @@ public final class GlintPipelines {
                     .withLocation(CustomGlint.res("pipeline/glow_outline_id_rowscan_" + s))
                     .withShaderDefine("ROW_SCAN")
                     .withSampler("RowSampler")
+                    .build();
+        }
+    }
+    static {
+        for (int s = 1; s <= MAX_GLOW_SEARCH; s++) {
+            GLOW_COMPOSITE_SINGLE_PIPES[s] = GLOW_COMPOSITE_ID_PIPES[s].toBuilder()
+                    .withLocation(CustomGlint.res("pipeline/glow_outline_id_single_" + s))
+                    .withShaderDefine("SINGLE_OBJECT")
+                    .build();
+        }
+        for (int s = ROW_SCAN_MIN_SEARCH; s <= MAX_GLOW_SEARCH; s++) {
+            GLOW_COMPOSITE_ROWSCAN_SINGLE_PIPES[s] = GLOW_COMPOSITE_ROWSCAN_PIPES[s].toBuilder()
+                    .withLocation(CustomGlint.res("pipeline/glow_outline_id_rowscan_single_" + s))
+                    .withShaderDefine("SINGLE_OBJECT")
                     .build();
         }
     }

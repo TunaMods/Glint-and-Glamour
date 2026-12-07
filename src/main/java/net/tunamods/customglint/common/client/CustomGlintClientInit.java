@@ -29,7 +29,6 @@ import net.tunamods.customglint.common.CustomGlintApiMod;
 public final class CustomGlintClientInit {
     private CustomGlintClientInit() {}
 
-    /** Invoked from the API mod constructor on client only, with the mod event bus + container. */
     public static void run(IEventBus modEventBus, ModContainer modContainer) {
         // Client-only settings (outline resolution and distance caps, per-type outline toggles, GUI skins,
         // menu button sound). CLIENT type: personal, never synced. Registering the generated config screen
@@ -40,6 +39,7 @@ public final class CustomGlintClientInit {
                 (IConfigScreenFactory) (container, parent) -> new ConfigurationScreen(container, parent));
 
         modEventBus.addListener(CustomGlintClientInit::onRegisterClientReloadListeners);
+        GlintProfilerClient.init();
 
         // The glow-outline composite pipelines are used via RenderPass.setPipeline directly (not through a
         // RenderType), so their shaders only get compiled if they're registered here. The silhouette pipeline
@@ -47,10 +47,12 @@ public final class CustomGlintClientInit {
         modEventBus.addListener((RegisterRenderPipelinesEvent event) -> {
             for (int s = 1; s <= GlintPipelines.MAX_GLOW_SEARCH; s++) {
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ID_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_SINGLE_PIPES[s]);
             }
             for (int s = GlintPipelines.ROW_SCAN_MIN_SEARCH; s <= GlintPipelines.MAX_GLOW_SEARCH; s++) {
                 event.registerPipeline(GlintPipelines.GLOW_ROWSCAN_PIPES[s]);
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROWSCAN_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROWSCAN_SINGLE_PIPES[s]);
             }
             event.registerPipeline(GlintPipelines.GLOW_UPSCALE_PIPE);
             event.registerPipeline(GlintPipelines.CHROMATIC_COMPOSITE_PIPE);
@@ -70,10 +72,6 @@ public final class CustomGlintClientInit {
         // Per-frame setup. RenderFrameEvent.Pre fires once per rendered frame regardless of shader pack
         // or batched-render plumbing.
         NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
-            // Opt-in GL debug probe (-Dcustomglint.gldebug=true). No-ops otherwise. Installs a synchronous
-            // debug callback that logs a stack trace for the first occurrence of each high-severity GL error
-            // (e.g. the "No active program" spam under Iris), naming the exact offending draw.
-            GlDebugProbe.install();
             // Register our glint pipeline with Iris (soft/reflective, no-op without Iris) so an active
             // pack runs it through the right program instead of drawing white. Self-guards after it lands;
             // done here (not FMLClientSetupEvent) because IrisApi's singleton isn't ready that early.
@@ -85,6 +83,7 @@ public final class CustomGlintClientInit {
             // injects that normally clear them, so reset here to keep stale glint/glow state from leaking
             // into the next frame.
             GlintCarrier.resetSubmitState();
+            GlintDrawBatch.beginFrame();
             // Cache the GUI scale once for this frame. The GUI glint/glow overlay reads it per glinted
             // icon and it can't change mid-frame.
             CustomGlintRenderer.refreshFrameGuiScale();
@@ -93,6 +92,7 @@ public final class CustomGlintClientInit {
             CustomGlintRenderer.refreshFrameShaderActive();
             // Ages the glint RenderType caches, which never drop an entry handed out this frame.
             CustomGlintRenderer.beginGlintFrame();
+            GlintGpuTimer.poll();
         });
 
         // Entity-body glow rings are queued during the entity submit(...) extraction (where the

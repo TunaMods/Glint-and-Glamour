@@ -4,6 +4,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.logging.LogUtils;
 import org.slf4j.Logger;
 
+import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -27,7 +28,7 @@ import java.util.Map;
  * a missing Iris just no-ops.
  */
 public final class IrisCompat {
-    private static final String API_CLASS = "net.irisshaders.iris.api.v0.IrisApi";
+    static final String API_CLASS = "net.irisshaders.iris.api.v0.IrisApi";
     private static final String PROGRAM_CLASS = "net.irisshaders.iris.api.v0.IrisProgram";
 
     /** The Iris program the glint pipeline is mapped to. A pack's armor-glint program bakes its own tint
@@ -90,6 +91,35 @@ public final class IrisCompat {
                     + "under a pack", "GLINT_COLOR", GLINT_PROGRAM, t);
             applied = true;
         }
+    }
+
+    @Nullable private static ThreadLocal<Boolean> skipExtension;
+    private static boolean skipExtensionLooked;
+
+    /**
+     * Turns Iris's vertex format widening off or on for the builders this thread makes next, and returns what it
+     * was, to hand back once they are made. While a pack renders the level Iris widens every ENTITY builder and
+     * fills a tangent and a mid-texture coordinate per vertex; a builder of ours that no pack program draws has no
+     * use for either. Reads {@code ImmediateState.skipExtension}, the switch Iris keeps for its own plain
+     * builders. Does nothing with no pack in use.
+     */
+    @SuppressWarnings("unchecked")
+    public static boolean skipVertexExtension(boolean skip) {
+        if (!CustomGlintRenderer.shaderPackInUse()) return false;
+        if (!skipExtensionLooked) {
+            skipExtensionLooked = true;
+            try {
+                Object local = Class.forName("net.irisshaders.iris.vertices.ImmediateState")
+                        .getField("skipExtension").get(null);
+                if (local instanceof ThreadLocal<?>) skipExtension = (ThreadLocal<Boolean>) local;
+            } catch (Throwable ignored) {
+                // Moved in this Iris build: the builders stay wide, and GlintDrawBatch takes them as they are.
+            }
+        }
+        if (skipExtension == null) return false;
+        boolean was = Boolean.TRUE.equals(skipExtension.get());
+        if (was != skip) skipExtension.set(skip);
+        return was;
     }
 
     /** Remove any auto-matched entry for our glint pipeline from {@code IrisPipelines.coreShaderMap} so the
