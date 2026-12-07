@@ -1179,9 +1179,9 @@ public class GlintGuideScreen extends Screen {
             }
         }
         if (spreads() > 1) {
-            if (in(mx, my, 16, FOOTER_Y - 1, 18 + 2 + font.width("Prev") + 2, 12)) { turn(-1); return true; }
+            if (in(mx, my, 16, FOOTER_Y - 1, 18 + 2 + font.width(PREV) + 2, 12)) { turn(-1); return true; }
             int nextX = BOOK_W - 16 - 18;
-            if (in(mx, my, nextX - 2 - font.width("Next"), FOOTER_Y - 1, font.width("Next") + 2 + 18, 12)) {
+            if (in(mx, my, nextX - 2 - font.width(NEXT), FOOTER_Y - 1, font.width(NEXT) + 2 + 18, 12)) {
                 turn(1);
                 return true;
             }
