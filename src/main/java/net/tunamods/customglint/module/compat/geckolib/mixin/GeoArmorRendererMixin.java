@@ -34,7 +34,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * or runtime dep on GeckoLib and no re-render to guard.
  *
  * <p>{@code actuallyRender} is spelled out with its full descriptor to bind the real overload (the type
- * bound {@code T extends Item & GeoItem} erases the animatable param to {@link net.minecraft.world.item.Item},
+ * bound {@code T extends Item & GeoItem} erases the animatable param to {@code Item},
  * GeckoLib's bound) rather than the {@code GeoAnimatable} bridge. GeckoLib 4.9's {@code actuallyRender}
  * takes a packed-int render colour (trailing {@code III}); the four-float tail from the 4.x line is gone.
  * {@code remap = false}: names and Minecraft-typed descriptors match dev + prod.

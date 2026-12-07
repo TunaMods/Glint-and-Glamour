@@ -122,8 +122,7 @@ public class CustomGlintMod {
         dataPackDesigns.clear();
     }
 
-    /** DROP rules ({@code /glint rule drop}): glint the matching items a mob type drops. Runs after the mob's
-     *  loot table, so a LOOT rule on that table has already had its turn and is not overwritten. */
+    // After the mob's loot table, so a LOOT rule on that table has already had its turn and is not overwritten.
     private void onLivingDrops(LivingDropsEvent event) {
         GlintRules.applyDrops(event.getEntity().getType(), event.getDrops());
     }
@@ -142,9 +141,6 @@ public class CustomGlintMod {
         });
     }
 
-    /** Route Glint loot items straight into a Glint Bag the player is carrying, so a looting run doesn't fill
-     *  the main inventory. Anything the bags can't hold (full, or a bag is absent) falls through to vanilla
-     *  pickup. */
     private void onItemPickup(ItemEntityPickupEvent.Pre event) {
         Player player = event.getPlayer();
         if (player.level().isClientSide) return;
@@ -181,11 +177,8 @@ public class CustomGlintMod {
         event.setCanPickup(TriState.FALSE); // we've handled this touch, don't also add to the main inventory
     }
 
-    /** Award the color/layer trim advancements when a crafting-table recipe (dye / merge / layer) yields a
-     *  qualifying Glint Trim. The Glint Table print fires the same triggers from {@code GlintTableMenu#print}. */
     private void onItemCrafted(PlayerEvent.ItemCraftedEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer sp)) return;
-        // A crafted Glint Bag gets the same Golden glow trim its creative/JEI icon shows.
         if (event.getCrafting().getItem() instanceof GlintBagItem) {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;
