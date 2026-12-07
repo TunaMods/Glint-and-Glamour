@@ -62,9 +62,9 @@ public final class ImmersiveArmorsGlint {
         CURRENT_PIECE.set(piece);
         // Match IA's per-piece depth offset: translucent (entityTranslucent) and IA-glowing (beaconBeam)
         // pieces draw with NO polygon offset, plain pieces with armorCutoutNoCull (VIEW_OFFSET_Z_LAYERING).
-        boolean translucent = readBool(piece, "isTranslucent");
+        boolean translucent = readBool(piece, IS_TRANSLUCENT);
         CURRENT_TRANSLUCENT.set(translucent);
-        CURRENT_NO_OFFSET.set(translucent || readBool(piece, "isGlowing"));
+        CURRENT_NO_OFFSET.set(translucent || readBool(piece, IS_GLOWING));
     }
 
     /** For the wrap on {@code EntityModel.renderToBuffer} inside {@code renderParts}: the buffer to draw the
@@ -197,17 +197,20 @@ public final class ImmersiveArmorsGlint {
      *  rescanning the class hierarchy on every frame. Any always-present Method works. */
     private static final Method NO_METHOD;
     static { Method n = null; try { n = Object.class.getMethod("hashCode"); } catch (NoSuchMethodException ignored) {} NO_METHOD = n; }
-    private static volatile Method translucentMethod;
-    private static volatile Method glowingMethod;
+    // Per piece class: a getter found on one class can't be invoked on a piece of another, and a subclass may
+    // declare its own.
+    private static final ClassValue<Method> IS_TRANSLUCENT = boolGetter("isTranslucent");
+    private static final ClassValue<Method> IS_GLOWING = boolGetter("isGlowing");
 
-    /** Reflectively read a no-arg boolean getter off the piece (e.g. {@code isTranslucent}). The resolved
-     *  {@link Method} is cached; failures fall back to {@code false} (assume the offset armor path). */
-    private static boolean readBool(Object piece, String name) {
-        Method m = "isTranslucent".equals(name) ? translucentMethod : glowingMethod;
-        if (m == null) {
-            m = findBool(piece.getClass(), name);
-            if ("isTranslucent".equals(name)) translucentMethod = m; else glowingMethod = m;
-        }
+    private static ClassValue<Method> boolGetter(String name) {
+        return new ClassValue<>() {
+            @Override protected Method computeValue(Class<?> type) { return findBool(type, name); }
+        };
+    }
+
+    // false (the offset armor path) when the piece has no such getter or it can't be read.
+    private static boolean readBool(Object piece, ClassValue<Method> getter) {
+        Method m = getter.get(piece.getClass());
         if (m == NO_METHOD) return false;
         try {
             return Boolean.TRUE.equals(m.invoke(piece, NO_ARGS));
@@ -279,7 +282,7 @@ public final class ImmersiveArmorsGlint {
         try {
             TEXTURE_ARGS[0] = item;
             tex = (ResourceLocation) m.invoke(piece, TEXTURE_ARGS);
-        } catch (ReflectiveOperationException | ClassCastException e) {
+        } catch (ReflectiveOperationException | ClassCastException | IllegalArgumentException e) {
             return null;
         }
         if (tex != null) known.put(item, tex);
