@@ -479,12 +479,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                                 int color, ItemDisplayContext ctx, int key, float[] anchor) {
         if (CustomGlintRenderer.isInShadowPass()) return;
         key = ownKey(key);
-        if (len < 4 * VERTEX_FLOATS || tex == null) return;
-        int kept = cullTransparent(data, len, tex, 4);
-        if (kept >= 0) { data = cullScratch; len = kept; }
-        if (len == 0) return;
-        int offset = stash(data, len);
+        int offset = cullAndStash(data, len, tex, 4);
         if (offset < 0) return;
+        len = stashedLen;
         boolean gui = ctx == ItemDisplayContext.GUI;
         boolean fp = !gui && (isFpHand()
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
@@ -505,30 +502,34 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                                          int color, int key, int category) {
         if (CustomGlintRenderer.isInShadowPass()) return;
         key = ownKey(key);
-        if (len < 4 * VERTEX_FLOATS || tex == null) return;
-        int kept = cullTransparent(data, len, tex, 4);
-        if (kept >= 0) { data = cullScratch; len = kept; }
-        if (len == 0) return;
-        int offset = stash(data, len);
+        int offset = cullAndStash(data, len, tex, 4);
         if (offset < 0) return;
-        addModelOutline(offset, len, tex, modelView, color, key, category, false);
+        addModelOutline(offset, stashedLen, tex, modelView, color, key, category, false);
     }
 
     public static void queueModelOutlineTriangles(float[] data, int len, ResourceLocation tex, Matrix4f modelView,
                                                   int color, int key, int category) {
         if (CustomGlintRenderer.isInShadowPass()) return;
         key = ownKey(key);
-        if (tex == null) return;
         int verts = len / VERTEX_FLOATS;
         verts -= verts % 3; // TRIANGLES: whole primitives only
-        int usable = verts * VERTEX_FLOATS;
-        if (usable < 3 * VERTEX_FLOATS) return;
-        int kept = cullTransparent(data, usable, tex, 3);
-        if (kept >= 0) { data = cullScratch; usable = kept; }
-        if (usable == 0) return;
-        int offset = stash(data, usable);
+        int offset = cullAndStash(data, verts * VERTEX_FLOATS, tex, 3);
         if (offset < 0) return;
-        addModelOutline(offset, usable, tex, modelView, color, key, category, true);
+        addModelOutline(offset, stashedLen, tex, modelView, color, key, category, true);
+    }
+
+    // What cullAndStash kept, in floats. Render thread only.
+    private static int stashedLen;
+
+    // data's primitives that can reach the mask (cullTransparent), copied into the arena. Returns where they start
+    // there, with their length in stashedLen, or -1 when nothing is left to draw.
+    private static int cullAndStash(float[] data, int len, @Nullable ResourceLocation tex, int vertsPerPrim) {
+        if (len < vertsPerPrim * VERTEX_FLOATS || tex == null) return -1;
+        int kept = cullTransparent(data, len, tex, vertsPerPrim);
+        if (kept >= 0) { data = cullScratch; len = kept; }
+        if (len == 0) return -1;
+        stashedLen = len;
+        return stash(data, len);
     }
 
     public static void beginFrame() {
@@ -665,9 +666,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     // Per texture; empty for one with no image to read (dynamic, an atlas, a texture composed at run time), whose
     // primitives are all kept. Cleared on resource reload (release), bounded for mods that make textures as they go.
+    private static final int ALPHA_TABLE_CAP = 128;
     private static final Map<ResourceLocation, Optional<AlphaTable>> ALPHA_TABLES = new LinkedHashMap<>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<ResourceLocation, Optional<AlphaTable>> e) {
-            return size() > 128;
+            return size() > ALPHA_TABLE_CAP;
         }
     };
 

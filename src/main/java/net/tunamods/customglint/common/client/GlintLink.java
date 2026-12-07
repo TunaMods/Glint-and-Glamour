@@ -5,6 +5,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 
+import javax.annotation.Nullable;
+
 /**
  * One link of CustomGlintRenderer.combine's chain. Vanilla's two-way consumer for vertex calls, so Embeddium still
  * treats the chain as a fast writer. putBulkData goes per end instead of through vanilla's allocating default: a
@@ -36,17 +38,29 @@ final class GlintLink extends VertexMultiConsumer.Double {
         if (depth++ == 0) floats = GlintQuads.transform(pose, quad);
     }
 
+    // True when the end was written here: a glint end takes the transformed quad, a plain BufferBuilder without
+    // Embeddium takes writeBase. False leaves it to the overload this link was called with.
+    private static boolean wrote(VertexConsumer end, boolean glintEnd, PoseStack.Pose pose, BakedQuad quad,
+                                 @Nullable float[] brightness, float r, float g, float b, float a,
+                                 @Nullable int[] lights, int light, int overlay, boolean mulColor) {
+        if (glintEnd) {
+            GlintQuads.write(end, floats, light);
+            return true;
+        }
+        if (!GlintQuads.canWriteBase(end)) return false;
+        GlintQuads.writeBase(end, pose, quad, brightness, r, g, b, a, lights, light, overlay, mulColor);
+        return true;
+    }
+
     @Override
     public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, int light, int overlay) {
         boolean glint = anyGlint();
         try {
             if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, null, r, g, b, 1.0f, null, light, overlay, false);
-            else first.putBulkData(pose, quad, r, g, b, light, overlay);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, null, r, g, b, 1.0f, null, light, overlay, false);
-            else second.putBulkData(pose, quad, r, g, b, light, overlay);
+            if (!wrote(first, firstGlint, pose, quad, null, r, g, b, 1.0f, null, light, overlay, false))
+                first.putBulkData(pose, quad, r, g, b, light, overlay);
+            if (!wrote(second, secondGlint, pose, quad, null, r, g, b, 1.0f, null, light, overlay, false))
+                second.putBulkData(pose, quad, r, g, b, light, overlay);
         } finally {
             if (glint) depth--;
         }
@@ -58,12 +72,10 @@ final class GlintLink extends VertexMultiConsumer.Double {
         boolean glint = anyGlint();
         try {
             if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor);
-            else first.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor);
-            else second.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
+            if (!wrote(first, firstGlint, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor))
+                first.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
+            if (!wrote(second, secondGlint, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor))
+                second.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
         } finally {
             if (glint) depth--;
         }
@@ -76,12 +88,10 @@ final class GlintLink extends VertexMultiConsumer.Double {
         int light = lights.length > 0 ? lights[0] : 0;
         try {
             if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, brightness, r, g, b, 1.0f, lights, light, overlay, mulColor);
-            else first.putBulkData(pose, quad, brightness, r, g, b, lights, overlay, mulColor);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, brightness, r, g, b, 1.0f, lights, light, overlay, mulColor);
-            else second.putBulkData(pose, quad, brightness, r, g, b, lights, overlay, mulColor);
+            if (!wrote(first, firstGlint, pose, quad, brightness, r, g, b, 1.0f, lights, light, overlay, mulColor))
+                first.putBulkData(pose, quad, brightness, r, g, b, lights, overlay, mulColor);
+            if (!wrote(second, secondGlint, pose, quad, brightness, r, g, b, 1.0f, lights, light, overlay, mulColor))
+                second.putBulkData(pose, quad, brightness, r, g, b, lights, overlay, mulColor);
         } finally {
             if (glint) depth--;
         }
@@ -94,12 +104,10 @@ final class GlintLink extends VertexMultiConsumer.Double {
         int light = lights.length > 0 ? lights[0] : 0;
         try {
             if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, brightness, r, g, b, a, lights, light, overlay, mulColor);
-            else first.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, mulColor);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, brightness, r, g, b, a, lights, light, overlay, mulColor);
-            else second.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, mulColor);
+            if (!wrote(first, firstGlint, pose, quad, brightness, r, g, b, a, lights, light, overlay, mulColor))
+                first.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, mulColor);
+            if (!wrote(second, secondGlint, pose, quad, brightness, r, g, b, a, lights, light, overlay, mulColor))
+                second.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, mulColor);
         } finally {
             if (glint) depth--;
         }
