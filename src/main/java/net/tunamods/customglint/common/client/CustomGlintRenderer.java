@@ -123,8 +123,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 LOGGER.warn("[{}/CustomGlint] additional reload cleanup threw", MOD_ID, t);
             }
         }
-        for (Map<?, GlintRT> cache : List.of(BY_GLINT_ITEM, BY_ARMOR_GLINT, BY_HORSE_ARMOR_GLINT, BY_MOUNT_ARMOR_GLINT,
-                BY_TRIM_GLINT, BY_ITEM_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY)) {
+        for (Map<?, GlintRT> cache : glintCaches()) {
             for (GlintRT g : cache.values()) evictRt(g.rt);
             cache.clear();
         }
@@ -821,11 +820,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
+    // Every RenderType cache, for the reload and the trim: one missing from either keeps its native builders.
+    private static List<Map<?, GlintRT>> glintCaches() {
+        return List.of(BY_GLINT_ITEM, BY_ITEM_TRIM_GLINT, BY_ARMOR_GLINT, BY_HORSE_ARMOR_GLINT, BY_MOUNT_ARMOR_GLINT,
+                BY_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY);
+    }
+
     private static void trimGlintCaches() {
-        for (Map<?, GlintRT> cache : List.of(BY_GLINT_ITEM, BY_ITEM_TRIM_GLINT, BY_ARMOR_GLINT, BY_HORSE_ARMOR_GLINT,
-                BY_MOUNT_ARMOR_GLINT, BY_TRIM_GLINT, BY_CHROMATIC, BY_CHROMATIC_OVERLAY, BY_GLINT_OVERLAY)) {
-            ((GlintCache<?>) cache).trim();
-        }
+        for (Map<?, GlintRT> cache : glintCaches()) ((GlintCache<?>) cache).trim();
     }
 
     private static final Map<GlintKey, GlintRT> BY_GLINT_ITEM         = new GlintCache<>();
@@ -1673,7 +1675,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final Cleaner ADOPTED_CLEANER = Cleaner.create();
     // every type this mod made a fixed buffer for and has not evicted
     private static final Map<RenderType, Live> OWN = new IdentityHashMap<>();
-
 
     public static void adopt(MultiBufferSource src, RenderType rt) {
         if (!(src instanceof MultiBufferSource.BufferSource source)) return;

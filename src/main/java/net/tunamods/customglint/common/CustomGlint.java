@@ -433,6 +433,7 @@ public final class CustomGlint {
     /** Sets the glint component, or removes it when the result is empty, so a cleared item carries no
      *  component at all (matching the old "remove the tag" behaviour and keeping stacks value-equal). */
     private static void setState(ItemStack stack, GlintState state) {
+        if (stack.isEmpty()) return; // ItemStack.EMPTY is shared, and set() has no guard of its own
         GlintProfiler.count(GlintProfiler.Stat.WRITE);
         if (state.isEmpty()) stack.remove(CustomGlintComponents.GLINT.get());
         else stack.set(CustomGlintComponents.GLINT.get(), state);
@@ -488,6 +489,7 @@ public final class CustomGlint {
     }
     public static void writeTrim(ItemStack stack, Layer[] layers) {
         if (layers == null || layers.length == 0) { removeTrim(stack); return; }
+        if (stack.isEmpty()) return; // as in setState
         Data old = readTrim(stack);
         layers = carryChromaticSeeds(layers, old == null ? null : new GlintState(old, false, EMPTY_COLORS, 1.0f, true));
         GlintProfiler.count(GlintProfiler.Stat.WRITE);
