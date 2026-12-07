@@ -81,7 +81,22 @@ public interface UranusArmorRendererMixin {
         if (glint != null) {
             CustomGlint.Layer[] layers = glint.layers();
             List<VertexConsumer> list = new ArrayList<>();
+            boolean pack = CustomGlintRenderer.irisOverridesShaders();
             for (int li = 0; li < layers.length; li++) {
+                // Chromatic has no PNG, so forArmorGlint returns null for it: in-phase off a pack, captured for the
+                // post-pack overlay under one, as HumanoidArmorLayerMixin does for vanilla armor.
+                if (CustomGlint.isChromatic(layers[li])) {
+                    if (pack) {
+                        ResourceLocation ctex = cg_uranusArmorTexture(stack, slot == EquipmentSlot.LEGS);
+                        if (ctex != null) {
+                            EntityGlintRender.captureChromaticModel(entity, armorModel, ctex, pose, light, glint, li);
+                        }
+                    } else {
+                        RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, li);
+                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
+                    }
+                    continue;
+                }
                 CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, li,
                         (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
             }
