@@ -622,7 +622,7 @@ public class GlintEditorScreen extends Screen {
         // Name text field. Re-seed the value from trimName before wiring the responder, so an init() re-run
         // (resize, or the rebuildWidgets that follows loading an import) keeps the name instead of blanking it.
         trimNameBox = addRenderableWidget(new EditBox(font, px + 100, py + 254, 90, 12, Component.translatable("screen.customglint.glint_editor.trim_name")));
-        trimNameBox.setMaxLength(32);
+        trimNameBox.setMaxLength(GlintApplyPacket.MAX_NAME_LENGTH);
         trimNameBox.setValue(trimName);
         trimNameBox.setResponder(s -> trimName = s);
         trimNameBox.setVisible(!trimName.isEmpty());

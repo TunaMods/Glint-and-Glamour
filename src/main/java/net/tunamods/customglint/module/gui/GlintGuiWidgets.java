@@ -28,6 +28,11 @@ final class GlintGuiWidgets {
         return Math.min(CustomGlint.STEP_MAX, Math.round(nv * 100f) / 100f);
     }
 
+    static float stepDown(float v) {
+        float nv = v <= 1.0f ? v - 0.10f : v - 0.5f;
+        return Math.max(CustomGlint.STEP_MIN, Math.round(nv * 100f) / 100f);
+    }
+
     static Supplier<String> fixed(String key) {
         String s = Component.translatable(key).getString();
         return () -> s;
@@ -51,11 +56,6 @@ final class GlintGuiWidgets {
                 return value;
             }
         };
-    }
-
-    static float stepDown(float v) {
-        float nv = v <= 1.0f ? v - 0.10f : v - 0.5f;
-        return Math.max(CustomGlint.STEP_MIN, Math.round(nv * 100f) / 100f);
     }
 
     static String fmtVal(float v) {
