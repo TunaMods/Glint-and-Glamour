@@ -66,10 +66,10 @@ public record GlintPrintPacket(String design, float speed, float scale, int opac
         // layers at 8); per-shard length is capped to block a crafted multi-million-int allocation.
         int sent = buf.readVarInt();
         if (sent < 0 || sent > GlintApplyPacket.MAX_WIRE_COUNT) throw new DecoderException("Bad shard count: " + sent);
-        int keep = Math.max(0, Math.min(sent, 8));
+        int keep = Math.min(sent, CustomGlint.MAX_LAYERS);
         int[][] shards = new int[keep][];
         for (int i = 0; i < sent; i++) {
-            int[] shard = readCappedVarIntArray(buf, 8);
+            int[] shard = readCappedVarIntArray(buf, CustomGlint.MAX_COLORS_PER_LAYER);
             if (i < keep) shards[i] = shard;
         }
         return shards;
