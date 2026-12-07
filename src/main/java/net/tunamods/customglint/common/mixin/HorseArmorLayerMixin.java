@@ -16,6 +16,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.SodiumBridge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -44,14 +45,6 @@ public class HorseArmorLayerMixin {
     )
     private MultiBufferSource cg_unwrapBuf(MultiBufferSource original) {
         return EntityGlintRender.unwrap(original);
-    }
-
-    // Is Sodium's entity render path on the classpath this run? Gates the per-buffer glint draw below.
-    private static final boolean SODIUM_PRESENT = cg_classPresent("net.caffeinemc.mods.sodium.client.render.immediate.model.EntityRenderer");
-
-    private static boolean cg_classPresent(String fqn) {
-        try { Class.forName(fqn, false, HorseArmorLayerMixin.class.getClassLoader()); return true; }
-        catch (Throwable t) { return false; }
     }
 
     @WrapOperation(
@@ -161,7 +154,7 @@ public class HorseArmorLayerMixin {
             // every glint layer back on the same renderCuboid path as the armor, exactly as when Sodium is absent
             // and both sides share the vanilla path. This is a per-buffer model walk (N walks for N layer buffers)
             // and is gated on Sodium so the vanilla path keeps the single combined-consumer draw.
-            if (SODIUM_PRESENT) {
+            if (SodiumBridge.RENDERS_ENTITIES) {
                 CustomGlintRenderer.prune(list);
                 for (int i = 0; i < list.size(); i++) {
                     model.renderToBuffer(poseStack, list.get(i), packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
