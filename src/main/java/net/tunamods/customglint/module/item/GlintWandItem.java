@@ -20,9 +20,7 @@ public class GlintWandItem extends Item {
         super(props);
     }
 
-    /** True if the player holds the wand in either hand. The wand is creative/command-only, so this is the
-     *  server-side gate for the wand-driven shared-blueprint edits: a crafted packet from a wandless client
-     *  is rejected rather than trusted. */
+    // The wand is creative and command only, so this is the server's gate on the wand's shared-blueprint edits.
     public static boolean isHeldBy(Player player) {
         return player.getMainHandItem().is(ModItems.GLINT_WAND.get())
                 || player.getOffhandItem().is(ModItems.GLINT_WAND.get());
@@ -46,7 +44,7 @@ public class GlintWandItem extends Item {
         CustomGlint.GlintState glint = CustomGlint.readState(wand);
         if (glint.isEmpty()) {
             if (player instanceof ServerPlayer sp)
-                sp.sendSystemMessage(Component.literal("Wand has no glint to apply"), true);
+                sp.sendSystemMessage(Component.translatable("item.customglint.glint_wand.no_glint"), true);
             return InteractionResult.FAIL;
         }
 
