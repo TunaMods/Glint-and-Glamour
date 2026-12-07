@@ -150,7 +150,7 @@ public class HumanoidArmorLayerMixin {
         if (glowing) {
             ResourceLocation tex = null;
             try {
-                tex = ((HumanoidArmorLayer<?, ?, ?>) layer).getArmorResource(entity, stack, slot, null);
+                tex = layer.getArmorResource(entity, stack, slot, null);
             } catch (Throwable ignored) {
                 // A non-standard layer or a renamed Forge hook skips the glow outline rather than crash.
             }

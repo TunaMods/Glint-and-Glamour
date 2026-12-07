@@ -127,7 +127,7 @@ public final class GlintQuads {
     private static final int TEX_STRIDE = 20;
 
     // The scratch staged as POSITION_TEX vertices, kept for the generation it was built from: every glint end of one
-    // quad (a GlintLink chain, writeGlintQuads' layers) takes the same bytes, so it is built once and pushed to each.
+    // quad (a GlintLink chain, cg_drawGlintUnderPack's layers) takes the same bytes, so it is built once and pushed to each.
     // Built per end before, which on 1.21.1's MekaSuits (2-3 glint layers a piece) put the staging loop in 13 of 33
     // render-thread CPU samples. Embeddium's BufferBuilder push only reads the source (copyMemory or copySlow into its
     // own buffer), so one block serves every end. Native memory of its own, grown and never freed (as the scratch

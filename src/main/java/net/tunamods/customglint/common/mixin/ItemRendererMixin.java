@@ -403,5 +403,4 @@ public class ItemRendererMixin {
         GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, started);
         return combined;
     }
-
 }

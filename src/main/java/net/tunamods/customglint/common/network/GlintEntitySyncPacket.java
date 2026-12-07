@@ -33,5 +33,4 @@ public class GlintEntitySyncPacket {
         ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> EntityGlintClientInit.applySync(pkt.entityId, pkt.glintTag)));
         ctx.get().setPacketHandled(true);
     }
-
 }

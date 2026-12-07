@@ -25,6 +25,8 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.CustomGlint.Data;
+import net.tunamods.customglint.common.CustomGlint.Layer;
 import net.tunamods.customglint.common.GlintProfiler;
 import org.joml.Matrix4f;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -61,9 +63,6 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
-
-import net.tunamods.customglint.common.CustomGlint.Data;
-import net.tunamods.customglint.common.CustomGlint.Layer;
 
 /**
  * Client-only, split from {@link CustomGlint} so the data API loads on a dedicated server. Reflective handles and
@@ -246,17 +245,17 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return (float) Math.pow(dim, 1.0 / PHOTON_GLINT_GAMMA);
     }
 
-    private static volatile String PACK_GAMMA_LAST_NAME = null;
-    private static volatile boolean PACK_GAMMA_LAST_RESULT = false;
+    private static volatile String gammaPackName;
+    private static volatile boolean gammaPackVerdict;
 
     private static boolean packAppliesGlintGamma() {
         String name = currentPackName();
         if (name == null) return false;
-        if (!name.equals(PACK_GAMMA_LAST_NAME)) {
-            PACK_GAMMA_LAST_NAME = name;
-            PACK_GAMMA_LAST_RESULT = name.toLowerCase(Locale.ROOT).contains("photon");
+        if (!name.equals(gammaPackName)) {
+            gammaPackName = name;
+            gammaPackVerdict = name.toLowerCase(Locale.ROOT).contains("photon");
         }
-        return PACK_GAMMA_LAST_RESULT;
+        return gammaPackVerdict;
     }
 
     private static final Map<ResourceLocation, Gray> grayPixels = new HashMap<>();
@@ -595,12 +594,6 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // Render thread only, like every glint walk
     private static final GlintKey LOOKUP_KEY = new GlintKey();
 
-    private static final Map<GlintKey, GlintRT> BY_GLINT              = boundedGlintCache();
-    private static final Map<GlintKey, GlintRT> BY_ARMOR_GLINT        = boundedGlintCache();
-    private static final Map<GlintKey, GlintRT> BY_HORSE_ARMOR_GLINT  = boundedGlintCache();
-    private static final Map<GlintKey, GlintRT> BY_MOUNT_ARMOR_GLINT  = boundedGlintCache();
-    private static final Map<ResourceLocation, RenderType> BY_MOUNT_ARMOR_MASK = boundedTypeCache(CustomGlintRenderer.GLINT_CACHE_CAP);
-
     // Capped because every distinct palette (varied mobs, /glint entity spam) would otherwise keep a RenderType and
     // a native BufferBuilder for the whole session. Access-ordered LRU; eviction recycles the builder.
     //
@@ -608,6 +601,13 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // flush, and recycling drops them. Nor one the last frame drew, or a cache past its cap rebuilds its whole
     // working set every frame (see usedRecently). The cache grows to that working set instead.
     private static final int GLINT_CACHE_CAP = 256;
+
+    private static final Map<GlintKey, GlintRT> BY_GLINT              = boundedGlintCache();
+    private static final Map<GlintKey, GlintRT> BY_ARMOR_GLINT        = boundedGlintCache();
+    private static final Map<GlintKey, GlintRT> BY_HORSE_ARMOR_GLINT  = boundedGlintCache();
+    private static final Map<GlintKey, GlintRT> BY_MOUNT_ARMOR_GLINT  = boundedGlintCache();
+    private static final Map<ResourceLocation, RenderType> BY_MOUNT_ARMOR_MASK = boundedTypeCache(GLINT_CACHE_CAP);
+
     public static <K> Map<K, GlintRT> boundedGlintCache() {
         return new LinkedHashMap<>(16, 0.75f, true) {
             @Override protected boolean removeEldestEntry(Map.Entry<K, GlintRT> eldest) {
@@ -1564,6 +1564,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     //
     // Note lastApplied is static and not GL state, so a GL probe in a RenderType shard reads perfectly correct
     // blend right up to the broken draw. Do not go looking for this class of bug there.
+
     // noise UV scale for armor, elytra, horse armor and entity bodies
     private static final float CHROMATIC_MODEL_UV_SCALE = 8.0f;
 
@@ -1998,22 +1999,19 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // Outline slots (nextStencilSlot, 1..255) can set 0x80 too, so the mask clears that bit across
     // the framebuffer at setup and reads and writes only it.
     public static RenderType forMountArmorStencilMask(ResourceLocation tex) {
-        RenderType cached = BY_MOUNT_ARMOR_MASK.computeIfAbsent(tex, t -> {
-            RenderType rt = RenderType.create(
-                    MOD_ID + ":mount_armor_mask|" + t.toString().hashCode(),
-                    DefaultVertexFormat.NEW_ENTITY,
-                    VertexFormat.Mode.QUADS,
-                    256, false, false,
-                    RenderType.CompositeState.builder()
-                            .setShaderState(RENDERTYPE_ENTITY_CUTOUT_NO_CULL_SHADER)
-                            .setTextureState(new TextureStateShard(t, false, false))
-                            .setCullState(NO_CULL)
-                            .setDepthTestState(LEQUAL_DEPTH_TEST)
-                            .setWriteMaskState(NO_WRITE)
-                            .setLayeringState(MOUNT_ARMOR_MASK_LAYERING)
-                            .createCompositeState(false));
-            return rt;
-        });
+        RenderType cached = BY_MOUNT_ARMOR_MASK.computeIfAbsent(tex, t -> RenderType.create(
+                MOD_ID + ":mount_armor_mask|" + t.toString().hashCode(),
+                DefaultVertexFormat.NEW_ENTITY,
+                VertexFormat.Mode.QUADS,
+                256, false, false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RENDERTYPE_ENTITY_CUTOUT_NO_CULL_SHADER)
+                        .setTextureState(new TextureStateShard(t, false, false))
+                        .setCullState(NO_CULL)
+                        .setDepthTestState(LEQUAL_DEPTH_TEST)
+                        .setWriteMaskState(NO_WRITE)
+                        .setLayeringState(MOUNT_ARMOR_MASK_LAYERING)
+                        .createCompositeState(false)));
         registerFixedBuffer(cached);
         return cached;
     }
@@ -2087,10 +2085,9 @@ public final class CustomGlintRenderer extends RenderStateShard {
         float scaleU = isItem ? (8.0f * atlas.width / 1024.0f) : 1.0f;
         float scaleV = isItem ? (8.0f * atlas.height / 512.0f) : 1.0f;
         int phase = Math.max(ci, 0);
-        GlintRT g = buildGlintRT(MOD_ID + ":custom_glint|" + key.hashCode(), key, layer, ci, VertexFormat.Mode.QUADS,
+        return buildGlintRT(MOD_ID + ":custom_glint|" + key.hashCode(), key, layer, ci, VertexFormat.Mode.QUADS,
                 NO_CULL, EQUAL_DEPTH_TEST, NO_LAYERING, MOD_ID + ":custom_glint_texturing",
                 () -> setItemScrollMatrix(layer, phase, scaleU, scaleV));
-        return g;
     }
 
     public static int computeAnimatedColor(Data glint, int layerIdx) {
@@ -2277,5 +2274,4 @@ public final class CustomGlintRenderer extends RenderStateShard {
         GlintProfiler.count(GlintProfiler.Stat.IRIS_CALL);
         return IrisBridge.shouldOverrideShaders();
     }
-
 }

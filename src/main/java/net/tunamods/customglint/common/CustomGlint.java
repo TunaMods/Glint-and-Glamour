@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common;
 
+import com.google.common.collect.MapMaker;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -12,7 +13,6 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
-import com.google.common.collect.MapMaker;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
