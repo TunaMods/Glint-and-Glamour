@@ -607,9 +607,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
      *  vert) so a deferred draw never gets a partial primitive. 0 when fewer than one whole primitive was captured. */
     private static int wholePrimitives(int len, boolean triangles) {
         int vertsPerPrim = triangles ? 3 : 4;
-        int verts = len / 5;
+        int verts = len / VERTEX_FLOATS;
         verts -= verts % vertsPerPrim;
-        return verts < vertsPerPrim ? 0 : verts * 5;
+        return verts < vertsPerPrim ? 0 : verts * VERTEX_FLOATS;
     }
 
     // Every queued job keeps a copy of its vertices (the caller reuses its buffer at once), and a glowing figure is
@@ -676,9 +676,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     // Per texture; empty for one with no image to read (dynamic, an atlas, a texture composed at run time), whose
     // primitives are all kept. Cleared on resource reload (release), bounded for mods that make textures as they go.
+    private static final int ALPHA_TABLE_CAP = 128;
     private static final Map<ResourceLocation, Optional<AlphaTable>> ALPHA_TABLES = new LinkedHashMap<>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<ResourceLocation, Optional<AlphaTable>> e) {
-            return size() > 128;
+            return size() > ALPHA_TABLE_CAP;
         }
     };
 
@@ -1599,7 +1600,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     // [x,y,z,u,v] vertices into a NEW_ENTITY consumer, white, with no overlay or light (no shader here reads them).
     private static void replay(VertexConsumer vc, float[] d, int len) {
-        for (int i = 0; i + 4 < len; i += 5) {
+        for (int i = 0; i + VERTEX_FLOATS <= len; i += VERTEX_FLOATS) {
             vc.addVertex(d[i], d[i + 1], d[i + 2], 0xFFFFFFFF, d[i + 3], d[i + 4], 0, 0, 0.0f, 1.0f, 0.0f);
         }
     }

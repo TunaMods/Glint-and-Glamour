@@ -6,6 +6,8 @@ import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.neoforged.neoforge.client.extensions.IVertexConsumerExtension;
 
+import javax.annotation.Nullable;
+
 /**
  * One link of CustomGlintRenderer.combine's chain. Vanilla's two-way consumer for vertex calls, so Sodium still
  * treats the chain as a bulk writer when every end is one. putBulkData goes per end instead of through the interface
@@ -36,9 +38,7 @@ final class GlintLink extends VertexMultiConsumer.Double {
                 && this.secondGlint == secondGlint;
     }
 
-    private boolean anyGlint() {
-        return firstGlint || secondGlint;
-    }
+    private static final int PLAIN = 0, NEOFORGE = 1, ARRAYS = 2;
 
     private static void enter(PoseStack.Pose pose, BakedQuad quad) {
         if (depth++ == 0) floats = GlintQuads.transform(pose, quad);
@@ -47,36 +47,43 @@ final class GlintLink extends VertexMultiConsumer.Double {
     @Override
     public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light,
                             int overlay) {
-        boolean glint = anyGlint();
-        try {
-            if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, null, r, g, b, a, null, light, overlay, false);
-            else put(first, pose, quad, r, g, b, a, light, overlay);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, null, r, g, b, a, null, light, overlay, false);
-            else put(second, pose, quad, r, g, b, a, light, overlay);
-        } finally {
-            if (glint) depth--;
-        }
+        both(PLAIN, pose, quad, null, r, g, b, a, null, light, overlay, false);
     }
 
     // NeoForge's overload, the one ItemRenderer.renderQuadList calls
     @Override
     public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light,
                             int overlay, boolean readExistingColor) {
-        boolean glint = anyGlint();
+        both(NEOFORGE, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor);
+    }
+
+    @Override
+    public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float r, float g, float b,
+                            float a, int[] lights, int overlay, boolean readAlpha) {
+        both(ARRAYS, pose, quad, brightness, r, g, b, a, lights, lights.length > 0 ? lights[0] : 0, overlay, readAlpha);
+    }
+
+    private void both(int form, PoseStack.Pose pose, BakedQuad quad, @Nullable float[] brightness, float r, float g,
+                      float b, float a, @Nullable int[] lights, int light, int overlay, boolean readColor) {
+        boolean glint = firstGlint || secondGlint;
         try {
             if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor);
-            else putBulk(first, pose, quad, r, g, b, a, light, overlay, readExistingColor);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, null, r, g, b, a, null, light, overlay, readExistingColor);
-            else putBulk(second, pose, quad, r, g, b, a, light, overlay, readExistingColor);
+            end(first, firstGlint, form, pose, quad, brightness, r, g, b, a, lights, light, overlay, readColor);
+            end(second, secondGlint, form, pose, quad, brightness, r, g, b, a, lights, light, overlay, readColor);
         } finally {
             if (glint) depth--;
         }
+    }
+
+    // An end that is neither a glint nor a plain builder gets the overload the link was called with (form).
+    private static void end(VertexConsumer end, boolean glintEnd, int form, PoseStack.Pose pose, BakedQuad quad,
+                            @Nullable float[] brightness, float r, float g, float b, float a, @Nullable int[] lights,
+                            int light, int overlay, boolean readColor) {
+        if (glintEnd) GlintQuads.write(end, floats, light);
+        else if (GlintQuads.canWriteBase(end)) GlintQuads.writeBase(end, pose, quad, brightness, r, g, b, a, lights, light, overlay, readColor);
+        else if (form == ARRAYS) put(end, pose, quad, brightness, r, g, b, a, lights, overlay, readColor);
+        else if (form == NEOFORGE) putBulk(end, pose, quad, r, g, b, a, light, overlay, readColor);
+        else put(end, pose, quad, r, g, b, a, light, overlay);
     }
 
     // NeoForge's overload is a default that makes a float[4] of ones and an int[4] of the light per quad and passes
@@ -119,24 +126,6 @@ final class GlintLink extends VertexMultiConsumer.Double {
                             float g, float b, float a, int[] lights, int overlay, boolean readAlpha) {
         if (SodiumBridge.encodes(end)) SodiumBridge.encode(end, pose, quad, brightness, r, g, b, a, lights, overlay, readAlpha);
         else end.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, readAlpha);
-    }
-
-    @Override
-    public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float r, float g, float b,
-                            float a, int[] lights, int overlay, boolean readAlpha) {
-        boolean glint = anyGlint();
-        int light = lights.length > 0 ? lights[0] : 0;
-        try {
-            if (glint) enter(pose, quad);
-            if (firstGlint) GlintQuads.write(first, floats, light);
-            else if (GlintQuads.canWriteBase(first)) GlintQuads.writeBase(first, pose, quad, brightness, r, g, b, a, lights, light, overlay, readAlpha);
-            else put(first, pose, quad, brightness, r, g, b, a, lights, overlay, readAlpha);
-            if (secondGlint) GlintQuads.write(second, floats, light);
-            else if (GlintQuads.canWriteBase(second)) GlintQuads.writeBase(second, pose, quad, brightness, r, g, b, a, lights, light, overlay, readAlpha);
-            else put(second, pose, quad, brightness, r, g, b, a, lights, overlay, readAlpha);
-        } finally {
-            if (glint) depth--;
-        }
     }
 
     /**
