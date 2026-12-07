@@ -266,9 +266,8 @@ public final class GlintProfilerClient {
         if (flags.isEmpty()) out.add("none");
         else out.addAll(flags);
 
-        Path dir = FMLPaths.CONFIGDIR.get().resolve("glint-and-glamour").resolve("profile");
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path file = dir.resolve("profile-" + kind + "-" + stamp + ".txt");
+        Path dir = profileDir();
+        Path file = dir.resolve("profile-" + kind + "-" + stamp() + ".txt");
         try {
             Files.createDirectories(dir);
             Files.write(file, out, StandardCharsets.UTF_8);
@@ -283,6 +282,14 @@ public final class GlintProfilerClient {
                         .withUnderlined(true)
                         .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, file.toString())))));
         say(flags.isEmpty() ? "No flags raised." : flags.size() + " flag(s) raised, listed at the end of the report.");
+    }
+
+    static Path profileDir() {
+        return FMLPaths.CONFIGDIR.get().resolve("glint-and-glamour").resolve("profile");
+    }
+
+    static String stamp() {
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
     }
 
     private static void header(List<String> out, String kind) {

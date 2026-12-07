@@ -25,8 +25,7 @@ final class GlintProfilerJfr {
     private static final String EXECUTION_PERIOD = "1 ms";
 
     static Path newRunDir() {
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        return FMLPaths.CONFIGDIR.get().resolve("glint-and-glamour").resolve("profile").resolve("jfr-" + stamp);
+        return GlintProfilerClient.profileDir().resolve("jfr-" + GlintProfilerClient.stamp());
     }
 
     @Nullable
