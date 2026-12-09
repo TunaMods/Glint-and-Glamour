@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.joml.Matrix4fStack;
@@ -50,8 +51,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LevelRenderer.class)
 public class LevelRendererMixin {
 
+    @Inject(method = "render", at = @At("HEAD"), require = 0)
+    private void cg_profileLevelStart(CallbackInfo ci) {
+        GlintProfiler.enter(GlintProfiler.Stat.LEVEL_RENDER);
+    }
+
     @Inject(method = "render", at = @At("TAIL"), require = 0)
-    private void customglint$drainGlowAfterIris(GraphicsResourceAllocator resourceAllocator,
+    private void cg_drainGlowAfterIris(GraphicsResourceAllocator resourceAllocator,
             DeltaTracker deltaTracker, boolean renderOutline, CameraRenderState cameraState,
             Matrix4fc modelViewMatrix, GpuBufferSlice terrainFog, Vector4f fogColor,
             boolean shouldRenderSky, CallbackInfo ci) {
@@ -71,5 +77,6 @@ public class LevelRendererMixin {
                 mvStack.popMatrix();
             }
         }
+        GlintProfiler.exit(GlintProfiler.Stat.LEVEL_RENDER);
     }
 }

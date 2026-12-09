@@ -5,10 +5,12 @@
   "compatibilityLevel": "JAVA_25",
   "refmap": "custom_glint.mixins.refmap.json",
   "mixins": [
+    "CraftingMenuMixin",
     "SmithingTrimRecipeMixin"
   ],
   "client": [
     "CuboidItemModelWrapperMixin",
+    "DynamicUniformsMixin",
     "EntityRendererMixin",
     "EquipmentLayerRendererMixin",
     "GameRendererMixin",
@@ -21,6 +23,9 @@
     "LevelRendererMixin",
     "LivingEntityRendererMixin",
     "ModelFeatureRendererMixin",
+    "PictureInPictureRendererMixin",
+    "RenderTypeFeatureRendererGroupMixin",
+    "RenderTypeFeatureRendererMixin",
     "SpecialModelWrapperMixin",
     "SubmitNodeCollectionMixin"
   ],

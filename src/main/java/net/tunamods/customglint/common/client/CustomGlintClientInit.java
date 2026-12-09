@@ -40,6 +40,7 @@ public final class CustomGlintClientInit {
                 (IConfigScreenFactory) (container, parent) -> new ConfigurationScreen(container, parent));
 
         modEventBus.addListener(CustomGlintClientInit::onRegisterClientReloadListeners);
+        GlintProfilerClient.init();
 
         // The glow-outline composite pipelines are used via RenderPass.setPipeline directly (not through a
         // RenderType), so their shaders only get compiled if they're registered here. The silhouette pipeline
@@ -49,6 +50,8 @@ public final class CustomGlintClientInit {
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ID_PIPES[s]);
                 event.registerPipeline(GlintPipelines.GLOW_ROW_SCAN_PIPES[s]);
                 event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROW_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_SINGLE_PIPES[s]);
+                event.registerPipeline(GlintPipelines.GLOW_COMPOSITE_ROW_SINGLE_PIPES[s]);
             }
             event.registerPipeline(GlintPipelines.GLOW_UPSCALE_PIPE);
             event.registerPipeline(GlintPipelines.CHROMATIC_COMPOSITE_PIPE);
@@ -68,10 +71,6 @@ public final class CustomGlintClientInit {
         // Per-frame setup. RenderFrameEvent.Pre fires once per rendered frame regardless of shader pack
         // or batched-render plumbing.
         NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre event) -> {
-            // Opt-in GL debug probe (-Dcustomglint.gldebug=true). No-ops otherwise. Installs a synchronous
-            // debug callback that logs a stack trace for the first occurrence of each high-severity GL error
-            // (e.g. the "No active program" spam under Iris), naming the exact offending draw.
-            GlDebugProbe.install();
             // Register our glint pipeline with Iris (soft/reflective, no-op without Iris) so an active
             // pack runs it through the right program instead of drawing white. Self-guards after it lands;
             // done here (not FMLClientSetupEvent) because IrisApi's singleton isn't ready that early.
@@ -83,6 +82,7 @@ public final class CustomGlintClientInit {
             CustomGlintRenderer.endFrameBatches();
             // Start the frame the RenderType caches use to keep everything drawn this frame.
             CustomGlintRenderer.beginGlintFrame();
+            GlintGpuTimer.poll();
             // Clear the item-render bridge thread-locals. A frame whose render threw skips the RETURN
             // injects that normally clear them, so reset here to keep stale glint/glow state from leaking
             // into the next frame.

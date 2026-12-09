@@ -2,7 +2,7 @@ package net.tunamods.customglint.common.client;
 
 import net.tunamods.customglint.common.CustomGlint;
 
-import java.util.ArrayDeque;
+import java.util.Arrays;
 
 /**
  * Thread-locals carrying the item-submit context. {@link #SUBMIT_GLINT} is set during
@@ -15,34 +15,49 @@ import java.util.ArrayDeque;
 public final class GlintCarrier {
     public static final ThreadLocal<CustomGlint.Data> SUBMIT_GLINT = new ThreadLocal<>();
 
-    /**
-     * Item glow state published during {@code ItemStackRenderState.submit(...)} so each
-     * {@code ItemFeatureRenderer.Submit} node captures it for the deferred glow-outline draw. Glow is independent of
-     * the glint, so it rides the carrier separately (see {@link CgGlintHolder}). No DRAW-side thread
-     * local is needed: the item draw ({@code ItemFeatureRenderer.prepareSubmit}) reads the glow back
-     * straight off the {@code ItemFeatureRenderer.Submit} node, which is in scope there.
-     */
+    // Item glow state published during ItemStackRenderState.submit(...) so each
+    // ItemFeatureRenderer.Submit node captures it for the deferred glow-outline draw. Glow is independent of
+    // the glint, so it rides the carrier separately (see CgGlintHolder). No DRAW-side thread
+    // local is needed: the item draw (ItemFeatureRenderer.prepareSubmit) reads the glow back
+    // straight off the ItemFeatureRenderer.Submit node, which is in scope there.
     public static final ThreadLocal<Boolean> SUBMIT_GLOWING = new ThreadLocal<>();
     public static final ThreadLocal<int[]> SUBMIT_GLOW_COLORS = new ThreadLocal<>();
     public static final ThreadLocal<Float> SUBMIT_GLOW_SPEED = new ThreadLocal<>();
     public static final ThreadLocal<Boolean> SUBMIT_GLOW_INTERP = new ThreadLocal<>();
 
-    /**
-     * A fresh identity token per {@code ItemStackRenderState.submit} call, used as the outline GROUP key
-     * for special-renderer items (shield, trident): one such item submits several model/part nodes
-     * (base + patterns + foil), and keying them all by this token merges them into a single ring instead
-     * of compositing the same silhouette several times. Distinct items get distinct tokens → distinct
-     * rings. Read by {@code SubmitNodeCollectionMixin} during the special renderer's submit.
-     */
+    // A fresh identity token per ItemStackRenderState.submit call, used as the outline GROUP key
+    // for special-renderer items (shield, trident): one such item submits several model/part nodes
+    // (base + patterns + foil), and keying them all by this token merges them into a single ring instead
+    // of compositing the same silhouette several times. Distinct items get distinct tokens → distinct
+    // rings. Read by SubmitNodeCollectionMixin during the special renderer's submit.
     public static final ThreadLocal<Object> SUBMIT_TOKEN = new ThreadLocal<>();
 
-    /** Saved outer-submit context, so a nested {@code submit(...)} restores (not clears) the enclosing
-     *  item's glint/glow when it returns. */
-    private record SubmitFrame(CustomGlint.Data glint, Boolean glowing, int[] glowColors, Object token,
-                               Float glowSpeed, Boolean glowInterp) {}
-    private static final ThreadLocal<ArrayDeque<SubmitFrame>> SUBMIT_STACK = ThreadLocal.withInitial(ArrayDeque::new);
-    /** Stands in for "nothing was bound" at the outermost pop, so the restore path has no null branch. */
-    private static final SubmitFrame EMPTY_FRAME = new SubmitFrame(null, null, null, null, null, null);
+    // One enclosing item's submit context, saved while a nested submit(...) runs. Reused from item to item.
+    private static final class SubmitFrame {
+        CustomGlint.Data glint;
+        Boolean glowing;
+        int[] glowColors;
+        Object token;
+        Float glowSpeed;
+        Boolean glowInterp;
+    }
+
+    private static final class SubmitStack {
+        SubmitFrame[] frames = new SubmitFrame[4];
+        int depth;
+
+        SubmitFrame push() {
+            if (depth == frames.length) frames = Arrays.copyOf(frames, depth * 2);
+            SubmitFrame frame = frames[depth];
+            if (frame == null) frame = frames[depth] = new SubmitFrame();
+            depth++;
+            return frame;
+        }
+    }
+
+    private static final ThreadLocal<SubmitStack> SUBMIT_STACK = ThreadLocal.withInitial(SubmitStack::new);
+    // Nearly every item has no glow or the default speed, and Float.valueOf allocates.
+    private static final Float DEFAULT_GLOW_SPEED = 1.0f;
 
     private GlintCarrier() {}
 
@@ -55,46 +70,62 @@ public final class GlintCarrier {
      */
     public static void pushSubmit(CustomGlint.Data glint, boolean glowing, int[] glowColors, Object token,
             float glowSpeed, boolean glowInterp) {
-        SUBMIT_STACK.get().push(new SubmitFrame(SUBMIT_GLINT.get(), SUBMIT_GLOWING.get(), SUBMIT_GLOW_COLORS.get(),
-                SUBMIT_TOKEN.get(), SUBMIT_GLOW_SPEED.get(), SUBMIT_GLOW_INTERP.get()));
+        SubmitFrame saved = SUBMIT_STACK.get().push();
+        saved.glint = SUBMIT_GLINT.get();
+        saved.glowing = SUBMIT_GLOWING.get();
+        saved.glowColors = SUBMIT_GLOW_COLORS.get();
+        saved.token = SUBMIT_TOKEN.get();
+        saved.glowSpeed = SUBMIT_GLOW_SPEED.get();
+        saved.glowInterp = SUBMIT_GLOW_INTERP.get();
         SUBMIT_GLINT.set(glint);
         SUBMIT_GLOWING.set(glowing);
         SUBMIT_GLOW_COLORS.set(glowColors);
         SUBMIT_TOKEN.set(token);
-        SUBMIT_GLOW_SPEED.set(glowSpeed);
+        SUBMIT_GLOW_SPEED.set(glowSpeed == 1.0f ? DEFAULT_GLOW_SPEED : glowSpeed);
         SUBMIT_GLOW_INTERP.set(glowInterp);
     }
 
-    /** Restores the context saved by the matching {@link #pushSubmit}; clears to null at the outermost frame. */
     public static void popSubmit() {
-        ArrayDeque<SubmitFrame> stack = SUBMIT_STACK.get();
-        SubmitFrame prev = stack.isEmpty() ? EMPTY_FRAME : stack.pop();
-        setOrRemove(SUBMIT_GLINT, prev.glint());
-        setOrRemove(SUBMIT_GLOWING, prev.glowing());
-        setOrRemove(SUBMIT_GLOW_COLORS, prev.glowColors());
-        setOrRemove(SUBMIT_TOKEN, prev.token());
-        setOrRemove(SUBMIT_GLOW_SPEED, prev.glowSpeed());
-        setOrRemove(SUBMIT_GLOW_INTERP, prev.glowInterp());
+        SubmitStack stack = SUBMIT_STACK.get();
+        if (stack.depth == 0) {
+            clearSubmit();
+            return;
+        }
+        SubmitFrame prev = stack.frames[--stack.depth];
+        SUBMIT_GLINT.set(prev.glint);
+        SUBMIT_GLOWING.set(prev.glowing);
+        SUBMIT_GLOW_COLORS.set(prev.glowColors);
+        SUBMIT_TOKEN.set(prev.token);
+        SUBMIT_GLOW_SPEED.set(prev.glowSpeed);
+        SUBMIT_GLOW_INTERP.set(prev.glowInterp);
+        prev.glint = null;
+        prev.glowColors = null;
+        prev.token = null;
     }
 
-    /** Null means "was unbound", so the local is removed rather than set to a null value. */
-    private static <T> void setOrRemove(ThreadLocal<T> tl, T value) {
-        if (value == null) tl.remove(); else tl.set(value);
+    // Set to null, never remove(): a removed thread-local allocates a new map entry on its next get or set, and
+    // these are read and written per item (5% of what a frame of glinted items allocated, JFR, world_glint).
+    private static void clearSubmit() {
+        SUBMIT_GLINT.set(null);
+        SUBMIT_GLOWING.set(null);
+        SUBMIT_GLOW_COLORS.set(null);
+        SUBMIT_TOKEN.set(null);
+        SUBMIT_GLOW_SPEED.set(null);
+        SUBMIT_GLOW_INTERP.set(null);
     }
 
-    /**
-     * Per-frame reset. The HEAD injects that set these locals pair with RETURN injects that
-     * clear them, but a RETURN inject does not fire if the wrapped render method throws. A thrown frame
-     * would otherwise leave stale glint/glow state bound to the render thread and poison the next frame.
-     * Called once at frame start (see {@code CustomGlintClientInit}) so each frame starts clean.
-     */
+    // Per-frame reset. The HEAD injects that set these locals pair with RETURN injects that
+    // clear them, but a RETURN inject does not fire if the wrapped render method throws. A thrown frame
+    // would otherwise leave stale glint/glow state bound to the render thread and poison the next frame.
+    // Called once at frame start (see CustomGlintClientInit) so each frame starts clean.
     public static void resetSubmitState() {
-        SUBMIT_GLINT.remove();
-        SUBMIT_GLOWING.remove();
-        SUBMIT_GLOW_COLORS.remove();
-        SUBMIT_TOKEN.remove();
-        SUBMIT_GLOW_SPEED.remove();
-        SUBMIT_GLOW_INTERP.remove();
-        SUBMIT_STACK.get().clear();
+        clearSubmit();
+        SubmitStack stack = SUBMIT_STACK.get();
+        while (stack.depth > 0) {
+            SubmitFrame frame = stack.frames[--stack.depth];
+            frame.glint = null;
+            frame.glowColors = null;
+            frame.token = null;
+        }
     }
 }

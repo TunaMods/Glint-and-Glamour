@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CgGlintHolder;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
@@ -37,6 +38,7 @@ public abstract class ItemRendererMixin extends RenderTypeFeatureRenderer<ItemFe
 
     @Inject(method = "prepareSubmit", at = @At("HEAD"), cancellable = true, require = 0)
     private void cg_prepareSubmitHead(ItemFeatureRenderer.Submit submit, boolean foil, CallbackInfo ci) {
+        if (!foil && submit.outlineColor() == 0) GlintProfiler.count(GlintProfiler.Stat.ITEM_RENDER);
         CgGlintHolder holder = (CgGlintHolder) (Object) submit;
         if (foil) {
             CustomGlint.Data glint = holder.customglint$getGlint();
@@ -61,17 +63,21 @@ public abstract class ItemRendererMixin extends RenderTypeFeatureRenderer<ItemFe
         // GUI icons get their glow from the flat halo blit (GuiRendererMixin), not this 3D silhouette
         // composite, which drains at AfterWeather (a world phase) and would otherwise just queue
         // per-glowing-icon jobs every atlas bake that never draw correctly. Skip them.
-        boolean isGui = submit.displayContext() == ItemDisplayContext.GUI;
-        if (!isGui && (glowing || (glowColors != null && glowColors.length > 0))) {
-            // First-person hand items go to a separate queue drained only at the hand point (view-space
-            // pose; the world drain would project it against the world matrix and the ring would float
-            // off the item, most visible under Iris, which renders the hand inside the level framegraph).
-            // OR in the hand-render window flag: a special-model quad item (a Sophisticated Backpack) submits
-            // its base model with ItemDisplayContext.NONE, so the node's own context can't report first-person.
-            boolean heldFp = (submit.displayContext() != null && submit.displayContext().firstPerson())
-                    || EntityGlintRender.inFirstPersonHand();
+        if (submit.displayContext() == ItemDisplayContext.GUI) return;
+        CustomGlint.Data glint = holder.customglint$getGlint();
+        boolean glows = glowing || (glowColors != null && glowColors.length > 0);
+        boolean overlays = glint != null && CustomGlintRenderer.isShaderPackActive();
+        if (!glows && !overlays) return;
+        // First-person hand items go to a separate queue drained only at the hand point (view-space
+        // pose; the world drain would project it against the world matrix and the ring would float
+        // off the item, most visible under Iris, which renders the hand inside the level framegraph).
+        // OR in the hand-render window flag: a special-model quad item (a Sophisticated Backpack) submits
+        // its base model with ItemDisplayContext.NONE, so the node's own context can't report first-person.
+        boolean heldFp = (submit.displayContext() != null && submit.displayContext().firstPerson())
+                || EntityGlintRender.inFirstPersonHand();
+        if (glows) {
             EntityGlintRender.queueItemOutline(submit.quads(), submit.pose(), submit.lightCoords(),
-                    holder.customglint$getGlint(), glowing, glowColors,
+                    glint, glowing, glowColors,
                     holder.customglint$getGlowSpeed(), holder.customglint$getGlowInterp(), heldFp);
         }
         // Under an active shader pack NO glint layer can draw in-phase correctly: Iris replaces our program,
@@ -79,28 +85,16 @@ public abstract class ItemRendererMixin extends RenderTypeFeatureRenderer<ItemFe
         // is opaque, it replaces the item surface instead of adding onto it). Queue EVERY layer for the
         // post-Iris overlay drain (world drain for 3rd-person/dropped, hand drain for first-person); the
         // foil pass above draws no layer under a pack. Off the pack it draws normally.
-        CustomGlint.Data glint = holder.customglint$getGlint();
-        if (!isGui && glint != null && CustomGlintRenderer.isShaderPackActive()) {
-            // Same NONE-context fallback as the glow queue above (SB backpack): route by the hand-window flag.
-            boolean heldFp = (submit.displayContext() != null && submit.displayContext().firstPerson())
-                    || EntityGlintRender.inFirstPersonHand();
+        if (overlays) {
             CustomGlint.Layer[] gl = glint.layers();
             for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                if (CustomGlint.isChromatic(gl[layerIdx])) {
-                    EntityGlintRender.queueChromaticItem(submit.quads(), submit.pose(),
-                            glint, layerIdx, submit.lightCoords(), heldFp);
-                    continue;
-                }
-                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
-                if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++)
-                        EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),
-                                glint, layerIdx, i, CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]),
-                                submit.lightCoords(), heldFp);
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),
-                            glint, layerIdx, 0, color, submit.lightCoords(), heldFp);
+                boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
+                int passes = EntityGlintRender.passCount(gl[layerIdx]);
+                for (int i = 0; i < passes; i++) {
+                    // A chromatic layer's color is unused at the drain, which draws its palette on white.
+                    EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(), glint, layerIdx, i,
+                            chroma ? 0xFFFFFFFF : EntityGlintRender.passColor(glint, layerIdx, i),
+                            submit.lightCoords(), heldFp);
                 }
             }
         }
@@ -113,6 +107,8 @@ public abstract class ItemRendererMixin extends RenderTypeFeatureRenderer<ItemFe
 
     @Inject(method = "buildGroup", at = @At("RETURN"), require = 0)
     private void cg_buildGroupReturn(FeatureFrameContext context, List<ItemFeatureRenderer.Submit> submits, CallbackInfo ci) {
+        long started = GlintProfiler.begin();
         ItemGlintFoil.flush(this::getVertexBuilder);
+        GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, started);
     }
 }

@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -33,19 +34,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LivingEntityRenderer.class)
 public class LivingEntityRendererMixin {
 
-    /**
-     * Publish this renderer's body model for the span of {@code submit} so the per-layer glint hook
-     * ({@code SubmitNodeCollectionMixin}) can tell the body's own {@code submitModel} apart from the
-     * RenderLayer submits and skip it, the body is glinted below by {@link #cg_entityGlint}; the layers
-     * are glinted in the storage hook. Cleared at RETURN so a non-entity / non-living submit can't leave a
-     * stale model that suppresses a later layer's glint.
-     */
+    private static final String SUBMIT =
+            "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;"
+                    + "Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;"
+                    + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V";
+
+    // Publish this renderer's body model for the span of submit so the per-layer glint hook
+    // (SubmitNodeCollectionMixin) can tell the body's own submitModel apart from the
+    // RenderLayer submits and skip it, the body is glinted below by cg_entityGlint; the layers
+    // are glinted in the storage hook. Cleared at RETURN so a non-entity / non-living submit can't leave a
+    // stale model that suppresses a later layer's glint.
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At("HEAD"), require = 0
     )
     private void cg_markBodyModel(LivingEntityRenderState state, PoseStack poseStack,
             SubmitNodeCollector collector, CameraRenderState camera, CallbackInfo ci) {
+        GlintProfiler.enter(GlintProfiler.Stat.ENTITY_RENDER);
         EntityGlintRender.setCurrentBodyModel(((LivingEntityRenderer<?, ?, ?>) (Object) this).getModel());
         // Publish the entity state for the layer span so block-model layers (mooshroom mushrooms, snow-golem
         // pumpkin), which submit via submitBlockModel with no state, can find their owning entity's glow.
@@ -53,17 +58,18 @@ public class LivingEntityRendererMixin {
     }
 
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At("RETURN"), require = 0
     )
     private void cg_clearBodyModel(LivingEntityRenderState state, PoseStack poseStack,
             SubmitNodeCollector collector, CameraRenderState camera, CallbackInfo ci) {
         EntityGlintRender.setCurrentBodyModel(null);
         EntityGlintRender.setCurrentEntity(null);
+        GlintProfiler.exit(GlintProfiler.Stat.ENTITY_RENDER);
     }
 
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;popPose()V"),
         require = 0
     )
@@ -83,11 +89,14 @@ public class LivingEntityRendererMixin {
         // (slime): the shell is the visible surface, so glinting the hidden inner body too doubles it and the
         // inner reads over the shell. The shell's layer submit (SubmitNodeCollectionMixin) runs before this
         // popPose hook, so the mark is already set. Non-shelled entities glint their body as normal.
-        if (r.data != null && !EntityGlintRender.hasTranslucentShell(state)) {
+        boolean glints = r.data != null && !EntityGlintRender.hasTranslucentShell(state);
+        boolean glows = r.glowing || r.glowColors.length > 0;
+        if (!glints && !glows) return;
+        Identifier texture = ((LivingEntityRenderer) (Object) this).getTextureLocation(state);
+        if (glints) {
             // Body texture: only needed for the chromatic post-Iris overlay's cutout alpha-test (the in-phase
             // path ignores it). getTextureLocation is in hand here; null is fine (overlay draws the full mesh).
-            Identifier bodyTex = ((LivingEntityRenderer) (Object) this).getTextureLocation(state);
-            EntityGlintRender.submitEntityGlint(collector, model, state, poseStack, state.lightCoords, r.data, bodyTex);
+            EntityGlintRender.submitEntityGlint(collector, model, state, poseStack, state.lightCoords, r.data, texture);
         }
 
         // Glow outline ring around the body silhouette. Instead of queuing a deferred re-pose + second
@@ -96,12 +105,9 @@ public class LivingEntityRendererMixin {
         // tees the silhouette IN-PHASE on the already-posed model, exactly how vanilla's own glowing-
         // entity outline works (SubmitNodeCollection.submitModel adds a second outline-phase node for it).
         // The mask + occluded composite still runs once in drainBodyOutlines.
-        if (r.glowing || r.glowColors.length > 0) {
-            Identifier texture = ((LivingEntityRenderer) (Object) this).getTextureLocation(state);
-            if (texture != null) {
-                state.setRenderData(EntityGlintRender.GLOW_OUTLINE,
-                        new EntityGlintRender.GlowOutline(EntityGlintRender.outlineColorFor(r), texture, model));
-            }
+        if (glows && texture != null) {
+            state.setRenderData(EntityGlintRender.GLOW_OUTLINE,
+                    new EntityGlintRender.GlowOutline(EntityGlintRender.outlineColorFor(r), texture, model));
         }
     }
 }
