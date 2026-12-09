@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import org.slf4j.Logger;
 
@@ -66,17 +67,17 @@ public final class BuiltinTrims {
             Map.entry("chests/pillager_outpost", LIGHT),
             Map.entry("chests/igloo_chest", LIGHT));
 
-    // Per chest in a treasure table: 1 in 400.
-    private static final float TREASURE_CHANCE = 0.0025f;
+    private static final float TREASURE_CHANCE = 1.0f / 600.0f;
 
-    // Of the treasure that drops, 1 in 10 is the element's T5, the rest its T4.
     private static final float T5_SHARE = 0.10f;
 
-    // The trim cap every Import path enforces.
-    private static final int MAX_LAYERS = 8;
-
     // tier is 1 to 5, element one of the column constants.
-    public record Entry(String name, int tier, int element, String json, TrimJson trim) {}
+    public record Entry(String name, int tier, int element, String json, TrimJson trim) {
+        public ItemStack finishedTrim() {
+            return GlintTrimItem.finishedTrim(trim.layers(), trim.glowing(), trim.glowColors(), trim.displayName(),
+                    trim.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFF : trim.nameRgb());
+        }
+    }
 
     // Loaded on first use, from whichever thread asks first.
     private static final class Holder {
@@ -103,13 +104,12 @@ public final class BuiltinTrims {
         int tier = random.nextFloat() < T5_SHARE ? 5 : 4;
         for (Entry e : Holder.ENTRIES) {
             if (e.tier() != tier || e.element() != element) continue;
-            TrimJson trim = e.trim();
-            return GlintTrimItem.finishedTrim(trim.layers(), trim.glowing(), trim.glowColors(), trim.displayName(),
-                    trim.nameRgb() == TrimJson.NO_NAME_COLOR ? 0xFFFFFF : trim.nameRgb());
+            ItemStack stack = e.finishedTrim();
+            FoundTreasures.mark(stack, e.name());
+            return stack;
         }
         return ItemStack.EMPTY;
     }
-
     private static List<Entry> load() {
         List<Entry> out = new ArrayList<>();
         for (int tier = 1; tier <= TIERS.size(); tier++) {
@@ -122,7 +122,7 @@ public final class BuiltinTrims {
                         continue;
                     }
                     String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                    TrimJson trim = TrimJson.parse(json, MAX_LAYERS);
+                    TrimJson trim = TrimJson.parse(json, CustomGlint.MAX_LAYERS);
                     if (trim == null || trim.layers().length == 0) {
                         LOGGER.warn("Built-in trim {} did not parse", name);
                         continue;

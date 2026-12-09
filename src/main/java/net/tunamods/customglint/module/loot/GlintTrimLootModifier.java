@@ -33,16 +33,12 @@ public class GlintTrimLootModifier extends LootModifier {
         Suppliers.memoize(() -> RecordCodecBuilder.mapCodec(inst ->
             codecStart(inst).apply(inst, GlintTrimLootModifier::new)));
 
-    /** Triples a pattern's base weight when the drop happens in a biome that theme fits. */
     private static final float BIOME_MATCH_BONUS = 3.0f;
 
-    /** Any pattern with no themed entry rolls at this weight, so the plain geometric designs stay common. */
+    // A pattern in no theme rolls at this weight, so the plain geometric designs stay common.
     private static final float DEFAULT_WEIGHT = 1.0f;
 
-    /**
-     * A themed group: which biomes it fits (matched on the biome id path, so modded biomes with the usual
-     * words in their name are covered too) and the patterns it favours with their base weights.
-     */
+    // fitsBiome gets the biome id's path, so modded biomes with the usual words in their name are covered too.
     private record BiomeTheme(Predicate<String> fitsBiome, Map<String, Float> weights) {}
 
     private static final List<BiomeTheme> THEMES = List.of(
@@ -67,7 +63,7 @@ public class GlintTrimLootModifier extends LootModifier {
             Map.of("stars", 10.0f, "lightning", 10.0f, "halo", 9.0f, "prism", 8.0f, "glow", 8.0f, "sheen", 8.0f, "sparkle", 8.0f))
     );
 
-    /** Base weight per pattern, flattened from the themes. No pattern appears in two themes. */
+    // No pattern may appear in two themes: toMap throws on a duplicate key.
     private static final Map<String, Float> PATTERN_WEIGHTS = THEMES.stream()
         .flatMap(t -> t.weights().entrySet().stream())
         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
@@ -76,8 +72,7 @@ public class GlintTrimLootModifier extends LootModifier {
         super(condition, priority);
     }
 
-    /** The biome id path the loot roll happened in. ORIGIN is optional in the loot context, so an unpositioned
-     *  roll falls back to plains weighting. */
+    // ORIGIN is optional in the loot context, so an unpositioned roll falls back to plains weighting.
     private static String biomeName(LootContext context) {
         var origin = context.getOptional(LootContextParams.ORIGIN);
         if (origin == null) return "plains";
@@ -94,8 +89,8 @@ public class GlintTrimLootModifier extends LootModifier {
             .flatMap(t -> t.weights().keySet().stream())
             .collect(Collectors.toSet());
 
-        // Pre-compute each pattern's biome-adjusted weight, then do a single weighted pick over them.
-        List<String> patterns = GlintTrimItem.PATTERNS;
+        // A copy: the list can change length under the two loops below (see GlintTrimItem.PATTERNS).
+        List<String> patterns = List.copyOf(GlintTrimItem.PATTERNS);
         if (patterns.isEmpty()) return "vanilla"; // guard nextInt(0) / empty weighting
         float[] weights = new float[patterns.size()];
         float totalWeight = 0.0f;
@@ -152,12 +147,12 @@ public class GlintTrimLootModifier extends LootModifier {
         rollTearCascade(context, ModItems.GLINT_TEAR_SEQUENTIAL.get(), generatedLoot);
         rollTearCascade(context, ModItems.GLINT_LAYER_TEAR.get(), generatedLoot);
         rollTearCascade(context, ModItems.GLINT_BLACK_TEAR.get(), generatedLoot);
+        rollTearCascade(context, ModItems.GLINT_MOB_TEAR.get(), generatedLoot);
         rollTearCascade(context, ModItems.RAINBOW_DYE.get(), generatedLoot);
 
         return generatedLoot;
     }
 
-    /** One item's cascading drop roll: 20% for the 1st, then 10% for a 2nd, then 5% for a 3rd. */
     private static void rollTearCascade(LootContext context, Item item, List<ItemStack> loot) {
         if (context.getRandom().nextFloat() < 0.20f) {
             loot.add(item.getDefaultInstance());
