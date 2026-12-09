@@ -30,14 +30,14 @@ public final class IrisCompat {
     private static final String API_CLASS = "net.irisshaders.iris.api.v0.IrisApi";
     private static final String PROGRAM_CLASS = "net.irisshaders.iris.api.v0.IrisProgram";
 
-    /** The Iris program the glint pipeline is mapped to. A pack's armor-glint program bakes its own tint
-     *  and drops vertex colour (white glint); EMISSIVE_ENTITIES keeps {@code vertexColour × texture}. */
+    // The Iris program the glint pipeline is mapped to. A pack's armor-glint program bakes its own tint
+    // and drops vertex colour (white glint); EMISSIVE_ENTITIES keeps vertexColour × texture.
     private static final String GLINT_PROGRAM = "EMISSIVE_ENTITIES";
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** Set once the assignment actually lands (api ready + assign succeeded), or once Iris is confirmed
-     *  absent. Until then {@link #register()} retries; it runs every frame and costs one read after this
-     *  trips. */
+    // Set once the assignment actually lands (api ready + assign succeeded), or once Iris is confirmed
+    // absent. Until then register() retries; it runs every frame and costs one read after this
+    // trips.
     private static volatile boolean applied = false;
 
     private IrisCompat() {}
@@ -89,6 +89,50 @@ public final class IrisCompat {
             LOGGER.warn("[customglint] Iris assignPipeline({}, {}) failed, glint will render white "
                     + "under a pack", "GLINT_COLOR", GLINT_PROGRAM, t);
             applied = true;
+        }
+    }
+
+    private static Field renderingLevel;
+    private static boolean renderingLevelLooked;
+
+    /**
+     * Makes the vertex builders this thread creates next plain, and returns what to hand to
+     * {@link #endPlainBuilders}. While a pack renders the level Iris widens every ENTITY builder to its own
+     * format, with a tangent, a mid-texture coordinate and an entity id per vertex. A draw of ours that no pack
+     * program runs still binds plain ENTITY, so it read each vertex at the wrong stride: lines off the model in
+     * every ring once the mask pipeline moved to ENTITY.
+     *
+     * <p>Iris 1.11.4 for 26.2 decides in its wrap of {@code StagedVertexBuffer.getVertexBuilder}, which sets
+     * {@code ImmediateState.skipExtension} itself from {@code isRenderingLevel}, so that field is the one to
+     * turn off for the call. Does nothing with no pack active.
+     */
+    public static boolean beginPlainBuilders() {
+        if (!CustomGlintRenderer.isShaderPackActive()) return false;
+        if (!renderingLevelLooked) {
+            renderingLevelLooked = true;
+            try {
+                renderingLevel = Class.forName("net.irisshaders.iris.vertices.ImmediateState").getField("isRenderingLevel");
+            } catch (Throwable t) {
+                LOGGER.warn("[customglint] Iris ImmediateState.isRenderingLevel not found, glow rings will "
+                        + "draw wrong under a pack", t);
+            }
+        }
+        if (renderingLevel == null) return false;
+        try {
+            boolean was = renderingLevel.getBoolean(null);
+            if (was) renderingLevel.setBoolean(null, false);
+            return was;
+        } catch (IllegalAccessException e) {
+            return false;
+        }
+    }
+
+    public static void endPlainBuilders(boolean wasRenderingLevel) {
+        if (!wasRenderingLevel || renderingLevel == null) return;
+        try {
+            renderingLevel.setBoolean(null, true);
+        } catch (IllegalAccessException ignored) {
+            // Read the same field a moment ago.
         }
     }
 

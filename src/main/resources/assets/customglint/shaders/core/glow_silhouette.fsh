@@ -58,7 +58,16 @@ const float SLOPE_BIAS = 1.5;
 // Window depth -> positive linear eye distance, through the same projection the geometry was drawn with.
 // ProjMat[3][2] / (ndc + ProjMat[2][2]) holds for any perspective matrix (reversed-Z included); only the
 // depth -> ndc step depends on the clip depth range, which the shader compiler reports.
+//
+// A GUI picture is drawn with an orthographic projection (ProjMat[3][3] == 1), where depth is linear in eye z and
+// the perspective formula reads 0 everywhere, which marked every texel of an inventory figure occluded. There
+// clip z is ProjMat[2][2] * eyeZ + ProjMat[3][2], so the distance is (ProjMat[3][2] - z) / ProjMat[2][2]. The
+// window depth stands in for z: exact in [0,1] clip depth, and off by a constant scale and offset in [-1,1],
+// which no test below minds, since each compares two depths read through this same function.
 float eyeDist(float windowDepth) {
+    if (ProjMat[3][3] != 0.0) {
+        return (ProjMat[3][2] - windowDepth) / ProjMat[2][2];
+    }
 #ifdef RENDERPEARL_DEPTH_IS_ZERO_TO_ONE
     float ndc = windowDepth;
 #else
@@ -78,9 +87,11 @@ void main() {
     float sceneDepth = texture(DepthSampler, uv).r;
 
     float sceneDist = eyeDist(sceneDepth);
+    // In a picture the fragment's own distance goes through eyeDist too, so both sides share its scale.
+    float fragDist = ProjMat[3][3] != 0.0 ? eyeDist(gl_FragCoord.z) : viewDist;
 
-    float bias = max(MIN_BIAS, SLOPE_BIAS * fwidth(viewDist));
-    bool visible = viewDist <= sceneDist + bias;
+    float bias = max(MIN_BIAS, SLOPE_BIAS * fwidth(fragDist));
+    bool visible = fragDist <= sceneDist + bias;
     // Pack (visibility, object id) into alpha: occluded = id (1..127), visible = 128 + id. The id rides the
     // forced vertex-colour alpha; the composite (post/glow_outline_id) decodes it to keep rings separate.
     int id = clamp(int(vertexColor.a * 255.0 + 0.5), 1, 127);

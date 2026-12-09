@@ -30,7 +30,7 @@ layout(location = 5) out float viewDist;
 layout(location = 6) out vec4 screenPos;
 #if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
 // The piece's trim slot on its trim texture, at this vertex: rows 2 and 3 of TextureMat's first two columns
-// hold the slot's corners (u0, v0) and (u1, v1), as the trim's own draw maps the model UV into it.
+// hold the slot rect (u0, v0) and (u1, v1), as the trim's own draw wraps the model UV into it.
 layout(location = 7) out vec2 trimCoord;
 #endif
 

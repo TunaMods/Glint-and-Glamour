@@ -15,16 +15,19 @@
 // CATEGORY thickness. That rings the outer edge of every object PLUS the boundary wherever two objects overlap,
 // and each category can have its own ring width. MaskSampler MUST be NEAREST (alpha is a packed classifier).
 //
-// Cost note: every pixel in reach of a source scans the whole kernel (no cheap "deep interior" early-out;
-// pixels with no source in reach leave after one column with USE_ROW_SCAN), so the kernel radius is the cost
-// of the pass. The drain compiles one variant per radius (GLOW_SEARCH define, see
-// GlintPipelines.GLOW_COMPOSITE_ID_PIPES) and picks the smallest that covers every ring in the pass.
+// Cost note: without USE_ROW_SCAN every pixel scans the whole kernel, so the kernel radius is the cost of the
+// pass. The drain compiles one variant per radius (GLOW_SEARCH define, see GlintPipelines.GLOW_COMPOSITE_ID_PIPES)
+// and picks the smallest that covers every ring in the pass. With USE_ROW_SCAN the kernel runs only on pixels a
+// source can reach, and only over the texels the row scan leaves open.
 
 uniform sampler2D MaskSampler;
 uniform sampler2D DepthSampler;       // scene depth, sampled at the RING pixel
 uniform sampler2D MaskDepthSampler;   // the mask target's own depth, sampled at the SOURCE texel
 #ifdef USE_ROW_SCAN
-uniform sampler2D RowSampler;         // post/glow_rowscan: per pixel, the nearest visible source in its row
+// post/glow_rowscan's output for this pass, per texel: red the horizontal distance to the nearest visible
+// texel in its row, green to the nearest visible texel of another object than the texel's own, blue the
+// texel's mask alpha (distances in texels / 255, 255 for none in reach). Same size as the mask.
+uniform sampler2D RowSampler;
 #endif
 
 layout(location = 0) in vec2 texCoord;
@@ -83,7 +86,13 @@ const float EDGE_FEATHER = 1.0;
 // Window depth -> positive linear eye distance, through the same projection the geometry was drawn with.
 // ProjMat[3][2] / (ndc + ProjMat[2][2]) holds for any perspective matrix (reversed-Z included); only the
 // depth -> ndc step depends on the clip depth range, which the shader compiler reports.
+//
+// A GUI picture is orthographic (ProjMat[3][3] == 1): depth is linear in eye z there and the perspective formula
+// reads 0. See core/glow_silhouette for the form used and why the window depth can stand in for clip z.
 float eyeDist(float windowDepth) {
+    if (ProjMat[3][3] != 0.0) {
+        return (ProjMat[3][2] - windowDepth) / ProjMat[2][2];
+    }
 #ifdef RENDERPEARL_DEPTH_IS_ZERO_TO_ONE
     float ndc = windowDepth;
 #else
@@ -96,27 +105,43 @@ void main() {
     vec2 texel = 1.0 / vec2(textureSize(MaskSampler, 0));
     int vP = int(texture(MaskSampler, texCoord).a * 255.0 + 0.5);
     int keyP = vP >= 128 ? vP - 128 : vP;   // this pixel's object key (category<<5 | id); 0 = empty
-
+#ifdef SINGLE_OBJECT
+    // The mask holds one object (the drain counted its ids), so a texel inside its shape has no other object to
+    // take a ring from. Without this every interior texel runs the whole kernel to find nothing.
+    if (vP != 0) {
+        discard;
+    }
+#endif
 #ifdef USE_ROW_SCAN
-    // Exterior early-out. Any source the kernel below can accept at (dx, dy) leaves row y+dy a distance of at
-    // most |dx| in the row scan, so if no row in reach holds a distance inside the kernel's disk, no source is
-    // in reach and the pixel cannot ring. Costs one column of taps where the full kernel would cost the disk.
+    // Early-out, and the kernel's bounds. A source the kernel below could accept at (dx, dy) is a visible texel
+    // of another object than this pixel's, so row y+dy holds one within |dx| of this column. The scan's texel in
+    // that row answers for its own object: where that is this pixel's object too (the inside of a shape), its
+    // green is the distance wanted; anywhere else its red, the nearest visible texel of any object, is no
+    // farther than it. rowReach keeps that distance per row. If no row holds one inside the kernel's disk the
+    // pixel cannot ring: one column of taps instead of the whole disk, and that now includes every pixel deep
+    // inside a shape. The kernel then skips each row's texels nearer than its distance, which it would have
+    // read and passed over.
+    int rowReach[2 * SEARCH + 1];
+    int idP = keyP & 31;
     bool inReach = false;
     for (int dy = -SEARCH; dy <= SEARCH; dy++) {
-        int m = int(texture(RowSampler, texCoord + vec2(0.0, float(dy) * texel.y)).r * 255.0 + 0.5);
+        vec4 scan = texture(RowSampler, texCoord + vec2(0.0, float(dy) * texel.y));
+        int vT = int(scan.b * 255.0 + 0.5);
+        int idT = (vT >= 128 ? vT - 128 : vT) & 31;
+        int m = int((idT == idP ? scan.g : scan.r) * 255.0 + 0.5);
+        rowReach[dy + SEARCH] = m;
         if (m * m + dy * dy <= SEARCH * SEARCH) {
             inReach = true;
-            break;
         }
     }
     if (!inReach) {
         discard;
     }
 #endif
-
     // This RING pixel's own scene distance, for the ring-occlusion test below. Computed once (depends only on
     // texCoord, not on the source being scanned).
     float ringDist = eyeDist(texture(DepthSampler, texCoord).r);
+    bool ortho = ProjMat[3][3] != 0.0;
 
     // NEAREST source wins. When two objects' outline bands overlap (a sheep behind a player's armored arm),
     // BOTH have a visible silhouette edge within reach of this pixel, so both want to ring it. Returning on
@@ -136,6 +161,9 @@ void main() {
     float maxR2 = float(SEARCH * SEARCH);
     for (int dx = -SEARCH; dx <= SEARCH; dx++) {
         for (int dy = -SEARCH; dy <= SEARCH; dy++) {
+#ifdef USE_ROW_SCAN
+            if (abs(dx) < rowReach[dy + SEARCH]) continue;      // no source this near in that row
+#endif
             float d2 = float(dx * dx + dy * dy);
             if (d2 > maxR2) continue;                           // outside the largest possible reach
             vec4 n = texture(MaskSampler, texCoord + vec2(float(dx), float(dy)) * texel);
@@ -163,7 +191,8 @@ void main() {
             // THICKNESS on its own. Kept as the fallback for any source whose mask depth went unwritten.
             // 26.2 is reversed-Z: the cleared far plane is depth 0.0, not the ~1.0 above.
             bool nearField = srcDepthRaw <= 0.000001;
-            float scale = nearField ? 1.0 : clamp(REF_DIST / max(srcDist, 0.001), MIN_SCALE, 1.0);
+            // No distance thinning in a picture: its distances are pixels, and the figure is always up close.
+            float scale = nearField || ortho ? 1.0 : clamp(REF_DIST / max(srcDist, 0.001), MIN_SCALE, 1.0);
             float r = THICKNESS[keyN >> 5] * scale;             // this source's distance-scaled reach
             // Coverage instead of an in/out test: full inside the reach, fading over the last texel.
             float cov = clamp((r - sqrt(d2)) / EDGE_FEATHER + 0.5, 0.0, 1.0);

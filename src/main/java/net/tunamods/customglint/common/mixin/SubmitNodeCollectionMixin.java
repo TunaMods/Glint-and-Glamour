@@ -57,9 +57,9 @@ import java.util.List;
 @Mixin(SubmitNodeCollection.class)
 public class SubmitNodeCollectionMixin {
 
-    /** Per-item-submit token of the last submit we added glint for. A special renderer can submit several
-     *  model nodes per item (shield: base + patterns); glinting only the first keeps one glint pass
-     *  over the item shape instead of stacking one per node. */
+    // Per-item-submit token of the last submit we added glint for. A special renderer can submit several
+    // model nodes per item (shield: base + patterns); glinting only the first keeps one glint pass
+    // over the item shape instead of stacking one per node.
     @Unique
     private static final ThreadLocal<Object> cg_glintedToken = new ThreadLocal<>();
 
@@ -85,7 +85,7 @@ public class SubmitNodeCollectionMixin {
         //      our glint (also mark the entity so its inner body glint is skipped, the shell is the surface),
         //   2. a CHROMATIC layer draws through the EQUAL-depth chromatic RT, which flickers on the ~1 ULP depth
         //      mismatch between our program and the layer surface (both sheep wool and slime shell).
-        boolean translucent = cg_isTranslucent(renderType);
+        boolean translucent = EntityGlintRender.isTranslucentSurface(renderType);
         if (translucent) EntityGlintRender.markTranslucentShell(state);
         if ((translucent || cg_hasChromatic(res.data)) && !CustomGlintRenderer.isShaderPackActive()) {
             EntityGlintRender.queueTranslucentLayerGlint((EntityModel<?>) model, state, poseStack.last(),
@@ -98,7 +98,6 @@ public class SubmitNodeCollectionMixin {
                 (EntityModel<?>) model, state, poseStack, lightCoords, res.data, null, true, translucent);
     }
 
-    /** One model node of a special-renderer item, inside its {@code ItemStackRenderState.submit} span. */
     @Unique
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void cg_specialItem(Model model, Object state, PoseStack poseStack, int lightCoords,
@@ -150,23 +149,13 @@ public class SubmitNodeCollectionMixin {
         GlintFeatureRenderer.submitItemGlint(self, glint, poseStack.last(), quads.translucent(), lightCoords, overlayCoords, true);
     }
 
-    /** The quad-item twin of {@link #cg_muteVanillaModelGlow}: dropped and 3rd-person held items whose
-     *  {@code submitItem} would add a vanilla outline node, when the item carries our glow. */
+    // The quad-item twin of cg_muteVanillaModelGlow: dropped and 3rd-person held items whose
+    // submitItem would add a vanilla outline node, when the item carries our glow.
     @ModifyVariable(method = "submitItem", at = @At("HEAD"), argsOnly = true, ordinal = 2, require = 0)
     private int cg_muteVanillaItemGlow(int outlineColor) {
         return outlineColor != 0 && cg_glowingItem() ? 0 : outlineColor;
     }
 
-    /** True for a translucent entity-surface RenderType (slime outer shell etc.); its depth is re-sorted
-     *  every frame, so an in-phase glint tied to it flickers. Only asked of an entity surface, and cached per
-     *  RenderType there, as toString() builds the whole setup's description on every call. */
-    @Unique
-    private static boolean cg_isTranslucent(RenderType renderType) {
-        return EntityGlintRender.isTranslucentSurface(renderType);
-    }
-
-    /** True if any layer of {@code data} is chromatic (procedural). Chromatic layers draw through the
-     *  EQUAL-depth chromatic RT, which flickers on a layer surface, so they take the stable-depth stash path. */
     @Unique
     private static boolean cg_hasChromatic(CustomGlint.Data data) {
         for (CustomGlint.Layer l : data.layers()) if (CustomGlint.isChromatic(l)) return true;
@@ -188,14 +177,13 @@ public class SubmitNodeCollectionMixin {
         return g != null && g;
     }
 
-    /** True only inside an {@code ItemStackRenderState.submit} for a glowing item (glow flag or colours). */
+    // True only inside an ItemStackRenderState.submit, for a glowing item (glow flag or colours).
     @Unique
     private static boolean cg_glowingItem() {
         int[] gc = GlintCarrier.SUBMIT_GLOW_COLORS.get();
         return cg_glowingFlag() || (gc != null && gc.length > 0);
     }
 
-    /** The submitting item's stored glow-cycle speed / interpolation (default 1.0 / true when unset). */
     @Unique
     private static float cg_glowSpeed() {
         Float s = GlintCarrier.SUBMIT_GLOW_SPEED.get();
@@ -214,7 +202,7 @@ public class SubmitNodeCollectionMixin {
      * universal block sink, which (unlike {@code submitModel}) carries no entity state, so
      * {@link EntityGlintRender#submitBlockLayerGlintGlow} reads the owning entity from the thread-local
      * published by {@code LivingEntityRendererMixin} for the submit span. Skipped inside an item submit (held
-     * block items resolve on the item path). The glint is emitted via {@code submitCustomGeometry} (the block
+     * block items resolve on the item path). The glint is a {@code GlintFeatureRenderer} quad node (the block
      * sink can't carry our per-vertex glint colour); the glow rides the shared item-quad outline path.
      */
     @Inject(method = "submitBlockModel", at = @At("HEAD"), require = 0)

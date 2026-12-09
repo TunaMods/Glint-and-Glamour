@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
@@ -60,6 +61,12 @@ public class ModelFeatureRendererMixin {
             }
         }
         // Re-emit through the operation chain (next wrapper / vanilla) with our swapped target buffer.
+        if (target == buffer) {
+            original.call(instance, pose, target, light, overlay, color);
+            return;
+        }
+        long started = GlintProfiler.begin();
         original.call(instance, pose, target, light, overlay, color);
+        GlintProfiler.end(GlintProfiler.Stat.MODEL_GLOW_CAPTURE, started);
     }
 }

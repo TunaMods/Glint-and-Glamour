@@ -17,6 +17,7 @@ import net.neoforged.neoforge.client.ClientHooks;
 import net.neoforged.neoforge.client.event.RegisterFeatureRenderersEvent;
 import net.neoforged.neoforge.client.submit.RenderPhaseKeys;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 
 import java.util.List;
 
@@ -40,25 +41,20 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
 
     private static FeatureRendererType<Submit> TYPE;
 
-    // The one-color stand-in for a layer with no colors chosen. Shared, never written: callers only read it.
-    public static final int[] WHITE_ONLY = {0xFFFFFFFF};
-
-    /** One renderer per feature dispatcher (the level/hand one, the GUI item atlas, picture-in-picture), all
-     *  sharing one type. */
+    // Fired once per feature dispatcher (the level/hand one, the GUI item atlas, picture-in-picture). Each gets a
+    // renderer, all sharing one type.
     public static void onRegister(RegisterFeatureRenderersEvent event) {
         if (TYPE == null) TYPE = FeatureRendererType.create("customglint:glint");
         event.register(TYPE, new GlintFeatureRenderer());
     }
 
-    /** What a node writes into its RenderType's buffer, at the node's pose. */
     public sealed interface Geometry permits ModelGeometry, QuadGeometry {}
 
-    /** A posed model re-walked through the glint RenderType, colour on the vertices. */
     @SuppressWarnings("rawtypes")
     public record ModelGeometry(Model model, Object state, int light, int overlay, int argb) implements Geometry {}
 
-    /** Baked quads with {@code argb} forced onto every vertex (alpha honoured verbatim: every colour source ORs
-     *  in 0xFF, so a 0 alpha only comes from the editor's A slider). */
+    // argb's alpha goes onto every vertex as given: every colour source ORs in 0xFF, so a 0 alpha only comes
+    // from the editor's A slider.
     public record QuadGeometry(List<BakedQuad> quads, int light, int overlay, int argb) implements Geometry {}
 
     public record Submit(RenderType renderType, PoseStack.Pose pose, Geometry geometry, float distanceToCameraSq)
@@ -67,7 +63,6 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
         @Override public FeatureRendererType<Submit> featureType() { return TYPE; }
     }
 
-    /** A model glint node, drawn after the solid surfaces. */
     @SuppressWarnings("rawtypes")
     public static void submitModel(OrderedSubmitNodeCollector collector, Model model, Object state, PoseStack pose,
                                    RenderType rt, int light, int overlay, int argb) {
@@ -76,8 +71,8 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
                 new Submit(rt, pose.last().copy(), new ModelGeometry(model, state, light, overlay, argb), 0.0f));
     }
 
-    /** A quad glint node. {@code translucent} quads go to the translucent item phase off OIT, sorted just in
-     *  front of the item they cover, so they draw after it. */
+    // translucent quads go to the translucent item phase off OIT, sorted just in front of the item they cover, so
+    // they draw after it.
     public static void submitQuads(OrderedSubmitNodeCollector collector, PoseStack.Pose pose, List<BakedQuad> quads,
                                    RenderType rt, int light, int overlay, int argb, boolean translucent) {
         if (TYPE == null || rt == null || quads.isEmpty()) return;
@@ -92,22 +87,14 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
         }
     }
 
-    /** Every glint layer of a flat item over its quads, one node per layer RenderType (and per colour of a
-     *  simultaneous layer). The glint shader tints the grayscale design by the per-vertex Color. */
     public static void submitItemGlint(OrderedSubmitNodeCollector collector, CustomGlint.Data glint, PoseStack.Pose pose,
                                        List<BakedQuad> quads, int light, int overlay, boolean translucent) {
         CustomGlint.Layer[] layers = glint.layers();
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            int[] colors = EntityGlintRender.layerColors(layers[layerIdx]);
-            // Chromatic composites every color in ONE draw (palette texture), so never loop per-color.
-            if (layers[layerIdx].simultaneous() && !CustomGlint.isChromatic(layers[layerIdx])) {
-                for (int i = 0; i < colors.length; i++) {
-                    submitQuads(collector, pose, quads, CustomGlintRenderer.forGlint(glint, layerIdx, true, i), light,
-                            overlay, CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), translucent);
-                }
-            } else {
-                submitQuads(collector, pose, quads, CustomGlintRenderer.forGlint(glint, layerIdx, true, 0), light,
-                        overlay, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx), translucent);
+            int passes = EntityGlintRender.passCount(layers[layerIdx]);
+            for (int i = 0; i < passes; i++) {
+                submitQuads(collector, pose, quads, CustomGlintRenderer.forGlint(glint, layerIdx, true, i), light, overlay,
+                        EntityGlintRender.passColor(glint, layerIdx, i), translucent);
             }
         }
     }
@@ -118,6 +105,7 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
     @Override
     @SuppressWarnings({"rawtypes", "unchecked"})
     protected void buildGroup(FeatureFrameContext context, List<Submit> submits) {
+        long quadsStarted = 0L; // item.glint: the quad writes of this group, as one section
         for (Submit submit : submits) {
             VertexConsumer buffer = getVertexBuilder(submit.renderType());
             if (submit.geometry() instanceof ModelGeometry m) {
@@ -129,6 +117,7 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
                 model.renderToBuffer(poseStack, buffer, m.light(), m.overlay(), m.argb());
                 ClientHooks.resetVisibility(previous);
             } else if (submit.geometry() instanceof QuadGeometry q) {
+                if (quadsStarted == 0L) quadsStarted = GlintProfiler.begin();
                 int argb = q.argb();
                 VertexConsumer colored = new CustomGlintRenderer.FullColorOverrideConsumer(buffer,
                         (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, (argb >>> 24) & 0xFF);
@@ -137,5 +126,6 @@ public final class GlintFeatureRenderer extends RenderTypeFeatureRenderer<GlintF
                 for (BakedQuad quad : q.quads()) colored.putBakedQuad(submit.pose(), quad, quadInstance);
             }
         }
+        if (quadsStarted != 0L) GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, quadsStarted);
     }
 }
