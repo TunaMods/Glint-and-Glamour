@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.GlintFeatureRenderer;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 
@@ -39,8 +40,7 @@ public final class ArtifactGlint {
     // texture on the glowing variants). Fan once per armed span, on the first (base-texture) draw.
     private static final ThreadLocal<Boolean> FANNED = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-    /** Arm for one {@code ArtifactRenderer.render}. Every {@code renderModelWithFoil} call until
-     *  {@link #disarm} belongs to this artifact, so {@link #fan} may run without catching unrelated draws. */
+    // For one ArtifactRenderer.render: every renderModelWithFoil call until disarm belongs to this artifact.
     public static void arm(ItemStack stack) {
         CURRENT_STACK.set(stack);
         FANNED.set(Boolean.FALSE);
@@ -55,18 +55,24 @@ public final class ArtifactGlint {
         return CURRENT_STACK.get() != null;
     }
 
-    /** The armed artifact stack, or {@code null} outside an armed span. */
+    // Null outside an armed span.
     public static ItemStack current() {
         return CURRENT_STACK.get();
     }
 
-    /**
-     * Fan the armed artifact's glint onto {@code model} and queue its glow silhouette. Mirrors
-     * {@code EquipmentLayerRendererMixin} (worn-model idiom) but on the entity-body depth artifacts use.
-     * Runs once per armed span (the base-texture draw). No-op when the stack carries neither glint nor glow.
-     */
+    // Fan the armed artifact's glint onto model and queue its glow silhouette. Mirrors
+    // EquipmentLayerRendererMixin (worn-model idiom) but on the entity-body depth artifacts use.
+    // Runs once per armed span (the base-texture draw). No-op when the stack carries neither glint nor glow.
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static void fan(Model model, Object state, PoseStack pose, SubmitNodeCollector collector,
+            Identifier texture, int light) {
+        long started = GlintProfiler.begin();
+        fanArmed(model, state, pose, collector, texture, light);
+        GlintProfiler.end(GlintProfiler.Stat.COMPAT_ARTIFACTS, started);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void fanArmed(Model model, Object state, PoseStack pose, SubmitNodeCollector collector,
             Identifier texture, int light) {
         if (Boolean.TRUE.equals(FANNED.get())) return;
         ItemStack stack = CURRENT_STACK.get();
@@ -77,42 +83,28 @@ public final class ArtifactGlint {
         CustomGlint.GlintState glintState = CustomGlint.readStateForRender(stack);
         CustomGlint.Data glint = glintState.data();
 
-        if (glint != null) {
+        // Under a pack nothing draws in-phase correctly (Iris swaps our program): chromatic goes
+        // flat white, normal glint goes solid. Queue both for the post-Iris overlay drain, cut
+        // out against the artifact texture. Mirrors EquipmentLayerRendererMixin's shader branch.
+        boolean pack = CustomGlintRenderer.isShaderPackActive();
+        if (glint != null && !(pack && texture == null)) {
             CustomGlint.Layer[] gl = glint.layers();
             for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
                 boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                if (CustomGlintRenderer.isShaderPackActive()) {
-                    // Under a pack nothing draws in-phase correctly (Iris swaps our program): chromatic goes
-                    // flat white, normal glint goes solid. Queue both for the post-Iris overlay drain, cut
-                    // out against the artifact texture. Mirrors EquipmentLayerRendererMixin's shader branch.
-                    if (chroma) {
-                        RenderType rt = texture == null ? null
-                                : CustomGlintRenderer.forEntityGlintOverlay(glint, layerIdx, texture);
-                        if (rt != null) EntityGlintRender.queueChromaticModel(model, state, pose.last(), rt, light, false);
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++) {
-                            RenderType rt = texture == null ? null
-                                    : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, i, texture);
-                            if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, pose.last(), rt, light,
-                                    CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), false);
-                        }
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                        RenderType rt = texture == null ? null
-                                : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, 0, texture);
-                        if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, pose.last(), rt, light, color, false);
-                    }
-                } else if (gl[layerIdx].simultaneous() && !chroma) {
-                    for (int i = 0; i < colors.length; i++) {
+                int passes = EntityGlintRender.passCount(gl[layerIdx]);
+                for (int i = 0; i < passes; i++) {
+                    if (!pack) {
                         RenderType rt = CustomGlintRenderer.forEntityBodyGlint(glint, layerIdx, i);
                         if (rt != null) submit(collector, model, state, pose, rt, light,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
+                                EntityGlintRender.passColor(glint, layerIdx, i));
+                    } else if (chroma) {
+                        RenderType rt = CustomGlintRenderer.forEntityGlintOverlay(glint, layerIdx, texture);
+                        if (rt != null) EntityGlintRender.queueChromaticModel(model, state, pose.last(), rt, light, false);
+                    } else {
+                        RenderType rt = CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, i, texture);
+                        if (rt != null) EntityGlintRender.queueGlintOverlayModel(model, state, pose.last(), rt, light,
+                                EntityGlintRender.passColor(glint, layerIdx, i), false);
                     }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    RenderType rt = CustomGlintRenderer.forEntityBodyGlint(glint, layerIdx, 0);
-                    if (rt != null) submit(collector, model, state, pose, rt, light, color);
                 }
             }
         }
@@ -132,8 +124,7 @@ public final class ArtifactGlint {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void submit(SubmitNodeCollector collector, Model model, Object state, PoseStack pose,
             RenderType rt, int light, int argb) {
-        // Alpha honored as written: every color source carries an alpha byte, so 0 is the editor's A slider and draws nothing.
-        int color = argb;
-        GlintFeatureRenderer.submitModel(collector, model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, color);
+        // Alpha verbatim, as every glint path: a 0 alpha only comes from the editor.
+        GlintFeatureRenderer.submitModel(collector, model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, argb);
     }
 }
