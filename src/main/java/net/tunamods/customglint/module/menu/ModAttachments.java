@@ -19,7 +19,6 @@ public final class ModAttachments {
     public static final DeferredRegister<AttachmentType<?>> ATTACHMENT_TYPES =
             DeferredRegister.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, CustomGlintMod.MOD_ID);
 
-    /** Per-player set of Glint Table design names the player has "stored" (permanently un-ghosted). */
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<List<String>>> STORED_DESIGNS =
             ATTACHMENT_TYPES.register("stored_designs", () ->
                     AttachmentType.<List<String>>builder(() -> new ArrayList<>())
@@ -27,7 +26,6 @@ public final class ModAttachments {
                             .copyOnDeath()
                             .build());
 
-    /** Per-player library of finished ("printed") painted trims shown in the Glint Table's right panel. */
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<List<ItemStack>>> PRINTED_TRIMS =
             ATTACHMENT_TYPES.register("printed_trims", () ->
                     AttachmentType.<List<ItemStack>>builder(() -> new ArrayList<>())
@@ -35,19 +33,26 @@ public final class ModAttachments {
                             .copyOnDeath()
                             .build());
 
-    // Whether the player has been handed the Glint Guide, so it comes once per player, not once per join or death.
-    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> GUIDE_GIVEN =
-            ATTACHMENT_TYPES.register("guide_given", () ->
-                    AttachmentType.<Boolean>builder(() -> Boolean.FALSE)
-                            .serialize(Codec.BOOL.fieldOf("given"))
-                            .copyOnDeath()
-                            .build());
-
-    /** Per-player Glint Table slot contents (trims, dyes, modifiers); every table the player opens shares it. */
+    // Per player, so every table the player opens shares it.
     public static final DeferredHolder<AttachmentType<?>, AttachmentType<ItemContainerContents>> GLINT_TABLE_CONTENTS =
             ATTACHMENT_TYPES.register("glint_table_contents", () ->
                     AttachmentType.<ItemContainerContents>builder(() -> ItemContainerContents.EMPTY)
                             .serialize(ItemContainerContents.CODEC.fieldOf("contents"))
+                            .copyOnDeath()
+                            .build());
+
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> GUIDE_GIVEN =
+            ATTACHMENT_TYPES.register("guide_given", () ->
+                    AttachmentType.builder(() -> false)
+                            .serialize(Codec.BOOL.fieldOf("given"))
+                            .copyOnDeath()
+                            .build());
+
+    // By name, for the Glint Guide's treasure log.
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<List<String>>> FOUND_TREASURES =
+            ATTACHMENT_TYPES.register("found_treasures", () ->
+                    AttachmentType.<List<String>>builder(() -> new ArrayList<>())
+                            .serialize(Codec.STRING.listOf().fieldOf("treasures"))
                             .copyOnDeath()
                             .build());
 
