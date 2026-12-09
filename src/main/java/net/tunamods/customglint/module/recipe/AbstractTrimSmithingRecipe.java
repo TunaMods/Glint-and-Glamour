@@ -11,14 +11,12 @@ import net.minecraft.world.item.crafting.SmithingRecipeInput;
 import net.minecraft.world.level.Level;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
+import net.tunamods.customglint.module.item.ModItemGlints;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Shared shape for the two "trim (template) + any base item + Glowstone Dust" smithing crafts. The base and
- * addition slots behave the same for both, so only the template predicate and the assemble step differ.
- *
  * 26.1.2 SmithingRecipe is ingredient/codec based, but these recipes need NBT-predicate matching (a trim
  * carrying colors; any non-trim base). So {@code matches} is overridden with the real predicate logic, while
  * the ingredient accessors return representative items for the recipe-book/JEI display + placement filtering.
@@ -29,14 +27,14 @@ public abstract class AbstractTrimSmithingRecipe extends SimpleSmithingRecipe {
         super(commonInfo);
     }
 
-    /** Whether the template slot holds a usable trim of this recipe's kind. */
     protected abstract boolean isTemplateIngredient(ItemStack stack);
 
-    /** Anything but a trim can take a glint or a glow. */
+    // Anything but a trim or an item that keeps its own look can take a glint or a glow.
     private static boolean isBaseIngredient(ItemStack stack) {
         return !stack.isEmpty()
                 && !(stack.getItem() instanceof GlintTrimItem)
-                && !(stack.getItem() instanceof GlowTrimItem);
+                && !(stack.getItem() instanceof GlowTrimItem)
+                && !ModItemGlints.keepsOwnLook(stack);
     }
 
     @Override

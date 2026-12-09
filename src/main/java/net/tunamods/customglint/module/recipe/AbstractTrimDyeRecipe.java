@@ -1,5 +1,6 @@
 package net.tunamods.customglint.module.recipe;
 
+import javax.annotation.Nullable;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.DyeItem;
@@ -8,61 +9,52 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.level.Level;
 
-/**
- * Shared shape for the "one trim + one dye -> the same trim, coloured" crafts. Subclasses pick which trim
- * item they accept and what the dye does to it (the Glint Trim replaces its colour, the Glow Trim appends).
- * The two-slot scan lives here.
- */
+/** One trim and one dye give the same trim with that dye's color added. */
 public abstract class AbstractTrimDyeRecipe extends CustomRecipe {
 
     protected AbstractTrimDyeRecipe() {}
 
-    /** Whether this stack is a trim this recipe can dye. */
     protected abstract boolean isTrim(ItemStack s);
 
-    /** Extra match gate beyond "one trim + one dye"; the appending variant stops at the colour cap. */
-    protected boolean trimQualifies(ItemStack trim) { return true; }
+    // False once the trim is at the color cap.
+    protected abstract boolean trimQualifies(ItemStack trim);
 
-    /** Writes the dyed colour onto a copy of the matched trim (already count-1'd). */
+    // trimCopy is a stack of one.
     protected abstract ItemStack applyDye(ItemStack trimCopy, DyeColor dye);
 
-    @Override
-    public boolean matches(CraftingInput pInv, Level pLevel) {
+    private record Grid(ItemStack trim, ItemStack dye) {}
+
+    @Nullable
+    private Grid read(CraftingInput pInv) {
         ItemStack trim = ItemStack.EMPTY;
         ItemStack dye  = ItemStack.EMPTY;
-        int filled = 0;
         for (int i = 0; i < pInv.size(); i++) {
             ItemStack s = pInv.getItem(i);
             if (s.isEmpty()) continue;
-            filled++;
             if (isTrim(s)) {
-                if (!trim.isEmpty()) return false;
+                if (!trim.isEmpty()) return null;
                 trim = s;
             } else if (s.getItem() instanceof DyeItem) {
-                if (!dye.isEmpty()) return false;
+                if (!dye.isEmpty()) return null;
                 dye = s;
             } else {
-                return false;
+                return null;
             }
         }
-        return filled == 2 && !trim.isEmpty() && !dye.isEmpty() && trimQualifies(trim);
+        return !trim.isEmpty() && !dye.isEmpty() && trimQualifies(trim) ? new Grid(trim, dye) : null;
+    }
+
+    @Override
+    public boolean matches(CraftingInput pInv, Level pLevel) {
+        return read(pInv) != null;
     }
 
     @Override
     public ItemStack assemble(CraftingInput pInv) {
-        ItemStack trim = ItemStack.EMPTY;
-        ItemStack dyeStack = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            if (isTrim(s)) trim = s;
-            else if (s.getItem() instanceof DyeItem) dyeStack = s;
-        }
-        DyeColor dyeColor = dyeStack.isEmpty() ? null : dyeStack.get(DataComponents.DYE);
-        if (trim.isEmpty() || dyeColor == null) return ItemStack.EMPTY;
-        ItemStack result = trim.copy();
-        result.setCount(1);
-        return applyDye(result, dyeColor);
+        Grid grid = read(pInv);
+        DyeColor dyeColor = grid == null ? null : grid.dye().get(DataComponents.DYE);
+        if (dyeColor == null) return ItemStack.EMPTY;
+        return applyDye(grid.trim().copyWithCount(1), dyeColor);
     }
 
     @Override
