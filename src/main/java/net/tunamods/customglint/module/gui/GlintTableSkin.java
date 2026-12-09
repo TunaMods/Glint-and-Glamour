@@ -68,7 +68,7 @@ class GlintTableSkin {
         g.fill(x + s - 1, y, x + s, y + s, guiLight);
     }
 
-    // ── Skins ─────────────────────────────────────────────────────────────────
+    //region Skins
 
     static final GlintTableSkin DEFAULT = new GlintTableSkin("Default");
     static final GlintTableSkin DARK = new GlintTableSkin("Dark");
@@ -126,4 +126,5 @@ class GlintTableSkin {
         for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
         return 0;
     }
+    //endregion
 }

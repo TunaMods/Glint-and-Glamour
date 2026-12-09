@@ -59,7 +59,7 @@ class GlintWandSkin {
         g.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, guiShadow);
     }
 
-    // ── Skins ─────────────────────────────────────────────────────────────────
+    //region Skins
 
     static final GlintWandSkin DEFAULT = new GlintWandSkin("Default");
     static final GlintWandSkin DARK = new GlintWandSkin("Dark");
@@ -112,4 +112,5 @@ class GlintWandSkin {
         for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
         return 0;
     }
+    //endregion
 }
