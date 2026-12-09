@@ -1,13 +1,5 @@
 package net.tunamods.customglint.module.gui;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.resources.Identifier;
-import net.tunamods.customglint.common.CustomGlint;
-
-import java.util.Locale;
-
 /**
  * A Glint Wand (editor) skin, the wand counterpart to {@link GlintTableSkin}. A background PNG plus a
  * palette for everything the screen draws over it (buttons, swatches, labels, the channel fields). The
@@ -16,50 +8,20 @@ import java.util.Locale;
  * palette and a matching {@code glint_wand_<name>.png}; the in-window button cycles them and the choice
  * persists separately from the table's skin.
  */
-class GlintWandSkin {
+class GlintWandSkin extends GuiSkin {
 
-    final String name;
-
-    // Frame / bevel palette (shared shape with GlintTableSkin).
-    int guiFace, guiLight, guiShadow, guiBorder;
-    int btnHover, btnDisabled;
-
-    // Text palette. labelHdr = primary text; accent = section headers; labelDim = secondary captions;
+    // Text palette. accent = section headers; labelDim = secondary captions;
     // chR/chG/chB = the R/G/B channel captions (kept hued, picked to read on this theme's background).
-    int labelHdr, accent, labelDim;
+    int accent, labelDim;
     int chR, chG, chB;
-    int costOk, costBad;
 
-    // Layer-tab faces + the selection ring.
     int tabActive, tabIdle, ring;
 
-    /** Background texture: the window frame, divider and preview recess. */
-    Identifier bgTexture;
-
     GlintWandSkin(String name) {
-        this.name = name;
+        super(name, "glint_wand_");
     }
 
-    void texture(Identifier t) {
-        this.bgTexture = t;
-    }
-
-    /** Blit the background PNG over the full panel. */
-    void windowPanel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        g.blit(RenderPipelines.GUI_TEXTURED, bgTexture, x, y, 0f, 0f, w, h, w, h);
-    }
-
-    /** A raised button / small panel with the given face colour. */
-    void raised(GuiGraphicsExtractor g, int x, int y, int w, int h, int face) {
-        g.fill(x, y, x + w, y + h, guiBorder);
-        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, face);
-        g.fill(x + 1, y + 1, x + w - 1, y + 2, guiLight);
-        g.fill(x + 1, y + 1, x + 2, y + h - 1, guiLight);
-        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, guiShadow);
-        g.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, guiShadow);
-    }
-
-    // ── Skins ─────────────────────────────────────────────────────────────────
+    //region Skins
 
     static final GlintWandSkin DEFAULT = new GlintWandSkin("Default");
     static final GlintWandSkin DARK = new GlintWandSkin("Dark");
@@ -90,18 +52,8 @@ class GlintWandSkin {
 
     static final GlintWandSkin[] ALL = { DEFAULT, DARK, FORGE };
 
-    static {
-        // Background PNG per skin: assets/customglint/textures/gui/glint_wand_<name>.png
-        for (GlintWandSkin s : ALL) {
-            s.texture(CustomGlint.res("textures/gui/glint_wand_" + s.name.toLowerCase(Locale.ROOT) + ".png"));
-        }
-    }
-
-    /** Warm every skin's background PNG so cycling skins in-menu doesn't trigger a first-time cold load
-     *  (disk read + PNG decode + GPU upload) mid-interaction. Idempotent, getTexture caches after the
-     *  first load, so this only does work the first time the wand editor is opened in a session. */
     static void preloadTextures() {
-        for (GlintWandSkin s : ALL) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
+        preloadTextures(ALL);
     }
 
     static GlintWandSkin byIndex(int i) {
@@ -109,7 +61,7 @@ class GlintWandSkin {
     }
 
     static int indexOf(GlintWandSkin s) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
-        return 0;
+        return indexOf(ALL, s);
     }
+    //endregion
 }

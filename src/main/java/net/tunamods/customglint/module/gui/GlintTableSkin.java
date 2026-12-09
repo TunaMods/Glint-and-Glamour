@@ -1,12 +1,6 @@
 package net.tunamods.customglint.module.gui;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.resources.Identifier;
-import net.tunamods.customglint.common.CustomGlint;
-
-import java.util.Locale;
 
 /**
  * A Glint Table skin: a background PNG plus a small palette for the elements the screen draws over it
@@ -15,52 +9,23 @@ import java.util.Locale;
  * {@link #ALL} with its palette and dropping a matching {@code glint_table_<name>.png}; the in-table button
  * cycles them and the choice persists.
  */
-class GlintTableSkin {
+class GlintTableSkin extends GuiSkin {
 
-    final String name;
-
-    // Palette for the code-drawn overlays (copied into the screen by applySkin).
-    int guiFace, guiLight, guiShadow, guiBorder;
     int slotFace, slotDark;
-    int labelHdr, costOk, costBad;
     int ringMain, ringDonor;
     int dimGhost, dimPreview;
-    int colorUnset, btnDisabled, hoverTint, btnHover;
-
-    /** Background texture: the window, recesses and fixed slot wells. */
-    Identifier bgTexture;
+    int colorUnset, hoverTint;
 
     GlintTableSkin(String name) {
-        this.name = name;
+        super(name, "glint_table_");
     }
 
-    void texture(Identifier t) {
-        this.bgTexture = t;
-    }
-
-    /** Blit the background PNG over the full window. */
-    void windowPanel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        g.blit(RenderPipelines.GUI_TEXTURED, bgTexture, x, y, 0f, 0f, w, h, w, h);
-    }
-
-    /** A raised button / small panel with the given face color. */
-    void raised(GuiGraphicsExtractor g, int x, int y, int w, int h, int face) {
-        g.fill(x, y, x + w, y + h, guiBorder);
-        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, face);
-        g.fill(x + 1, y + 1, x + w - 1, y + 2, guiLight);
-        g.fill(x + 1, y + 1, x + 2, y + h - 1, guiLight);
-        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, guiShadow);
-        g.fill(x + w - 2, y + 1, x + w - 1, y + h - 1, guiShadow);
-    }
-
-    /** A sunken 18×18 slot well at (sx, sy), the scrolling grid cells and the toggle dye wells. */
     void slotWell(GuiGraphicsExtractor g, int sx, int sy) {
         g.fill(sx, sy, sx + 18, sy + 18, guiLight);
         g.fill(sx, sy, sx + 17, sy + 17, slotDark);
         g.fill(sx + 1, sy + 1, sx + 17, sy + 17, slotFace);
     }
 
-    /** A 1px sunken bevel over a square cell (frames the layer / color shards). */
     void shardBevel(GuiGraphicsExtractor g, int x, int y, int s) {
         g.fill(x, y, x + s, y + 1, slotDark);
         g.fill(x, y, x + 1, y + s, slotDark);
@@ -68,7 +33,7 @@ class GlintTableSkin {
         g.fill(x + s - 1, y, x + s, y + s, guiLight);
     }
 
-    // ── Skins ─────────────────────────────────────────────────────────────────
+    //region Skins
 
     static final GlintTableSkin DEFAULT = new GlintTableSkin("Default");
     static final GlintTableSkin DARK = new GlintTableSkin("Dark");
@@ -104,18 +69,8 @@ class GlintTableSkin {
             DEFAULT, DARK, FORGE
     };
 
-    static {
-        // Background PNG per skin: assets/customglint/textures/gui/glint_table_<name>.png
-        for (GlintTableSkin s : ALL) {
-            s.texture(CustomGlint.res("textures/gui/glint_table_" + s.name.toLowerCase(Locale.ROOT) + ".png"));
-        }
-    }
-
-    /** Warm every skin's background PNG so cycling skins in-menu doesn't trigger a first-time cold load
-     *  (disk read + PNG decode + GPU upload) mid-interaction. Idempotent, getTexture caches after the
-     *  first load, so this only does work the first time the table is opened in a session. */
     static void preloadTextures() {
-        for (GlintTableSkin s : ALL) Minecraft.getInstance().getTextureManager().getTexture(s.bgTexture);
+        preloadTextures(ALL);
     }
 
     static GlintTableSkin byIndex(int i) {
@@ -123,7 +78,7 @@ class GlintTableSkin {
     }
 
     static int indexOf(GlintTableSkin s) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == s) return i;
-        return 0;
+        return indexOf(ALL, s);
     }
+    //endregion
 }

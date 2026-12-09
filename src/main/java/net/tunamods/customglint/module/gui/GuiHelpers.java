@@ -8,20 +8,19 @@ import java.util.Locale;
 final class GuiHelpers {
     private GuiHelpers() {}
 
-    /** Step a speed/scale value up: 0.10 increments below 1×, 0.5 above; capped at 8. */
+    // 0.10 steps below 1x, 0.5 above, capped at 8.
     static float stepUp(float v) {
         float nv = v < 1.0f ? v + 0.10f : v + 0.5f;
         return Math.min(8.0f, Math.round(nv * 100f) / 100f);
     }
 
-    /** Step a speed/scale value down: 0.5 decrements above 1×, 0.10 below; floored at 0.10. */
+    // 0.5 steps above 1x, 0.10 below, floored at 0.10.
     static float stepDown(float v) {
         float nv = v <= 1.0f ? v - 0.10f : v - 0.5f;
         return Math.max(0.10f, Math.round(nv * 100f) / 100f);
     }
 
-    /** Value for a stepper caption: whole numbers show as ints, fractions to at most two places with any
-     *  trailing zero trimmed, so 2.0 reads "2" and 1.50 reads "1.5". */
+    // A stepper caption: 2.0 reads "2" and 1.50 reads "1.5".
     static String fmtVal(float v) {
         // Locale.ROOT: a comma-decimal locale would render 1.5 as "1,5" and the trailing-zero trim below
         // (and the GUI's fixed-width value fields) both assume a '.' separator.
@@ -29,7 +28,14 @@ final class GuiHelpers {
                 : String.format(Locale.ROOT, "%.2f", v).replaceAll("0+$", "");
     }
 
-    /** Tiny 7×8 trash-can glyph drawn with fills (the font has no trash glyph). Origin = top-left. */
+    // 7x8, drawn with fills: the font has no trash glyph. (x, y) is its top-left.
+    // Mouse Y to row for a scrollbar drag: the grab point is the thumb's centre, and the travel is the track
+    // minus the thumb, so the last row lands exactly when the thumb bottoms out.
+    static int rowFromTrack(double my, int trackY, int trackH, int thumbH, int maxRow) {
+        float f = (float) ((my - trackY - thumbH / 2.0) / Math.max(1, trackH - thumbH));
+        return Math.round(Math.max(0f, Math.min(1f, f)) * maxRow);
+    }
+
     static void drawTrashIcon(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x + 2, y, x + 5, y + 1, color);          // handle nub
         g.fill(x, y + 1, x + 7, y + 2, color);          // lid
