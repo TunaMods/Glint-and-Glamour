@@ -26,23 +26,11 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * {@code /glint rule}: turns the glint on the item in your hand into a rule that saves to
- * {@code config/glint-and-glamour/rules.json} (see {@link GlintRules} for what each kind does).
- *
- * <pre>
- * /glint rule loot &lt;loot table&gt;   this item gets the glint when rolled from that loot table
- * /glint rule drop &lt;entity type&gt;  this item gets the glint when that mob drops it
- * /glint rule item                every stack of this item renders with the glint
- * /glint rule list                every rule
- * /glint rule remove &lt;item&gt;       delete every rule for that item
- * /glint rule remove &lt;item&gt; &lt;kind&gt; delete only its loot, drop or item rules
- * /glint rule reload              re-read rules.json after editing it by hand
- * </pre>
- *
- * Hung off {@code /glint}, so it inherits that command's op level 2 requirement.
- */
+// Hung off /glint, so it takes that command's op level 2.
 public final class GlintRuleCommand {
+
+    private static final String LANG = "commands.customglint.rule.";
+
     private GlintRuleCommand() {}
 
     // Both providers read the server's own lists, so modded loot tables and mobs tab-complete too.
@@ -88,7 +76,7 @@ public final class GlintRuleCommand {
     private static int add(CommandSourceStack source, Kind kind, @Nullable Identifier target) {
         ServerPlayer player = source.getPlayer();
         if (player == null) {
-            source.sendFailure(Component.literal("Must be a player: the rule copies the glint off your held item"));
+            source.sendFailure(Component.translatable(LANG + "need_player"));
             return 0;
         }
         ItemStack held = player.getItemInHand(InteractionHand.MAIN_HAND);
@@ -96,17 +84,16 @@ public final class GlintRuleCommand {
         // Loot and drop rules copy the glow outline too, so a glow-only item is a valid template for them. An
         // item rule renders the layers alone, so it needs at least one.
         if (held.isEmpty() || !(hasLayers || (kind != Kind.ITEM && CustomGlint.isGlowing(held)))) {
-            source.sendFailure(Component.literal(
-                    "Hold the item the rule is for, with its glint already on it (use the Glint Wand or /glint apply)"));
+            source.sendFailure(Component.translatable(LANG + "need_item"));
             return 0;
         }
 
         if (kind == Kind.LOOT && !lootTables(source.getServer()).contains(target)) {
-            source.sendFailure(Component.literal("Unknown loot table '" + target + "'"));
+            source.sendFailure(Component.translatable(LANG + "unknown_loot", String.valueOf(target)));
             return 0;
         }
         if (kind == Kind.DROP && !BuiltInRegistries.ENTITY_TYPE.containsKey(target)) {
-            source.sendFailure(Component.literal("Unknown entity type '" + target + "'"));
+            source.sendFailure(Component.translatable(LANG + "unknown_entity", String.valueOf(target)));
             return 0;
         }
 
@@ -116,25 +103,24 @@ public final class GlintRuleCommand {
         boolean saved = GlintRules.save();
         if (kind == Kind.ITEM) GlintRules.syncAll();
 
-        String glowNote = kind == Kind.ITEM && CustomGlint.isGlowing(held)
-                ? ". Item rules show the glint only, not the glow outline" : "";
-        String msg = (replaced ? "Replaced rule: " : "Added rule: ") + describe(rule) + glowNote;
-        source.sendSuccess(() -> Component.literal(msg), true);
-        if (!saved) source.sendFailure(Component.literal("Could not write " + GlintRules.file() + "; the rule lasts until restart. See the log"));
+        Component line = Component.translatable(LANG + (replaced ? "replaced" : "added"), describe(rule));
+        source.sendSuccess(() -> line, true);
+        if (kind == Kind.ITEM && CustomGlint.isGlowing(held))
+            source.sendSuccess(() -> Component.translatable(LANG + "item_no_glow"), false);
+        if (!saved) source.sendFailure(Component.translatable(LANG + "save_failed", GlintRules.file().toString()));
         return 1;
     }
 
     private static int list(CommandSourceStack source) {
         List<Rule> rules = GlintRules.all();
         if (rules.isEmpty()) {
-            source.sendSuccess(() -> Component.literal(
-                    "No glint rules yet. Hold a glinted item and use /glint rule loot, drop or item"), false);
+            source.sendSuccess(() -> Component.translatable(LANG + "none"), false);
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("Glint rules (" + GlintRules.file() + "):"), false);
+        source.sendSuccess(() -> Component.translatable(LANG + "list_header", GlintRules.file().toString()), false);
         for (Rule r : rules) {
-            String line = "- " + describe(r);
-            source.sendSuccess(() -> Component.literal(line), false);
+            Component line = Component.literal("- ").append(describe(r));
+            source.sendSuccess(() -> line, false);
         }
         return rules.size();
     }
@@ -142,38 +128,38 @@ public final class GlintRuleCommand {
     private static int remove(CommandSourceStack source, Identifier item, @Nullable Kind kind) {
         List<Rule> removed = GlintRules.remove(item, kind);
         if (removed.isEmpty()) {
-            String which = kind == null ? "no rules" : "no " + kind.id + " rules";
-            source.sendFailure(Component.literal(item + " has " + which + ". See /glint rule list"));
+            source.sendFailure(kind == null ? Component.translatable(LANG + "no_rules", item.toString())
+                    : Component.translatable(LANG + "no_rules_of_kind", item.toString(), kind.id));
             return 0;
         }
         boolean saved = GlintRules.save();
         if (removed.stream().anyMatch(r -> r.kind() == Kind.ITEM)) GlintRules.syncAll();
         for (Rule r : removed) {
             // LOOT and DROP wrote the glint into each stack, so those items keep it; ITEM never wrote anything.
-            String note = r.kind() == Kind.ITEM ? "" : ". Items that already got this glint keep it";
-            source.sendSuccess(() -> Component.literal("Removed rule: " + describe(r) + note), true);
+            Component line = Component.translatable(LANG + (r.kind() == Kind.ITEM ? "removed" : "removed_kept"), describe(r));
+            source.sendSuccess(() -> line, true);
         }
-        if (!saved) source.sendFailure(Component.literal("Could not write " + GlintRules.file() + "; see the log"));
+        if (!saved) source.sendFailure(Component.translatable(LANG + "remove_save_failed", GlintRules.file().toString()));
         return removed.size();
     }
 
     private static int reload(CommandSourceStack source) {
         int n = GlintRules.load();
         GlintRules.syncAll();
-        source.sendSuccess(() -> Component.literal("Reloaded " + n + " glint rule" + (n == 1 ? "" : "s")
-                + " from " + GlintRules.file() + " (bad entries are skipped and logged)"), true);
+        String file = GlintRules.file().toString();
+        source.sendSuccess(() -> n == 1 ? Component.translatable(LANG + "reloaded_one", file)
+                : Component.translatable(LANG + "reloaded", n, file), true);
         return n;
     }
 
-    /** Every loot table the server has loaded, modded ones included. 26.1 has no key listing on the reloadable
-     *  registries, so this walks the loot table registry lookup. */
+    // 26.1 has no key listing on the reloadable registries, so this walks the loot table registry lookup.
     private static List<Identifier> lootTables(MinecraftServer server) {
         return server.reloadableRegistries().lookup().lookupOrThrow(Registries.LOOT_TABLE)
                 .listElementIds().map(ResourceKey::identifier).toList();
     }
 
-    /** One line per rule, e.g. {@code loot minecraft:entities/wither, minecraft:nether_star: wave, sparkle + glow}. */
-    private static String describe(Rule r) {
+    // e.g. loot minecraft:entities/wither, minecraft:nether_star: wave, sparkle + glow
+    private static Component describe(Rule r) {
         StringBuilder sb = new StringBuilder(r.kind().id);
         if (r.target() != null) sb.append(' ').append(r.target()).append(',');
         sb.append(' ').append(r.item()).append(": ");
@@ -181,10 +167,10 @@ public final class GlintRuleCommand {
         List<String> designs = new ArrayList<>();
         if (data != null) {
             for (CustomGlint.Layer l : data.layers())
-                designs.add(l.design().equals(CustomGlint.VANILLA) ? "vanilla" : GlintTrimItem.extractPatternName(l.design()));
+                designs.add(CustomGlint.designName(l.design()));
         }
-        sb.append(designs.isEmpty() ? "no layers" : String.join(", ", designs));
-        if (CustomGlint.tagGlowing(r.glint())) sb.append(" + glow");
-        return sb.toString();
+        Component glint = designs.isEmpty() ? Component.translatable(LANG + "no_layers") : Component.literal(String.join(", ", designs));
+        if (CustomGlint.tagGlowing(r.glint())) glint = Component.translatable(LANG + "with_glow", glint);
+        return Component.literal(sb.toString()).append(glint);
     }
 }
