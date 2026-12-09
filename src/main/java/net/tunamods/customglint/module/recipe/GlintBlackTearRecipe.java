@@ -1,61 +1,33 @@
 package net.tunamods.customglint.module.recipe;
 
-import net.tunamods.customglint.module.item.ModItems;
-import net.tunamods.customglint.common.CustomGlint;
-import net.tunamods.customglint.module.item.GlintTrimItem;
-import net.tunamods.customglint.module.item.ModComponents;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.world.level.Level;
+import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.module.item.GlintTrimItem;
+import net.tunamods.customglint.module.item.ModItems;
 
-public class GlintBlackTearRecipe extends CustomRecipe {
-
-    private static final GlintBlackTearRecipe INSTANCE = new GlintBlackTearRecipe();
-    public static final MapCodec<GlintBlackTearRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlintBlackTearRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlintBlackTearRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+/** Black Tear + any glinted item gives the item with its glint and glow stripped. A Glint Trim keeps its design so
+ *  it stays a usable blank. */
+public class GlintBlackTearRecipe extends AbstractTearRecipe {
+    public static final RecipeSerializer<GlintBlackTearRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlintBlackTearRecipe());
 
     public GlintBlackTearRecipe() {}
 
     @Override
-    public boolean matches(CraftingInput pInv, Level pLevel) {
-        boolean hasTear = false;
-        boolean hasGlinted = false;
-        int filled = 0;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (s.isEmpty()) continue;
-            filled++;
-            if (s.getItem() == ModItems.GLINT_BLACK_TEAR.get()) {
-                if (hasTear) return false;
-                hasTear = true;
-            } else if (CustomGlint.has(s)) {
-                if (hasGlinted) return false;
-                hasGlinted = true;
-            } else {
-                return false;
-            }
-        }
-        return filled == 2 && hasTear && hasGlinted;
+    protected boolean isTear(ItemStack stack) {
+        return stack.getItem() == ModItems.GLINT_BLACK_TEAR.get();
+    }
+
+    // The piece's own glint, or the one on its armor trim.
+    @Override
+    protected boolean isTarget(ItemStack stack) {
+        return CustomGlint.has(stack) || CustomGlint.hasTrim(stack);
     }
 
     @Override
-    public ItemStack assemble(CraftingInput pInv) {
-        ItemStack glinted = ItemStack.EMPTY;
-        for (int i = 0; i < pInv.size(); i++) {
-            ItemStack s = pInv.getItem(i);
-            if (!s.isEmpty() && s.getItem() != ModItems.GLINT_BLACK_TEAR.get() && CustomGlint.has(s)) {
-                glinted = s;
-                break;
-            }
-        }
-        if (glinted.isEmpty()) return ItemStack.EMPTY;
+    protected ItemStack apply(ItemStack tear, ItemStack glinted) {
         ItemStack result = glinted.copy();
         result.setCount(1);
         if (result.getItem() instanceof GlintTrimItem) {
@@ -64,17 +36,15 @@ public class GlintBlackTearRecipe extends CustomRecipe {
                 CustomGlint.Data data = CustomGlint.read(result);
                 if (data != null && data.layers().length > 0) pattern = data.layers()[0].design();
             }
-            result.remove(ModComponents.TRIM.get());
+            GlintTrimItem.clear(result);
             CustomGlint.remove(result);
             if (pattern != null) GlintTrimItem.setPattern(result, pattern);
         } else {
             CustomGlint.remove(result);
+            CustomGlint.removeTrim(result);
         }
         return result;
     }
-
-    @Override
-    public boolean isSpecial() { return true; }
 
     @Override
     public RecipeSerializer<? extends CustomRecipe> getSerializer() {

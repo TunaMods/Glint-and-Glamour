@@ -1,6 +1,9 @@
 package net.tunamods.customglint.module.recipe;
 
+import com.mojang.serialization.MapCodec;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -29,6 +32,8 @@ public final class ModRecipes {
             RECIPE_SERIALIZERS.register("glint_layer_tear", () -> GlintLayerTearRecipe.SERIALIZER);
     public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<GlintBlackTearRecipe>> GLINT_BLACK_TEAR_SERIALIZER =
             RECIPE_SERIALIZERS.register("glint_black_tear", () -> GlintBlackTearRecipe.SERIALIZER);
+    public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<GlintMobTearRecipe>> GLINT_MOB_TEAR_SERIALIZER =
+            RECIPE_SERIALIZERS.register("glint_mob_tear", () -> GlintMobTearRecipe.SERIALIZER);
     public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<GlintTrimSpeedRecipe>> GLINT_TRIM_SPEED_SERIALIZER =
             RECIPE_SERIALIZERS.register("glint_trim_speed", () -> GlintTrimSpeedRecipe.SERIALIZER);
     public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<GlintTrimScaleRecipe>> GLINT_TRIM_SCALE_SERIALIZER =
@@ -47,6 +52,10 @@ public final class ModRecipes {
             RECIPE_SERIALIZERS.register("trim_powder_craft", () -> TrimPowderRecipe.SERIALIZER);
     public static final DeferredHolder<RecipeSerializer<?>, RecipeSerializer<GlintGuideRecipe>> GLINT_GUIDE_SERIALIZER =
             RECIPE_SERIALIZERS.register("glint_guide", () -> GlintGuideRecipe.SERIALIZER);
+
+    static <T extends Recipe<?>> RecipeSerializer<T> unitSerializer(T recipe) {
+        return new RecipeSerializer<>(MapCodec.unit(recipe), StreamCodec.unit(recipe));
+    }
 
     public static void register(IEventBus bus) {
         RECIPE_SERIALIZERS.register(bus);

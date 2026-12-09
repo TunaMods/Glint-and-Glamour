@@ -5,16 +5,10 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.level.Level;
 
 public class GlintTrimMergeRecipe extends CustomRecipe {
-    private static final GlintTrimMergeRecipe INSTANCE = new GlintTrimMergeRecipe();
-    public static final MapCodec<GlintTrimMergeRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlintTrimMergeRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlintTrimMergeRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlintTrimMergeRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlintTrimMergeRecipe());
 
     public GlintTrimMergeRecipe() {}
 
@@ -27,6 +21,8 @@ public class GlintTrimMergeRecipe extends CustomRecipe {
             if (!(s.getItem() instanceof GlintTrimItem)) return false;
             if (GlintTrimItem.getPattern(s) == null) return false;
             if (GlintTrimItem.getColors(s).length == 0) return false;
+            // Merging pools the config's colors, which a multi-layer trim does not draw from.
+            if (GlintTrimItem.isMultiLayer(s)) return false;
             trimCount++;
         }
         return trimCount >= 2;

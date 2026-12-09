@@ -1,8 +1,5 @@
 package net.tunamods.customglint.module.recipe;
 
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
@@ -15,10 +12,7 @@ import net.tunamods.customglint.module.item.ModItems;
 /** Any Glint Trim or Glow Trim with a Book makes a fresh Glint Guide. JEI shows it through the plugin's own display. */
 public class GlintGuideRecipe extends CustomRecipe {
 
-    private static final GlintGuideRecipe INSTANCE = new GlintGuideRecipe();
-    public static final MapCodec<GlintGuideRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlintGuideRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlintGuideRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlintGuideRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlintGuideRecipe());
 
     public GlintGuideRecipe() {}
 
@@ -42,12 +36,6 @@ public class GlintGuideRecipe extends CustomRecipe {
     @Override
     public ItemStack assemble(CraftingInput inv) {
         return GlintGuide.create();
-    }
-
-    // A custom recipe has no display for the recipe book, like the other trim recipes here.
-    @Override
-    public boolean isSpecial() {
-        return true;
     }
 
     @Override

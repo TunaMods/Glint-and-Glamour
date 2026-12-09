@@ -1,8 +1,5 @@
 package net.tunamods.customglint.module.recipe;
 
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -22,10 +19,7 @@ import net.tunamods.customglint.module.item.ModItems;
  */
 public class TrimPowderRecipe extends CustomRecipe {
 
-    private static final TrimPowderRecipe INSTANCE = new TrimPowderRecipe();
-    public static final MapCodec<TrimPowderRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, TrimPowderRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<TrimPowderRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<TrimPowderRecipe> SERIALIZER = ModRecipes.unitSerializer(new TrimPowderRecipe());
 
     private static final int POWDER_COUNT = 4;
     private static final int GLOWSTONE_COUNT = 2;

@@ -1,20 +1,15 @@
 package net.tunamods.customglint.module.recipe;
 
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 
-/** Glint Trim + 1..8 Redstone -> the same trim animating at that many times the base speed. */
+/** N redstone set the speed N half-steps above 1x, as N redstone buys at the Glint Table. */
 public class GlintTrimSpeedRecipe extends AbstractTrimAmountRecipe {
-    private static final GlintTrimSpeedRecipe INSTANCE = new GlintTrimSpeedRecipe();
-    public static final MapCodec<GlintTrimSpeedRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlintTrimSpeedRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlintTrimSpeedRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlintTrimSpeedRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlintTrimSpeedRecipe());
 
     public GlintTrimSpeedRecipe() {}
 
@@ -23,7 +18,7 @@ public class GlintTrimSpeedRecipe extends AbstractTrimAmountRecipe {
 
     @Override
     protected ItemStack apply(ItemStack trimCopy, int count) {
-        GlintTrimItem.setSpeed(trimCopy, (float) count);
+        GlintTrimItem.setSpeed(trimCopy, CustomGlint.stepsAbove(count));
         return trimCopy;
     }
 

@@ -7,17 +7,9 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 
-/** Glow Trim + Dye -> Glow Trim with one more color appended (cap 8). The Glint counterpart replaces the
- *  color instead of appending. */
 public class GlowTrimDyeRecipe extends AbstractTrimDyeRecipe {
-    private static final GlowTrimDyeRecipe INSTANCE = new GlowTrimDyeRecipe();
-    public static final MapCodec<GlowTrimDyeRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlowTrimDyeRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlowTrimDyeRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlowTrimDyeRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlowTrimDyeRecipe());
 
     public GlowTrimDyeRecipe() {}
 
