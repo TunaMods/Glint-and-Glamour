@@ -4,6 +4,8 @@ license="${mod_license}"
 
 [[mixins]]
 config="custom_glint.mixins.json"
+[[mixins]]
+config="custom_glint.sodium.mixins.json"
 
 [[mods]]
 modId="customglint_api"
