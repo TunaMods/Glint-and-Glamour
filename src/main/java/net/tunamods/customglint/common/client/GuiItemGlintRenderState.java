@@ -8,6 +8,8 @@ import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import org.joml.Matrix3x2f;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+
 /**
  * One live glint-overlay quad over a glinted item's cached GUI icon, the GUI analog of one glint layer
  * (one colour) in the world {@code applyGlint}. {@code GuiRendererMixin} emits one of these per layer/colour
@@ -22,30 +24,66 @@ import org.jspecify.annotations.Nullable;
  */
 public final class GuiItemGlintRenderState implements GuiElementRenderState {
 
-    private final TextureSetup textureSetup;
-    private final Matrix3x2f pose;
-    private final int x0, y0, x1, y1;
-    private final float u0, u1, v0, v1;
-    private final int color;                    // animated layer colour, ARGB
-    private final int scrollXPacked, scrollYPacked; // scroll vector (design-UV, wrapped to 0..1) * 16000 (short)
-    private final int psPacked;                 // patternScale * 4096 (short)
-    private final int modeAspect;               // guiScale (low 7 bits) | atlas-mode bit 7 | atlas cell (bits 8-15)
-    private final @Nullable ScreenRectangle scissorArea;
-    private final @Nullable ScreenRectangle bounds;
+    private TextureSetup textureSetup;
+    private Matrix3x2f pose;
+    private int x0, y0, x1, y1;
+    private float u0, u1, v0, v1;
+    private int color;                    // animated layer colour, ARGB
+    private int scrollXPacked, scrollYPacked; // scroll vector (design-UV, wrapped to 0..1) * 16000 (short)
+    private int psPacked;                 // patternScale * 4096 (short)
+    private int modeAspect;               // guiScale (low 7 bits) | atlas-mode bit 7 | atlas cell (bits 8-15)
+    private @Nullable ScreenRectangle scissorArea;
+    private @Nullable ScreenRectangle bounds;
 
-    public GuiItemGlintRenderState(TextureSetup textureSetup, Matrix3x2f pose,
+    private GuiItemGlintRenderState() {}
+
+    // One state per glint layer per colour per icon per frame, and the GUI holds them for that frame only, so
+    // they are reused from frame to frame: 90 icons of 8 layers of 8 colours were 5760 states and 524 KB a frame
+    // (suites 224535 and 225609, gui_glint_8x8_simultaneous). Render thread only.
+    private static final ArrayList<GuiItemGlintRenderState> POOL = new ArrayList<>();
+    private static int inUse, poolFrame = -1;
+    // The most states one frame took since the last trim, and the frames counted toward the next.
+    private static int windowPeak, windowFrames;
+
+    // Once a frame, before the frame counter moves on (CustomGlintRenderer.endFrameBatches).
+    static void trimPool() {
+        if (poolFrame == CustomGlintRenderer.glintFrame()) windowPeak = Math.max(windowPeak, inUse);
+        if (++windowFrames < CustomGlintRenderer.POOL_TRIM_FRAMES) return;
+        if (POOL.size() > windowPeak) {
+            POOL.subList(windowPeak, POOL.size()).clear();
+            POOL.trimToSize();
+        }
+        windowPeak = 0;
+        windowFrames = 0;
+    }
+
+    public static GuiItemGlintRenderState obtain(TextureSetup textureSetup, Matrix3x2f pose,
             int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,
             int color, int scrollXPacked, int scrollYPacked, int psPacked, int modeAspect,
             @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds) {
-        this.textureSetup = textureSetup;
-        this.pose = pose;
-        this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1;
-        this.u0 = u0; this.u1 = u1; this.v0 = v0; this.v1 = v1;
-        this.color = color;
-        this.scrollXPacked = scrollXPacked; this.scrollYPacked = scrollYPacked;
-        this.psPacked = psPacked; this.modeAspect = modeAspect;
-        this.scissorArea = scissorArea;
-        this.bounds = bounds;
+        int frame = CustomGlintRenderer.glintFrame();
+        if (frame != poolFrame) {
+            poolFrame = frame;
+            inUse = 0;
+        }
+        GuiItemGlintRenderState s;
+        if (inUse < POOL.size()) {
+            s = POOL.get(inUse);
+        } else {
+            s = new GuiItemGlintRenderState();
+            POOL.add(s);
+        }
+        inUse++;
+        s.textureSetup = textureSetup;
+        s.pose = pose;
+        s.x0 = x0; s.y0 = y0; s.x1 = x1; s.y1 = y1;
+        s.u0 = u0; s.u1 = u1; s.v0 = v0; s.v1 = v1;
+        s.color = color;
+        s.scrollXPacked = scrollXPacked; s.scrollYPacked = scrollYPacked;
+        s.psPacked = psPacked; s.modeAspect = modeAspect;
+        s.scissorArea = scissorArea;
+        s.bounds = bounds;
+        return s;
     }
 
     @Override
