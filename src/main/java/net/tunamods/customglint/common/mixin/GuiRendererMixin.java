@@ -16,15 +16,18 @@ import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CgGlintHolder;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlintPipelines;
+import net.tunamods.customglint.common.client.GnetumProbe;
 import net.tunamods.customglint.common.client.GuiItemChromaticRenderState;
 import net.tunamods.customglint.common.client.GuiItemGlintRenderState;
 import org.joml.Matrix3x2f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -50,21 +53,29 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GuiRenderer.class)
 public class GuiRendererMixin {
 
-    /** Halo thickness in ITEM pixels, the blit quad is grown by this much on every side to give the outward
-     *  halo room outside the 16x16 icon. MUST equal {@code MARGIN} in {@code core/gui_item_outline.fsh}
-     *  (the shader derives its SCALE and dilation radius from the same value). Tune both together. */
+    // Halo thickness in ITEM pixels, the blit quad is grown by this much on every side to give the outward
+    // halo room outside the 16x16 icon. MUST equal MARGIN in core/gui_item_outline.fsh
+    // (the shader derives its SCALE and dilation radius from the same value). Tune both together.
     private static final int OUTLINE_MARGIN = 1;
 
     @Shadow @Final private GuiRenderState renderState;
 
     @Inject(method = "submitBlitFromItemAtlas", at = @At("HEAD"), require = 0)
     private void cg_itemGlowHalo(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView, CallbackInfo ci) {
+        long started = GlintProfiler.begin();
+        boolean added = cg_glowHalo(itemState, slotView);
+        GlintProfiler.end(GlintProfiler.Stat.GUI_GLOW, started);
+        if (added && GnetumProbe.inHudPass()) GlintProfiler.count(GlintProfiler.Stat.GNETUM_HUD);
+    }
+
+    @Unique
+    private boolean cg_glowHalo(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView) {
         ItemStackRenderState rs = itemState.itemStackRenderState();
-        if (!(rs instanceof CgGlintHolder holder)) return;
+        if (!(rs instanceof CgGlintHolder holder)) return false;
         boolean glowing = holder.customglint$isGlowing();
         int[] gc = holder.customglint$getGlowColors();
         boolean hasColors = gc != null && gc.length > 0;
-        if (!glowing && !hasColors) return;
+        if (!glowing && !hasColors) return false;
 
         // Use game time (computeAnimatedGlowColor), NOT the wall-clock GUI variant, so the halo runs on the
         // same clock as the trim's tinted edge texture (GlowTintSource, also game time) and the in-world ring.
@@ -93,7 +104,7 @@ public class GuiRendererMixin {
         int guiScale = CustomGlintRenderer.frameGuiScale();
         color = (color & 0x00FFFFFF) | (guiScale << 24);
 
-        TextureSetup tex = TextureSetup.singleTexture(slotView.textureView(),
+        TextureSetup tex = cg_single(slotView.textureView(),
                 RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST));
         // Grow the blit quad by OUTLINE_MARGIN item-pixels on every side so the outward halo has room to draw
         // OUTSIDE the 16x16 icon. UVs stay pinned to the atlas slot, so the icon appears at SCALE inside the
@@ -111,21 +122,28 @@ public class GuiRendererMixin {
                 GlintPipelines.GUI_ITEM_OUTLINE, tex, itemState.pose(),
                 x0, y0, x1, y1,
                 slotView.u0(), slotView.u1(), slotView.v0(), slotView.v1(), color, scissor));
+        return true;
     }
 
-    /**
-     * Draws the animated glint LIVE over the cached icon, for items flagged by {@code CuboidItemModelWrapperMixin}
-     * as overlay items (flat GUI icons whose base is cached static instead of re-baking every frame). One
-     * {@link GuiItemGlintRenderState} is emitted per glint layer/colour, the GUI analog of {@code applyGlint}'s
-     * per-layer multi-consumer, added as a GLYPH so it draws on top of the opaque icon (glyphs render after
-     * the node's sorted elements). The scroll scalars are wall-clock, matching the in-hand glint exactly.
-     */
+    // Draws the animated glint LIVE over the cached icon, for items flagged by CuboidItemModelWrapperMixin
+    // as overlay items (flat GUI icons whose base is cached static instead of re-baking every frame). One
+    // GuiItemGlintRenderState is emitted per glint layer/colour, the GUI analog of applyGlint's
+    // per-layer multi-consumer, added as a GLYPH so it draws on top of the opaque icon (glyphs render after
+    // the node's sorted elements). The scroll scalars are wall-clock, matching the in-hand glint exactly.
     @Inject(method = "submitBlitFromItemAtlas", at = @At("HEAD"), require = 0)
     private void cg_itemGlintOverlay(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView, CallbackInfo ci) {
+        long started = GlintProfiler.begin();
+        boolean added = cg_glintOverlay(itemState, slotView);
+        GlintProfiler.end(GlintProfiler.Stat.GUI_GLINT, started);
+        if (added && GnetumProbe.inHudPass()) GlintProfiler.count(GlintProfiler.Stat.GNETUM_HUD);
+    }
+
+    @Unique
+    private boolean cg_glintOverlay(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView) {
         ItemStackRenderState rs = itemState.itemStackRenderState();
-        if (!(rs instanceof CgGlintHolder holder) || !holder.customglint$isGuiGlintOverlay()) return;
+        if (!(rs instanceof CgGlintHolder holder) || !holder.customglint$isGuiGlintOverlay()) return false;
         CustomGlint.Data glint = holder.customglint$getGlint();
-        if (glint == null) return;
+        if (glint == null) return false;
 
         // guiScale only, the shader derives the slot UV size from it. (The block-atlas aspect that used to
         // ride the high bits is gone: forGlint's U:V density ratio is intrinsic, reproduced by a constant
@@ -151,7 +169,7 @@ public class GuiRendererMixin {
                 var palTex = Minecraft.getInstance().getTextureManager().getTexture(palId);
                 GpuTextureView palView = palTex != null ? palTex.getTextureView() : null;
                 if (palView == null) continue;
-                TextureSetup ctex = TextureSetup.doubleTexture(slotView.textureView(), slotSampler, palView, designSampler);
+                TextureSetup ctex = cg_double(slotView.textureView(), slotSampler, palView, designSampler);
                 // × the flat-item match factor so the inventory icon's oil-slick density equals the in-world
                 // held item's (and thus worn armor's). The world flat-item RT applies the same factor.
                 int psPackedC = Math.min(32767, Math.round(
@@ -175,7 +193,7 @@ public class GuiRendererMixin {
             Integer cell = CustomGlintRenderer.guiDesignCellIndex(layer.design());
             GpuTextureView atlasView = cell != null ? CustomGlintRenderer.guiDesignAtlasView() : null;
             if (cell != null && atlasView != null) {
-                tex = TextureSetup.doubleTexture(slotView.textureView(), slotSampler,
+                tex = cg_double(slotView.textureView(), slotSampler,
                         atlasView, CustomGlintRenderer.guiDesignAtlasSampler());
                 modeAspect = (guiScale & 127) | (1 << 7) | ((cell & 255) << 8);
             } else {
@@ -186,7 +204,7 @@ public class GuiRendererMixin {
                 var designTex = Minecraft.getInstance().getTextureManager().getTexture(texId);
                 GpuTextureView designView = designTex != null ? designTex.getTextureView() : null;
                 if (designView == null) continue;
-                tex = TextureSetup.doubleTexture(slotView.textureView(), slotSampler, designView, designSampler);
+                tex = cg_double(slotView.textureView(), slotSampler, designView, designSampler);
                 modeAspect = guiScale & 127;
             }
             int[] colors = EntityGlintRender.layerColors(layer);
@@ -206,8 +224,39 @@ public class GuiRendererMixin {
                         layer.speed(), 0, cc, psPacked, modeAspect, scrollDir, scrollOffset, millis, scissor, bounds);
             }
         }
+        return true;
     }
 
+    // The last setups built. Every glinted icon in a frame samples the same slot atlas, and with the design atlas
+    // the same second texture too, so one TextureSetup serves them where each layer of each icon built its own.
+    @Unique private static GpuTextureView cg_singleView, cg_doubleView0, cg_doubleView1;
+    @Unique private static GpuSampler cg_singleSampler, cg_doubleSampler0, cg_doubleSampler1;
+    @Unique private static TextureSetup cg_singleSetup, cg_doubleSetup;
+
+    @Unique
+    private static TextureSetup cg_single(GpuTextureView view, GpuSampler sampler) {
+        if (cg_singleSetup == null || cg_singleView != view || cg_singleSampler != sampler) {
+            cg_singleSetup = TextureSetup.singleTexture(view, sampler);
+            cg_singleView = view;
+            cg_singleSampler = sampler;
+        }
+        return cg_singleSetup;
+    }
+
+    @Unique
+    private static TextureSetup cg_double(GpuTextureView view0, GpuSampler sampler0, GpuTextureView view1, GpuSampler sampler1) {
+        if (cg_doubleSetup == null || cg_doubleView0 != view0 || cg_doubleSampler0 != sampler0
+                || cg_doubleView1 != view1 || cg_doubleSampler1 != sampler1) {
+            cg_doubleSetup = TextureSetup.doubleTexture(view0, sampler0, view1, sampler1);
+            cg_doubleView0 = view0;
+            cg_doubleSampler0 = sampler0;
+            cg_doubleView1 = view1;
+            cg_doubleSampler1 = sampler1;
+        }
+        return cg_doubleSetup;
+    }
+
+    @Unique
     private void cg_emitGlint(TextureSetup tex, Matrix3x2f pose, int x0, int y0, int x1, int y1,
             GuiItemAtlas.SlotView slotView, int color, double speed, int colorIdx, int cc, int psPacked,
             int modeAspect, int scrollDir, float scrollOffset, long millis, ScreenRectangle scissor, ScreenRectangle bounds) {
@@ -233,7 +282,7 @@ public class GuiRendererMixin {
         scrollY -= (float) Math.floor(scrollY);
         int scrollXPacked = Math.round(scrollX * 16000.0f);
         int scrollYPacked = Math.round(scrollY * 16000.0f);
-        renderState.addGlyphToCurrentLayer(new GuiItemGlintRenderState(tex, pose,
+        renderState.addGlyphToCurrentLayer(GuiItemGlintRenderState.obtain(tex, pose,
                 x0, y0, x1, y1, slotView.u0(), slotView.u1(), slotView.v0(), slotView.v1(),
                 color, scrollXPacked, scrollYPacked, psPacked, modeAspect, scissor, bounds));
     }

@@ -41,15 +41,16 @@ public class ItemModelResolverMixin {
         holder.customglint$setGlowSpeed(state.glowSpeed());
         holder.customglint$setGlowInterp(state.glowInterp());
 
-        // A GUI-baked glinted item that no wrapper claimed for the live flat overlay bakes its glint into
-        // the cached atlas icon as a single STATIC frame. Flat items (CuboidItemModelWrapperMixin) and
-        // shield/trident (SpecialModelWrapperMixin) set the overlay flag and scroll the glint live on top;
-        // a modded special-model item like a Sophisticated Backpack sets neither, so its baked glint never
-        // moved in the inventory. Mark it animated so the atlas re-bakes each frame and the glint scrolls,
-        // matching the in-hand look. Gated on the overlay flag being UNSET so overlay items keep the cheaper
-        // cached path (only these baked special-model icons pay the per-frame re-bake).
-        if (glint != null && displayContext == ItemDisplayContext.GUI && !holder.customglint$isGuiGlintOverlay()) {
-            output.setAnimated();
+        // A glinted GUI icon no wrapper claimed for the live flat overlay: a modded model type such as a
+        // Sophisticated Backpack (flat items are claimed by CuboidItemModelWrapperMixin, shield and trident by
+        // SpecialModelWrapperMixin). It takes the overlay too: the base icon bakes once and the glint scrolls
+        // over it. It used to be marked animated instead, which re-baked the whole icon into the atlas every
+        // frame to move a glint baked into it: 90 backpack icons cost 6.4 ms a frame that way against 0.9 ms
+        // plain (suite 131214), a clear, the model's passes and 2340 vertices each. A model that marked itself
+        // animated (an enchanted one, whose foil our glint replaces in the bake) is left to re-bake as it asked.
+        if (glint != null && displayContext == ItemDisplayContext.GUI && !holder.customglint$isGuiGlintOverlay()
+                && !output.isAnimated()) {
+            holder.customglint$setGuiGlintOverlay(true);
         }
 
         // The GUI renders items into an atlas cached by getModelIdentity() (see GuiItemAtlas), the
