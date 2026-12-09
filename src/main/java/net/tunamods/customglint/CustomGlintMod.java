@@ -37,15 +37,19 @@ import net.tunamods.customglint.module.advancement.EightByEightTrimTrigger;
 import net.tunamods.customglint.module.advancement.ModTriggers;
 import net.tunamods.customglint.module.block.ModBlockEntities;
 import net.tunamods.customglint.module.block.ModBlocks;
+import net.tunamods.customglint.module.blueprint.FoundTreasures;
+import net.tunamods.customglint.module.menu.GlintTableMenu;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.tunamods.customglint.module.client.GlintTableClientInit;
 import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.tunamods.customglint.module.client.TrimItemColors;
 import net.tunamods.customglint.module.command.GlintCommand;
+import net.tunamods.customglint.module.guide.GlintGuide;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModComponents;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
-import net.tunamods.customglint.module.guide.GlintGuide;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.loot.ModLootModifiers;
 import net.tunamods.customglint.module.menu.ModAttachments;
@@ -69,7 +73,6 @@ import java.util.Map;
 public class CustomGlintMod {
     public static final String MOD_ID = "customglint";
 
-    /** Data-pack design names added since the last reload; broadcast to clients and re-sent on join. */
     private final List<String> dataPackDesigns = new ArrayList<>();
 
     public CustomGlintMod(IEventBus modEventBus) {
@@ -87,8 +90,7 @@ public class CustomGlintMod {
         ModNetworking.register(modEventBus);
         ModTriggers.register(modEventBus);
 
-        // Animated glow tint for the Glint/Glow Trim inventory icons. Client-only (touches ItemTintSource);
-        // the client classes are referenced solely inside the dist guard so they never load on a server.
+        // The client classes are referenced only inside the dist guard, so they never load on a server.
         if (FMLEnvironment.getDist() == Dist.CLIENT) {
             TrimItemColors.register(modEventBus);
             GlintTableClientInit.register(modEventBus);
@@ -110,28 +112,27 @@ public class CustomGlintMod {
         NeoForge.EVENT_BUS.addListener(this::onItemPickup);
         NeoForge.EVENT_BUS.addListener(this::onServerStarting);
         NeoForge.EVENT_BUS.addListener(this::onLivingDrops);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerTick);
     }
 
-    /** Load the glint rules file ({@code /glint rule}) before anyone joins or any loot rolls. */
+    // Before anyone joins or any loot rolls.
     private void onServerStarting(ServerStartingEvent event) {
         GlintRules.load();
     }
 
-    /** DROP rules ({@code /glint rule drop}): glint the matching items a mob type drops. Runs after the mob's
-     *  loot table, so a LOOT rule on that table has already had its turn and is not overwritten. */
+    // After the mob's loot table, so a LOOT rule on that table has already had its turn and is not overwritten.
     private void onLivingDrops(LivingDropsEvent event) {
         GlintRules.applyDrops(event.getEntity().getType(), event.getDrops());
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
-        // Rename the pre-1.7.0 config/customglint/ folder to config/glint-and-glamour/ before anything
-        // reads it (blueprint scans). No-op after the first migrated launch.
-        event.enqueueWork(ModConfigPaths::migrateLegacy);
+        event.enqueueWork(() -> {
+            // Before anything reads the config folder (blueprint scans).
+            ModConfigPaths.migrateLegacy();
+            ModItemGlints.register();
+        });
     }
 
-    /** Route Glint loot items straight into a Glint Bag the player is carrying, so a looting run doesn't fill
-     *  the main inventory. Anything the bags can't hold (full, or a bag is absent) falls through to vanilla
-     *  pickup. */
     private void onItemPickup(ItemEntityPickupEvent.Pre event) {
         Player player = event.getPlayer();
         if (player.level().isClientSide()) return;
@@ -151,10 +152,9 @@ public class CustomGlintMod {
         }
 
         int inserted = before - remaining.getCount();
-        if (inserted <= 0) return; // no bag / no room; let vanilla handle it
+        if (inserted <= 0) return;
 
-        // Play the pickup pop for the portion the bag absorbed; the vanilla pickup path is denied below.
-        // Volume/pitch match vanilla Player.take so a bag pickup sounds identical to a normal one.
+        // Volume and pitch as vanilla's own item pickup.
         player.take(itemEntity, inserted);
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.2f,
@@ -164,27 +164,18 @@ public class CustomGlintMod {
         } else {
             itemEntity.setItem(remaining); // vanilla picks up whatever the bags couldn't hold, next tick
         }
-        event.setCanPickup(TriState.FALSE); // we've handled this touch, so don't also add to the main inventory
+        event.setCanPickup(TriState.FALSE);
     }
 
-    /** Award the 8-color trim advancement when a color-adding craft (dye / merge recipe) yields a full
-     *  8-color Glint Trim. The Glint Table print fires the same trigger from {@code GlintTableMenu#print}. */
     private void onItemCrafted(PlayerEvent.ItemCraftedEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer sp)) return;
-        // A crafted Glint Bag gets the same golden glint its creative/JEI icon shows.
         if (event.getCrafting().getItem() instanceof GlintBagItem) {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;
         }
         if (!(event.getCrafting().getItem() instanceof GlintTrimItem)) return;
-        if (GlintTrimItem.getColors(event.getCrafting()).length >= 8) {
-            ModTriggers.EIGHT_COLOR_TRIM.get().trigger(sp);
-        }
-        CustomGlint.Data data = CustomGlint.read(event.getCrafting());
-        int layers = data != null ? data.layers().length : 0;
-        if (layers >= 2) ModTriggers.LAYERED_TRIM.get().trigger(sp);
-        if (layers >= 8) ModTriggers.EIGHT_LAYER_TRIM.get().trigger(sp);
-        if (EightByEightTrimTrigger.matches(data)) ModTriggers.EIGHT_BY_EIGHT_TRIM.get().trigger(sp);
+        ModTriggers.triggerTrimMilestones(sp, GlintTrimItem.getColors(event.getCrafting()).length,
+                CustomGlint.read(event.getCrafting()));
     }
 
     private void onAddReloadListeners(AddServerReloadListenersEvent event) {
@@ -221,5 +212,12 @@ public class CustomGlintMod {
         }
         GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
         GlintGuide.giveOnFirstJoin(player);
+        // The guide's treasure log and design grid can be read before any table is opened.
+        FoundTreasures.syncTo(player);
+        GlintTableMenu.syncStoredTo(player);
+    }
+
+    private void onPlayerTick(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player) FoundTreasures.scan(player);
     }
 }
