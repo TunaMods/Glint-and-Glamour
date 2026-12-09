@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "net.tunamods.customglint.common.sodium.mixin",
+  "plugin": "net.tunamods.customglint.common.SodiumMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "DrawConsumerSodiumMixin",
+    "FullColorOverrideConsumerSodiumMixin",
+    "MaskConsumerSodiumMixin",
+    "TeeConsumerSodiumMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
