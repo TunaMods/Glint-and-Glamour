@@ -1,41 +1,38 @@
 package net.tunamods.customglint.module.item;
 
-import net.tunamods.customglint.common.CustomGlint;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
+import net.tunamods.customglint.common.CustomGlint;
 
 import java.util.function.Consumer;
 
 public class GlintBlackTearItem extends Item {
+
+    static final CustomGlint.Data TYPE_GLINT = ModItemGlints.single(CustomGlint.SOLID,
+            new int[]{ CustomGlint.BLACK, CustomGlint.WHITE }, false);
 
     public GlintBlackTearItem(Properties properties) {
         super(properties);
     }
 
     @Override
-    public ItemStack getDefaultInstance() {
-        ItemStack stack = new ItemStack(this);
-        CustomGlint.write(stack, CustomGlint.SOLID,
-                new int[]{ CustomGlint.BLACK, CustomGlint.WHITE }, 1.0f, true, 1.0f, false);
-        return stack;
+    public void inventoryTick(ItemStack stack, ServerLevel level, Entity entity, EquipmentSlot slot) {
+        ModItemGlints.dropLegacyGlint(stack, TYPE_GLINT);
     }
 
-    /**
-     * Right-click on a mob: strip the entity's own glint + glowing + glowColors (the per-instance
-     * data set via {@link CustomGlint#writeEntity}/{@link CustomGlint#setEntityGlowColors}/
-     * {@link CustomGlint#setEntityGlowing}). Does not touch the mob's equipment. Consumes one tear
-     * per successful cleanup. Returns PASS when nothing was changed so the tear isn't wasted and
-     * other interaction handlers can run. Server-side mutates and broadcasts; client returns
-     * SUCCESS for the swing animation.
-     */
+    // Strips the mob's own glint and glow, never its equipment. PASS when it has none, so the tear isn't spent
+    // and other handlers still run.
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity entity, InteractionHand hand) {
         if (player.level().isClientSide()) {
@@ -48,9 +45,10 @@ public class GlintBlackTearItem extends Item {
     }
 
     @Override
-    public void appendHoverText(ItemStack pStack, Item.TooltipContext pContext, TooltipDisplay pDisplay, Consumer<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
-        pTooltipComponents.accept(Component.literal("Craft with any glinted item to").withStyle(ChatFormatting.GRAY));
-        pTooltipComponents.accept(Component.literal("strip all glint data from it").withStyle(ChatFormatting.GRAY));
-        pTooltipComponents.accept(Component.literal("Right-click a mob to clear its glint and glow").withStyle(ChatFormatting.GRAY));
+    public void appendHoverText(ItemStack stack, Item.TooltipContext context, TooltipDisplay display,
+                                Consumer<Component> tooltip, TooltipFlag flag) {
+        tooltip.accept(Component.translatable("item.customglint.glint_black_tear.desc").withStyle(ChatFormatting.GRAY));
+        tooltip.accept(Component.translatable("item.customglint.glint_black_tear.desc2").withStyle(ChatFormatting.GRAY));
+        tooltip.accept(Component.translatable("item.customglint.glint_black_tear.desc3").withStyle(ChatFormatting.GRAY));
     }
 }
