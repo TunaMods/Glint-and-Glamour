@@ -77,17 +77,20 @@ public abstract class BatchableBufferSourceMixin extends MultiBufferSource.Buffe
         return spare;
     }
 
+    // A redirect, not a wrapped operation: Operation.call takes its arguments as an array, one per fixed type per
+    // endBatch(), which only the JIT's inlining removes. With Oculus installed one run left it in, 24 bytes for every
+    // icon times every glint type on screen: 1.6 MB a frame for 90 icons of 8 layers (suite 100451, 2026-12-10).
     @SuppressWarnings("unchecked")
-    @WrapOperation(method = {"m_109912_", "endBatch(Lnet/minecraft/client/renderer/RenderType;)V"},
+    @Redirect(method = {"m_109912_", "endBatch(Lnet/minecraft/client/renderer/RenderType;)V"},
             at = @At(value = "INVOKE", target = "Ljava/util/Map;remove(Ljava/lang/Object;)Ljava/lang/Object;"),
             require = 0, remap = false)
-    private Object cg_takeSet(Map<Object, Object> pending, Object type, Operation<Object> original) {
+    private Object cg_takeSet(Map<Object, Object> pending, Object type) {
         Object done = cg_drawn;
         if (done instanceof ReferenceLinkedOpenHashSet<?> set && CG_SPARE.size() < CG_SPARE_CAP) {
             set.clear();
             CG_SPARE.push((ReferenceLinkedOpenHashSet<Object>) set);
         }
-        Object taken = original.call(pending, type);
+        Object taken = pending.remove(type);
         cg_drawn = taken;
         return taken;
     }
