@@ -14,6 +14,7 @@ import com.google.common.collect.MapMaker;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.GlintQuads;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Mixin;
@@ -93,10 +94,10 @@ public class BackpackItemStackRendererMixin {
             // model lookup, not putBulkData). A chain of two or more layers takes putBulkData in GlintLink now.
             VertexConsumer combined = CustomGlintRenderer.glintOnly(buffer, cg_scaled(glint), CustomGlintRenderer.ITEM_MODEL);
             if (combined == null) return;
-            // The stack only picks each tinted quad's colour, which a glint layer doesn't write. Passing it ran the
-            // backpack's colour handler for every quad, and that allocates: on 1.21.1, 110 KB a frame for a screen of
-            // glinted backpacks (JFR).
-            ir.renderModelLists(model, ItemStack.EMPTY, light, overlay, pose, combined);
+            // No stack: it only picks each tinted quad's colour, which a glint layer doesn't write, and the backpack's
+            // colour handler allocates for every quad (on 1.21.1, 110 KB a frame for a screen of glinted backpacks,
+            // JFR).
+            GlintQuads.drawModel(model, pose.last(), CustomGlintRenderer.forVertexWrites(combined), light);
         } finally {
             GlintProfiler.end(GlintProfiler.Stat.COMPAT_BACKPACKS, started);
         }
@@ -104,7 +105,7 @@ public class BackpackItemStackRendererMixin {
 
     // The glow capture re-renders the backpack through renderByItem into a record-only source, and each render pass
     // (lambda$renderByItem$0, javap of 3.26.22) hands renderModelLists the real stack, which only picks the tinted
-    // quads' colour. The silhouette never reads colour, so the capture passes EMPTY, as the glint pass above does:
+    // quads' colour. The silhouette never reads colour, so the capture passes EMPTY:
     // on 1.21.1 the colour handler (BackpackItem.getMainColor / getAccentColor) was about 210 KB a frame in a screen
     // of glowing backpacks (JFR). Dual SRG/named pair because class-level remap=false leaves vanilla method
     // descriptors as written.
