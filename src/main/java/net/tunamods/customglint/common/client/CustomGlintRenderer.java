@@ -540,6 +540,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // Called at the start of every rendered frame, before anything draws, so no builder is mid-batch.
     public static void beginGlintFrame() {
         glintFrame++;
+        StartedFixedBuffers.beginFrame();
         CustomGlint.beginRenderFrame();
         resetItemContext();
         trimTinted();
@@ -1049,6 +1050,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         BufferBuilder bb = obtainBuilder(rt.bufferSize());
         try {
             fixed.put(rt, bb);
+            StartedFixedBuffers.fixedChanged();
             GlintProfiler.count(GlintProfiler.Stat.FIXED_PUT);
             return bb;
         } catch (UnsupportedOperationException e) {
@@ -1061,6 +1063,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static void unregisterFixedBuffer(RenderType rt) {
         SHADER_TT_TAGGED.remove(rt); // else every evicted late type stays reachable until the next reload
         if (OWN.remove(rt) == null) return;
+        StartedFixedBuffers.fixedChanged();
         GlintProfiler.count(GlintProfiler.Stat.FIXED_REMOVE);
         if (fixedBufferRegistry != null) {
             BufferBuilder bb = fixedBufferRegistry.remove(rt);
