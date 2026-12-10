@@ -16,6 +16,7 @@ import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.OpaqueQuadFilter;
 import net.tunamods.customglint.module.compat.iceandfire.MountArmorCache;
 
 import javax.annotation.Nullable;
@@ -33,6 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class IceAndFireArmorGlint {
     private IceAndFireArmorGlint() {}
+
+    // Method.invoke's varargs, made once: a bare invoke(target) builds an empty array on every call.
+    private static final Object[] NO_ARGS = new Object[0];
 
     private static volatile Method GET_PARENT_MODEL;
     private static volatile boolean parentModelLookedUp;
@@ -56,7 +60,7 @@ public final class IceAndFireArmorGlint {
                 }
                 GET_PARENT_MODEL = m;
             }
-            return m == null ? null : (EntityModel<?>) m.invoke(layer);
+            return m == null ? null : (EntityModel<?>) m.invoke(layer, NO_ARGS);
         } catch (Throwable t) {
             return null;
         }
@@ -75,7 +79,7 @@ public final class IceAndFireArmorGlint {
         }
         if (m == NO_METHOD) return 0;
         try {
-            return (int) ((Method) m).invoke(entity);
+            return (int) ((Method) m).invoke(entity, NO_ARGS);
         } catch (Throwable t) {
             return 0;
         }
@@ -101,15 +105,21 @@ public final class IceAndFireArmorGlint {
         return m == NO_MODEL ? null : (Model) m;
     }
 
+    public static void drawItemModelGlint(String rendererClass, ItemStack stack, PoseStack pose,
+            MultiBufferSource buffer, int light, int overlay, float tx, float ty, float tz) {
+        drawItemModelGlint(rendererClass, stack, null, pose, buffer, light, overlay, tx, ty, tz);
+    }
+
     /**
      * The glint for one of IaF's item renderers (troll weapons, death worm gauntlets). Those BEWLRs take their
      * buffers straight from the source, bypassing {@code ItemRenderer.getFoilBuffer}, so the core item mixin
      * never sees them: at RETURN of {@code renderByItem} this draws the renderer's static {@code MODEL} again
      * into the glint layers. IaF has popped its pose by then, so {@code tx, ty, tz} is the translate it applied
-     * before rendering MODEL.
+     * before rendering MODEL. For a MODEL that holds more than the item shows, {@code shownBy} is the texture the
+     * item drew it with, and only the quads that texture shows take the glint (OpaqueQuadFilter).
      */
-    public static void drawItemModelGlint(String rendererClass, ItemStack stack, PoseStack pose,
-            MultiBufferSource buffer, int light, int overlay, float tx, float ty, float tz) {
+    public static void drawItemModelGlint(String rendererClass, ItemStack stack, @Nullable ResourceLocation shownBy,
+            PoseStack pose, MultiBufferSource buffer, int light, int overlay, float tx, float ty, float tz) {
         // The glow capture re-renders this item into a recorder bucketed by texture, which already traces each
         // weapon through IaF's own draw. Glint layers drawn there would add a full-hull bucket under the design
         // texture, the same ring for every variant.
@@ -122,15 +132,48 @@ public final class IceAndFireArmorGlint {
         try {
             VertexConsumer layers = CustomGlintRenderer.glintOnly(buffer, glint, CustomGlintRenderer.ITEM_MODEL);
             if (layers == null) return;
+            layers = CustomGlintRenderer.forVertexWrites(layers);
             pose.pushPose();
             try {
                 pose.translate(tx, ty, tz);
+                if (shownBy != null) layers = OpaqueQuadFilter.wrap(layers, shownBy);
                 model.renderToBuffer(pose, layers, light, overlay, 1.0f, 1.0f, 1.0f, 1.0f);
             } finally {
                 pose.popPose();
             }
         } finally {
             GlintProfiler.end(GlintProfiler.Stat.COMPAT_ICEANDFIRE, started);
+        }
+    }
+
+    // The texture a troll weapon item draws the shared weapon model with: ItemTrollWeapon.weapon and
+    // EnumTroll.Weapon.TEXTURE, both public fields (javap, 2.1.13). Null for any other item, which the renderer
+    // draws as its fallback weapon, and when IaF renames either.
+    private static final ClassValue<Field> TROLL_WEAPON = publicField("weapon");
+    private static final ClassValue<Field> WEAPON_TEXTURE = publicField("TEXTURE");
+
+    private static ClassValue<Field> publicField(String name) {
+        return new ClassValue<>() {
+            @Override protected Field computeValue(Class<?> type) {
+                try {
+                    return type.getField(name);
+                } catch (NoSuchFieldException e) {
+                    return null;
+                }
+            }
+        };
+    }
+
+    @Nullable
+    public static ResourceLocation trollWeaponTexture(ItemStack stack) {
+        Field weapon = TROLL_WEAPON.get(stack.getItem().getClass());
+        if (weapon == null) return null;
+        try {
+            Object w = weapon.get(stack.getItem());
+            Field texture = w == null ? null : WEAPON_TEXTURE.get(w.getClass());
+            return texture != null && texture.get(w) instanceof ResourceLocation tex ? tex : null;
+        } catch (IllegalAccessException e) {
+            return null;
         }
     }
 
@@ -210,6 +253,9 @@ public final class IceAndFireArmorGlint {
     // the armorCutoutNoCull armor the layer drew.
     public static void drawArmorGlint(CustomGlint.Data glint, EntityModel<?> model, PoseStack pose,
             MultiBufferSource flush, int light) {
-        EntityGlintRender.renderGlint(model, pose, light, flush, glint, CustomGlintRenderer.ARMOR);
+        VertexConsumer layers = CustomGlintRenderer.glintOnly(flush, glint, CustomGlintRenderer.ARMOR);
+        if (layers == null) return;
+        model.renderToBuffer(pose, CustomGlintRenderer.forVertexWrites(layers), light, OverlayTexture.NO_OVERLAY,
+                1.0f, 1.0f, 1.0f, 1.0f);
     }
 }

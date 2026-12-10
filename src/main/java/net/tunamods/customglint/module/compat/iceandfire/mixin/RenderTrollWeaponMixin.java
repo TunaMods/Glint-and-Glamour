@@ -22,8 +22,9 @@ import java.util.List;
 
 /**
  * The troll weapon BEWLR takes buffers straight from the source, skipping getFoilBuffer, so MODEL is drawn again at
- * RETURN with the glint. MODEL is found by reflection: its declared type is IaF's ModelTrollWeapon, and shadowing it
- * as Model fails the descriptor match.
+ * RETURN with the glint. MODEL holds the boxes of every weapon and the weapon's texture leaves the others out, so only
+ * the quads that texture shows are glinted. MODEL is found by reflection: its declared type is IaF's
+ * ModelTrollWeapon, and shadowing it as Model fails the descriptor match.
  */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.client.render.tile.RenderTrollWeapon", remap = false)
@@ -44,6 +45,7 @@ public class RenderTrollWeaponMixin {
 
     private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
             int light, int overlay) {
-        IceAndFireArmorGlint.drawItemModelGlint("com.github.alexthe666.iceandfire.client.render.tile.RenderTrollWeapon", stack, pose, buffer, light, overlay, 0.5f, -0.75f, 0.5f);
+        IceAndFireArmorGlint.drawItemModelGlint("com.github.alexthe666.iceandfire.client.render.tile.RenderTrollWeapon", stack,
+                IceAndFireArmorGlint.trollWeaponTexture(stack), pose, buffer, light, overlay, 0.5f, -0.75f, 0.5f);
     }
 }
