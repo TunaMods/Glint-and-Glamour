@@ -56,6 +56,7 @@ Fixed:
 - A glint on a player now shows to that player too, and stays after they die, come back from the End or log back in
 - Give Item and Give Trim in the wand editor drop the item at your feet when your inventory is full, where it used to be lost
 - The static scroll offset in the wand editor and the Glint Table shows a decimal point in every language
+- Ice and Fire: a glinted troll weapon no longer shows patches of a second, differently placed glint
 
 [1.9.0]
 
