@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
@@ -19,6 +20,7 @@ import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,6 +57,10 @@ public final class ImmersiveArmorsGlint {
     // Resolved lazily off the first piece: Piece.getTexture(ExtendedArmorItem, boolean).
     private static volatile boolean textureLookupTried = false;
     private static Method textureMethod;
+    // Piece.getTexture joins the material's name and the piece's texture name into a string and looks that up, on
+    // every call, per piece per frame (javap, 1.7.3). Both names are set in constructors, so the answer for a piece
+    // and an item never changes. Render thread only.
+    private static final Map<Object, Map<Item, ResourceLocation>> TEXTURES = new IdentityHashMap<>();
 
     public static void render(Object piece, PoseStack pose, MultiBufferSource buffer, int light,
                               LivingEntity entity, ItemStack stack) {
@@ -155,13 +161,19 @@ public final class ImmersiveArmorsGlint {
             }
             if (m == null) return null;
         }
+        Item item = stack.getItem();
+        Map<Item, ResourceLocation> known = TEXTURES.computeIfAbsent(piece, p -> new IdentityHashMap<>());
+        ResourceLocation tex = known.get(item);
+        if (tex != null) return tex;
         try {
-            TEXTURE_ARGS[0] = stack.getItem();
-            return (ResourceLocation) m.invoke(piece, TEXTURE_ARGS);
+            TEXTURE_ARGS[0] = item;
+            tex = (ResourceLocation) m.invoke(piece, TEXTURE_ARGS);
         } catch (ReflectiveOperationException | RuntimeException e) {
             // RuntimeException too: invoke throws IllegalArgumentException for an item that is not an
             // ExtendedArmorItem, and that must not reach the render thread.
             return null;
         }
+        if (tex != null) known.put(item, tex);
+        return tex;
     }
 }

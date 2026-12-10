@@ -17,12 +17,14 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.armortrim.ArmorTrim;
 import net.minecraftforge.client.ForgeHooksClient;
+import net.minecraftforge.common.extensions.IForgeItem;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
@@ -36,6 +38,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -148,18 +151,50 @@ public class HumanoidArmorLayerMixin {
 
         // Keyed on the wearer, so the body and every armor piece form one ring.
         if (glowing) {
-            ResourceLocation tex = null;
-            try {
-                tex = layer.getArmorResource(entity, stack, slot, null);
-            } catch (Throwable ignored) {
-                // A non-standard layer or a renamed Forge hook skips the glow outline rather than crash.
-            }
+            ResourceLocation tex = armorTexture(layer, entity, stack, armor, slot);
             if (tex != null) {
                 EntityGlintRender.captureModelSilhouette(entity, rendererModel, tex, poseStack, packedLight,
                         CustomGlintRenderer.resolveGlowColor(stack), GlowOutlineRenderer.CAT_ARMOR);
             }
         }
         GlintProfiler.end(GlintProfiler.Stat.ARMOR_GLINT, started);
+    }
+
+    // Forge's getArmorResource builds the texture path with String.format on every call: 21 of 124 render-thread
+    // samples under the armor glint of glowing pieces (JFR, 2026-12-10). The path is the material's name and the
+    // layer number unless the item overrides IForgeItem.getArmorTexture or the layer is a subclass with its own
+    // getArmorResource, so for the rest it is kept per item: outer, then inner. Render thread only.
+    private static final Map<ArmorItem, ResourceLocation[]> ARMOR_TEXTURES = new IdentityHashMap<>();
+    private static final ClassValue<Boolean> OWN_ARMOR_TEXTURE = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getArmorTexture", ItemStack.class, Entity.class, EquipmentSlot.class, String.class)
+                        .getDeclaringClass() != IForgeItem.class;
+            } catch (NoSuchMethodException | LinkageError e) {
+                return true;
+            }
+        }
+    };
+
+    @Nullable
+    private static ResourceLocation armorTexture(HumanoidArmorLayer<?, ?, ?> layer, LivingEntity entity, ItemStack stack,
+            ArmorItem armor, EquipmentSlot slot) {
+        boolean fixed = layer.getClass() == HumanoidArmorLayer.class && !OWN_ARMOR_TEXTURE.get(armor.getClass());
+        int inner = slot == EquipmentSlot.LEGS ? 1 : 0;
+        ResourceLocation[] known = fixed ? ARMOR_TEXTURES.get(armor) : null;
+        if (known != null && known[inner] != null) return known[inner];
+        ResourceLocation tex;
+        try {
+            tex = layer.getArmorResource(entity, stack, slot, null);
+        } catch (Throwable ignored) {
+            // A non-standard layer or a renamed Forge hook skips the glow outline rather than crash.
+            return null;
+        }
+        if (fixed && tex != null) {
+            if (known == null) ARMOR_TEXTURES.put(armor, known = new ResourceLocation[2]);
+            known[inner] = tex;
+        }
+        return tex;
     }
 
     // The sprite vanilla's renderTrim draws this piece's trim with, or null when it has no trim. Leggings use
@@ -199,5 +234,4 @@ public class HumanoidArmorLayerMixin {
         else TRIMS.put(tag, trim);
         return trim;
     }
-
 }

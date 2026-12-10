@@ -42,6 +42,8 @@ public class ElytraSlotLayerMixin {
 
     private static volatile Method CG_STACK_M;
     private static volatile Method CG_TEXTURE_M;
+    // Method.invoke's varargs, made once: a bare invoke(result) builds an empty array on every call.
+    private static final Object[] CG_NO_ARGS = new Object[0];
 
     @Inject(method = "lambda$render$0", at = @At("TAIL"), require = 0, remap = false)
     private void cg_elytraSlotGlint(LivingEntity entity, PoseStack poseStack,
@@ -55,10 +57,10 @@ public class ElytraSlotLayerMixin {
         try {
             Method sm = CG_STACK_M;
             if (sm == null) { sm = result.getClass().getMethod("stack"); CG_STACK_M = sm; }
-            stack = (ItemStack) sm.invoke(result);
+            stack = (ItemStack) sm.invoke(result, CG_NO_ARGS);
             Method tm = CG_TEXTURE_M;
             if (tm == null) { tm = result.getClass().getMethod("texture"); CG_TEXTURE_M = tm; }
-            tex = (ResourceLocation) tm.invoke(result);
+            tex = (ResourceLocation) tm.invoke(result, CG_NO_ARGS);
         } catch (Throwable t) {
             return;
         }
