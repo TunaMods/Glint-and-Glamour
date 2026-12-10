@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.client;
 
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
@@ -12,11 +13,14 @@ import javax.annotation.Nullable;
  * treats the chain as a fast writer. putBulkData goes per end instead of through vanilla's allocating default: a
  * glint end gets the quad transformed once (GlintQuads), shared down the chain; a plain BufferBuilder end without
  * Embeddium gets GlintQuads.writeBase; any other end gets the overload this link was called with, so a consumer
- * that overrides only one keeps working.
+ * that overrides only one keeps working. A model vertex goes to a plain POSITION_TEX glint end as position and uv alone
+ * (GlintQuads.vertex).
  */
 final class GlintLink extends VertexMultiConsumer.Double {
     private final VertexConsumer first, second;
     private final boolean firstGlint, secondGlint;
+    // a glint end GlintQuads.vertex can write
+    private final boolean firstPlain, secondPlain;
 
     // A quad on its way down a chain: the outermost link with a glint end transforms it, links inside reuse it.
     // Render thread only.
@@ -28,6 +32,17 @@ final class GlintLink extends VertexMultiConsumer.Double {
         this.second = second;
         this.firstGlint = firstGlint;
         this.secondGlint = secondGlint;
+        this.firstPlain = firstGlint && GlintQuads.positionTexBuilder(first);
+        this.secondPlain = secondGlint && GlintQuads.positionTexBuilder(second);
+    }
+
+    @Override
+    public void vertex(float x, float y, float z, float red, float green, float blue, float alpha, float u, float v,
+                       int overlay, int light, float nx, float ny, float nz) {
+        if (firstPlain) GlintQuads.vertex((BufferBuilder) first, x, y, z, u, v);
+        else first.vertex(x, y, z, red, green, blue, alpha, u, v, overlay, light, nx, ny, nz);
+        if (secondPlain) GlintQuads.vertex((BufferBuilder) second, x, y, z, u, v);
+        else second.vertex(x, y, z, red, green, blue, alpha, u, v, overlay, light, nx, ny, nz);
     }
 
     private boolean anyGlint() {

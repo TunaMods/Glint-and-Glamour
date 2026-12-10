@@ -1,12 +1,19 @@
 package net.tunamods.customglint.common.client;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.levelgen.SingleThreadedRandomSource;
 import net.minecraftforge.client.model.IQuadTransformer;
+import net.tunamods.customglint.common.mixin.BufferBuilderAccessor;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -15,6 +22,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import javax.annotation.Nullable;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
 
@@ -53,16 +61,88 @@ public final class GlintQuads {
         return put(pose, quad, 0);
     }
 
-    // Through Embeddium's bulk writer when the buffer has one, else one full vertex call each (what putBulkData
-    // ends in, so a consumer that wants every element gets it). White: a glint takes its colour from the RenderType.
+    // Through Embeddium's bulk writer when the buffer has one, as one block copy into a plain POSITION_TEX builder
+    // without it, else one full vertex call each (what putBulkData ends in, so a consumer that wants every element
+    // gets it). White: a glint takes its colour from the RenderType.
+    //
+    // A plain builder took the full vertex call before. In POSITION_TEX that is vanilla's seven element calls a
+    // vertex, four of them for elements the format doesn't have: with no Embeddium, 2.7 ms a frame for 90 glinted
+    // backpacks in a screen, where 1.21.1 spent 0.76 (2026-12-10).
     public static void write(VertexConsumer vc, int end, int light) {
+        int total = end / VERT_FLOATS;
+        if (total == 0) return;
         Object writer = SodiumBridge.writer(vc);
-        int from = writer != null ? push(writer, end) * VERT_FLOATS : 0;
+        if (writer != null) {
+            if (push(writer, total)) return;
+        } else if (plainBuilder(vc, DefaultVertexFormat.POSITION_TEX)) {
+            stagePositionTex(total);
+            ((BufferBuilder) vc).putBulkData(stageView.position(0).limit(total * TEX_STRIDE));
+            return;
+        }
         float[] v = verts;
-        for (int k = from; k < end; k += VERT_FLOATS) {
+        for (int k = 0; k < end; k += VERT_FLOATS) {
             vc.vertex(v[k], v[k + 1], v[k + 2], 1.0f, 1.0f, 1.0f, 1.0f, v[k + 3], v[k + 4],
                     OverlayTexture.NO_OVERLAY, light, v[k + 5], v[k + 6], v[k + 7]);
         }
+    }
+
+    private static final RandomSource MODEL_RANDOM = new SingleThreadedRandomSource(42L);
+    private static final Direction[] FACES = Direction.values();
+
+    // A baked model's quads into glint layers (glintOnly's, through forVertexWrites), a putBulkData each, in the
+    // order ItemRenderer.renderModelLists draws them. Not renderModelLists itself: Embeddium replaces it for any
+    // consumer it can push to, encodes each quad as entity vertices and converts those again for every layer, which
+    // for 90 two-layer backpacks in a screen was 1.52 ms where 1.21.1 spent 0.97 (2026-12-10).
+    public static void drawModel(BakedModel model, PoseStack.Pose pose, VertexConsumer layers, int light) {
+        for (Direction face : FACES) {
+            MODEL_RANDOM.setSeed(42L);
+            drawQuads(model.getQuads(null, face, MODEL_RANDOM), pose, layers, light);
+        }
+        MODEL_RANDOM.setSeed(42L);
+        drawQuads(model.getQuads(null, null, MODEL_RANDOM), pose, layers, light);
+    }
+
+    private static void drawQuads(List<BakedQuad> quads, PoseStack.Pose pose, VertexConsumer layers, int light) {
+        for (int q = 0; q < quads.size(); q++) {
+            layers.putBulkData(pose, quads.get(q), 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
+        }
+    }
+
+    // No Embeddium, and vc a plain BufferBuilder building in format (a subclass keeps its own writes): one that
+    // takes a staged block through Forge's putBulkData(ByteBuffer).
+    static boolean plainBuilder(VertexConsumer vc, VertexFormat format) {
+        return !SodiumBridge.present() && builderIn(vc, format);
+    }
+
+    // A plain BufferBuilder building in format, with or without Embeddium, whose mixins leave the class what it is.
+    private static boolean builderIn(VertexConsumer vc, VertexFormat format) {
+        return vc.getClass() == BufferBuilder.class && ((BufferBuilder) vc).building()
+                && ((BufferBuilderAccessor) vc).customglint$format() == format;
+    }
+
+    // A builder vertex below can write.
+    static boolean positionTexBuilder(VertexConsumer vc) {
+        return builderIn(vc, DefaultVertexFormat.POSITION_TEX);
+    }
+
+    // One model vertex into a POSITION_TEX builder (positionTexBuilder). A model that writes a vertex at a time
+    // (vanilla's parts without Embeddium, Citadel's boxes always, anything drawn through a recorder) uses the full
+    // vertex call, which a builder in any format but NEW_ENTITY and BLOCK takes apart into the seven element calls, and
+    // with Oculus installed Iris hooks each of those: six glinted dragons spent 60% of the render thread there (JFR,
+    // 2026-12-10). Written as Embeddium's push writes a vertex: room for it and the next one, the bytes, the counters.
+    // No endVertex, so nothing that hooks it runs; Iris's hook only fills the formats it extends, and this isn't one.
+    static void vertex(BufferBuilder bb, float x, float y, float z, float u, float v) {
+        BufferBuilderAccessor at = (BufferBuilderAccessor) bb;
+        at.customglint$ensureCapacity(2 * TEX_STRIDE);
+        int p = at.customglint$nextElementByte();
+        ByteBuffer buf = bb.buffer;
+        buf.putFloat(p, x);
+        buf.putFloat(p + 4, y);
+        buf.putFloat(p + 8, z);
+        buf.putFloat(p + 12, u);
+        buf.putFloat(p + 16, v);
+        at.customglint$nextElementByte(p + TEX_STRIDE);
+        at.customglint$vertices(at.customglint$vertices() + 1);
     }
 
     //region The draw's own quad, without Embeddium
@@ -131,10 +211,12 @@ public final class GlintQuads {
     // Built per end before, which on 1.21.1's MekaSuits (2-3 glint layers a piece) put the staging loop in 13 of 33
     // render-thread CPU samples. Embeddium's BufferBuilder push only reads the source (copyMemory or copySlow into its
     // own buffer), so one block serves every end. Native memory of its own, grown and never freed (as the scratch
-    // array). Pushed in one call: the 1024-vertex chunks only existed for the MemoryStack's size.
+    // array). Pushed in one call: the 1024-vertex chunks only existed for the MemoryStack's size. stageView is the
+    // same block as a buffer, for a plain builder's putBulkData.
     private static long stage;
     private static int stageBytes;
     private static int stagedGeneration = -1;
+    private static ByteBuffer stageView;
 
     private static long stage(int bytes) {
         if (bytes > stageBytes) {
@@ -143,15 +225,14 @@ public final class GlintQuads {
             if (grown == 0L) throw new OutOfMemoryError("GlintQuads staging, " + cap + " bytes");
             stage = grown;
             stageBytes = cap;
+            stageView = MemoryUtil.memByteBuffer(grown, cap);
             stagedGeneration = -1;
         }
         return stage;
     }
 
-    // Returns how many vertices went in: all, or none when the push failed and write puts them in the vanilla way.
-    private static int push(Object writer, int end) {
-        int total = end / VERT_FLOATS;
-        if (total == 0) return 0;
+    // The scratch's first total vertices as POSITION_TEX in the staging block, built once per generation.
+    private static long stagePositionTex(int total) {
         long ptr = stage(total * TEX_STRIDE);
         if (stagedGeneration != generation) {
             float[] v = verts;
@@ -166,8 +247,14 @@ public final class GlintQuads {
             }
             stagedGeneration = generation;
         }
+        return ptr;
+    }
+
+    // False when the push failed and write puts the vertices in the vanilla way.
+    private static boolean push(Object writer, int total) {
+        long ptr = stagePositionTex(total);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            return SodiumBridge.pushPositionTex(writer, stack, ptr, total) ? total : 0;
+            return SodiumBridge.pushPositionTex(writer, stack, ptr, total);
         }
     }
 

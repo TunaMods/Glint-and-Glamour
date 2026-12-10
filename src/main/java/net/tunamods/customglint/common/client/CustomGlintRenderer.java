@@ -1214,6 +1214,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
             // n-way one wrote them.
             VertexConsumer chain = list.get(list.size() - 1);
             boolean chainGlint = glint.contains(chain);
+            // One glint layer and no base: no link to write it the short way, so a plain builder gets a GlintEnd.
+            if (list.size() == 1 && chainGlint && GlintQuads.plainBuilder(chain, DefaultVertexFormat.POSITION_TEX)) {
+                return new GlintEnd((BufferBuilder) chain);
+            }
             for (int i = list.size() - 2; i >= 0; i--) {
                 VertexConsumer vc = list.get(i);
                 chain = new GlintLink(vc, glint.contains(vc), chain, chainGlint);
@@ -1223,6 +1227,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
         } finally {
             glint.clear();
         }
+    }
+
+    // layers (from glintOnly) for a model that writes one vertex at a time whatever is installed, as Citadel's boxes
+    // do. A single glint layer is a bare builder, which Embeddium fills fast from a vanilla model part but which takes
+    // a per-vertex model through the seven element calls; that one gets a GlintEnd. A chain already writes its glint
+    // ends directly.
+    public static VertexConsumer forVertexWrites(VertexConsumer layers) {
+        return GlintQuads.positionTexBuilder(layers) ? new GlintEnd((BufferBuilder) layers) : layers;
     }
 
     // The buffer for type in src again, for a draw whose own buffer a mod took from src
