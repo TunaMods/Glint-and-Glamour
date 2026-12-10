@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
 
@@ -812,21 +813,29 @@ public final class CustomGlintRenderer extends RenderStateShard {
         return colorIdx == 0 ? ALL_COLORS : SKIP_PASS;
     }
 
-    // Hands BlendMode.lastApplied back for the same reason GLINT_SHADER_SHARD does.
     private static final RenderStateShard.ShaderStateShard GLINT_MULTI_SHADER_SHARD =
-            new RenderStateShard.ShaderStateShard(() -> glintMultiShader) {
-                private BlendMode before;
-                @Override public void setupRenderState() {
-                    glintDrawStarted = GlintProfiler.begin();
-                    before = BlendMode.lastApplied;
-                    super.setupRenderState();
-                }
-                @Override public void clearRenderState() {
-                    super.clearRenderState();
-                    BlendMode.lastApplied = before;
-                    GlintProfiler.end(GlintProfiler.Stat.GLINT_DRAW, glintDrawStarted);
-                }
-            };
+            new GlintProgramShard(() -> glintMultiShader);
+
+    // One of our own glint programs. It hands BlendMode.lastApplied back as it found it (why: GLINT_SHADER_SHARD).
+    private static final class GlintProgramShard extends RenderStateShard.ShaderStateShard {
+        private BlendMode before; // render thread only, and glint draws never nest
+
+        GlintProgramShard(Supplier<ShaderInstance> program) {
+            super(program);
+        }
+
+        @Override public void setupRenderState() {
+            glintDrawStarted = GlintProfiler.begin();
+            before = BlendMode.lastApplied;
+            super.setupRenderState();
+        }
+
+        @Override public void clearRenderState() {
+            super.clearRenderState();
+            BlendMode.lastApplied = before;
+            GlintProfiler.end(GlintProfiler.Stat.GLINT_DRAW, glintDrawStarted);
+        }
+    }
 
     // A glint batch's draw, from its shader shard's setup to its clear, which RenderType.end runs around the
     // upload and draw call. Render thread only, and glint draws never nest.
@@ -1310,19 +1319,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     // and the effect target's opaque black covered the screen. Third person only, because a first-person
     // held item draws after the world pass.
     public static final RenderStateShard.ShaderStateShard GLINT_SHADER_SHARD =
-            new RenderStateShard.ShaderStateShard(CustomGlintRenderer::resolveGlintShader) {
-                private BlendMode before; // render thread only, and glint draws never nest
-                @Override public void setupRenderState() {
-                    glintDrawStarted = GlintProfiler.begin();
-                    before = BlendMode.lastApplied;
-                    super.setupRenderState();
-                }
-                @Override public void clearRenderState() {
-                    super.clearRenderState();
-                    BlendMode.lastApplied = before;
-                    GlintProfiler.end(GlintProfiler.Stat.GLINT_DRAW, glintDrawStarted);
-                }
-            };
+            new GlintProgramShard(CustomGlintRenderer::resolveGlintShader);
 
     // Decided per draw against Iris's own gate. Iris/Oculus hangs both of these on
     // ShaderRenderingPipeline.shouldOverrideShaders() (verified in oculus-mc1.20.1-1.8.0):
