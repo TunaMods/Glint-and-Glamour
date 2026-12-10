@@ -105,7 +105,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
         for (GlintRT g : BY_HORSE_ARMOR_GLINT.values()) unregisterFixedBuffer(g.rt());
         for (GlintRT g : BY_MOUNT_ARMOR_GLINT.values()) unregisterFixedBuffer(g.rt());
         for (RenderType rt : BY_MOUNT_ARMOR_MASK.values())  unregisterFixedBuffer(rt);
-        for (ChromaRT c : BY_CHROMATIC.values())            unregisterFixedBuffer(c.rt);
+        for (ChromaRT c : BY_CHROMATIC.values()) {
+            unregisterFixedBuffer(c.rt);
+            c.releasePalette();
+        }
         BY_GLINT.clear();
         BY_ARMOR_GLINT.clear();
         BY_TRIM_GLINT.clear();
@@ -1351,30 +1354,65 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static final int CHROMATIC_CACHE_CAP = 256;
     private static final class ChromaRT {
         final RenderType rt;
+        // the palette strip of a type that draws the slick directly (see chromaticDirect), its own to release
+        @Nullable final ResourceLocation palette;
         int frame;
-        ChromaRT(RenderType rt) { this.rt = rt; this.frame = glintFrame; }
+        ChromaRT(RenderType rt, @Nullable ResourceLocation palette) {
+            this.rt = rt;
+            this.palette = palette;
+            this.frame = glintFrame;
+        }
+        void releasePalette() {
+            if (palette != null) Minecraft.getInstance().getTextureManager().release(palette);
+        }
     }
     private static final Map<ChromaKey, ChromaRT> BY_CHROMATIC =
             new LinkedHashMap<>(16, 0.75f, true) {
                 @Override protected boolean removeEldestEntry(Map.Entry<ChromaKey, ChromaRT> eldest) {
                     if (size() <= CHROMATIC_CACHE_CAP || usedRecently(eldest.getValue().frame)) return false;
                     unregisterFixedBuffer(eldest.getValue().rt);
+                    eldest.getValue().releasePalette();
                     return true;
                 }
             };
 
+    // The slick drawn straight onto the surface by chromatic_direct, in place of a bake sampled through the glint
+    // program: wherever our own program draws, off a pack and in the GUI under one, the gate combinesColors uses. The
+    // bake exists for a shader pack's level pass (see ChromaticTextureBaker), and outside it cost a 256 px target
+    // filled and mip-mapped per config per frame: 90 icons with a seed each, 4.5 ms a frame against 0.36 on 1.21.1,
+    // which draws this way (2026-12-10). Asked when a type is looked up, and part of its key.
+    private static ShaderInstance chromaticDirectShader;
+    private static Uniform uChromaSeed, uChromaFlow, uChromaParams;
+
+    private static boolean chromaticDirect() {
+        return chromaticDirectShader != null && !irisShouldOverrideShaders();
+    }
+
+    private static final RenderStateShard.ShaderStateShard CHROMATIC_DIRECT_SHADER_SHARD =
+            new GlintProgramShard(() -> chromaticDirectShader);
+
+    // motion's five values for the draw being set up. Render thread only.
+    private static final float[] CHROMA_MOTION = new float[5];
+
     private static ResourceLocation whiteTex;
 
-    // All three are POSITION_TEX so they fit the same fixed-buffer paths.
+    // All four are POSITION_TEX so they fit the same fixed-buffer paths.
     public static void registerShaders(RegisterShadersEvent event) {
-        // All three cleared first, so a program that fails to load on a reload doesn't leave the closed one in
+        // All four cleared first, so a program that fails to load on a reload doesn't leave the closed one in
         // use. With none, the texture glints fall back to vanilla's program, chromatic layers are skipped and
         // simultaneous layers draw one pass per color.
         glintShader = null;
         chromaticShader = null;
+        chromaticDirectShader = null;
         glintMultiShader = null;
         registerShader(event, "glint", DefaultVertexFormat.POSITION_TEX, shader -> glintShader = shader);
         registerShader(event, "chromatic", DefaultVertexFormat.POSITION_TEX, shader -> chromaticShader = shader);
+        registerShader(event, "chromatic_direct", DefaultVertexFormat.POSITION_TEX, shader -> {
+            uChromaSeed = shader.getUniform("ChromaSeed");
+            uChromaFlow = shader.getUniform("ChromaFlow");
+            uChromaParams = shader.getUniform("ChromaParams");
+            chromaticDirectShader = shader;
+        });
         registerShader(event, "glint_multi", DefaultVertexFormat.POSITION_TEX, shader -> {
             uMultiColorsA = shader.getUniform("GlintColorsA");
             uMultiColorsB = shader.getUniform("GlintColorsB");
@@ -1466,7 +1504,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     // A value key for the same reason as GlintKey.
     private record ChromaKey(String tag, int layerIdx, Layer layer, float scaleU, float scaleV, VertexFormat.Mode mode,
-                             boolean late, boolean lateBucket) {}
+                             boolean late, boolean lateBucket, boolean direct) {}
 
     // lateBucketTag puts the type in the shader mod's LINES bucket, for a glint whose EQUAL test needs a depth that
     // lands first (an Epic Knights decoration's depth pre-pass, a trim cover). lateForShaders is the slime shell's
@@ -1474,7 +1512,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static RenderType chromaticRT(Layer layer, String tag, int layerIdx, float scaleU, float scaleV,
                                           RenderStateShard.LayeringStateShard layering, VertexFormat.Mode mode,
                                           boolean lateForShaders, boolean lateBucketTag) {
-        ChromaKey ck = new ChromaKey(tag, layerIdx, layer, scaleU, scaleV, mode, lateForShaders, lateBucketTag);
+        boolean direct = chromaticDirect();
+        ChromaKey ck = new ChromaKey(tag, layerIdx, layer, scaleU, scaleV, mode, lateForShaders, lateBucketTag, direct);
         ChromaRT hit = BY_CHROMATIC.get(ck);
         if (hit != null) {
             hit.frame = glintFrame;
@@ -1485,15 +1524,16 @@ public final class CustomGlintRenderer extends RenderStateShard {
         int[] colors = chromaticColors(layer.colors());
         String k = tag + "|L" + layerIdx + "|" + colorsKey(colors) + "|" + layer.speed() + "|" + layer.patternScale()
                 + "|" + layer.seed() + "|" + scaleU + "|" + scaleV + "|" + mode + "|" + (lateForShaders ? "late" : "")
-                + "|" + (lateBucketTag ? "lb" : "");
+                + "|" + (lateBucketTag ? "lb" : "") + "|" + (direct ? "direct" : "");
+        ResourceLocation palette = direct ? createPaletteTexture(colors) : null;
         // Slime shell chromatic glint: the same no depth write, CULL, LEQUAL and lift as its texture twin (see
         // buildHorseArmorGlint for why all four are needed together).
         RenderType cached = chromaticType("custom_chromatic", k, layer, colors, mode,
                 lateForShaders ? CULL : NO_CULL,
                 lateForShaders ? LEQUAL_DEPTH_TEST : EQUAL_DEPTH_TEST,
-                lateForShaders ? SHELL_GLINT_LIFT_LAYERING : layering, scaleU, scaleV);
+                lateForShaders ? SHELL_GLINT_LIFT_LAYERING : layering, scaleU, scaleV, palette);
         useFixedBuffer(cached);
-        BY_CHROMATIC.put(ck, new ChromaRT(cached));
+        BY_CHROMATIC.put(ck, new ChromaRT(cached, palette));
         // Both flags want the LINES bucket: lateForShaders to land on top of the shell, lateBucketTag to flush after
         // the depth its EQUAL test needs.
         if (lateForShaders || lateBucketTag) tagAsLateRenderForShaders(cached);
@@ -1503,7 +1543,12 @@ public final class CustomGlintRenderer extends RenderStateShard {
     private static RenderType chromaticType(String name, String key, Layer layer, int[] colors, VertexFormat.Mode mode,
                                             RenderStateShard.CullStateShard cull,
                                             RenderStateShard.DepthTestStateShard depthTest,
-                                            RenderStateShard.LayeringStateShard layering, float scaleU, float scaleV) {
+                                            RenderStateShard.LayeringStateShard layering, float scaleU, float scaleV,
+                                            @Nullable ResourceLocation directPalette) {
+        if (directPalette != null) {
+            return chromaticDirectType(name, key, layer, colors, mode, cull, depthTest, layering, scaleU, scaleV,
+                    directPalette);
+        }
         final String bakeKey = ChromaticTextureBaker.key(colors, layer.speed(), layer.seed());
         return RenderType.create(
                 MOD_ID + ":" + name + "|" + key.hashCode(),
@@ -1527,6 +1572,50 @@ public final class CustomGlintRenderer extends RenderStateShard {
                             }
                             @Override public void clearRenderState() {
                                 super.clearRenderState();
+                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                            }
+                        })
+                        .setWriteMaskState(COLOR_WRITE)
+                        .setCullState(cull)
+                        .setDepthTestState(depthTest)
+                        .setLayeringState(layering)
+                        .setTransparencyState(GLINT_TRANSPARENCY)
+                        .setTexturingState(new TexturingStateShard(MOD_ID + ":" + name + "_texturing|" + key.hashCode(),
+                                () -> setChromaticMatrix(layer, scaleU, scaleV), RenderSystem::resetTextureMatrix))
+                        .createCompositeState(false));
+    }
+
+    // chromaticType's state with chromatic_direct in place of the glint program and the baked texture: the palette
+    // strip on Sampler1, and the slick's seed, flow and hue set per draw, as the bake sets them per config.
+    private static RenderType chromaticDirectType(String name, String key, Layer layer, int[] colors,
+                                                  VertexFormat.Mode mode, RenderStateShard.CullStateShard cull,
+                                                  RenderStateShard.DepthTestStateShard depthTest,
+                                                  RenderStateShard.LayeringStateShard layering, float scaleU,
+                                                  float scaleV, ResourceLocation palette) {
+        final float seedX = ChromaticTextureBaker.seedX(layer), seedY = ChromaticTextureBaker.seedY(layer);
+        final float count = Math.min(colors.length, CustomGlint.MAX_COLORS_PER_LAYER);
+        return RenderType.create(
+                MOD_ID + ":" + name + "|" + key.hashCode(),
+                DefaultVertexFormat.POSITION_TEX,
+                mode,
+                256,
+                false,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(CHROMATIC_DIRECT_SHADER_SHARD)
+                        .setTextureState(new TextureStateShard(palette, false, false) {
+                            @Override public void setupRenderState() {
+                                float[] flow = CHROMA_MOTION;
+                                ChromaticTextureBaker.motion(layer, flow);
+                                if (uChromaSeed != null) uChromaSeed.set(seedX, seedY);
+                                if (uChromaFlow != null) uChromaFlow.set(flow[0], flow[1], flow[2], flow[3]);
+                                if (uChromaParams != null) uChromaParams.set(count, flow[4]);
+                                RenderSystem.setShaderTexture(1, palette);
+                                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                            }
+                            @Override public void clearRenderState() {
+                                super.clearRenderState();
+                                RenderSystem.setShaderTexture(1, 0);
                                 RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
                             }
                         })
@@ -1693,7 +1782,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (chromaticShader == null) return null;
         return chromaticType("custom_chromatic_stencil", key, layer, chromaticColors(layer.colors()),
                 VertexFormat.Mode.QUADS, NO_CULL, LEQUAL_DEPTH_TEST, layering,
-                CHROMATIC_MODEL_UV_SCALE, CHROMATIC_MODEL_UV_SCALE);
+                CHROMATIC_MODEL_UV_SCALE, CHROMATIC_MODEL_UV_SCALE, null);
     }
 
     public static RenderType forChromaticEntityGlintTriangles(Data glint, int layerIdx) {

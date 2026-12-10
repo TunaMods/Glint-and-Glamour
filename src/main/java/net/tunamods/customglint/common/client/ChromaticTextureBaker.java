@@ -30,7 +30,8 @@ import java.util.Map;
  * designs: in-gbuffer through the pack's GLINT program, TAA-resolved. The noise needs a private shader, which Iris
  * colour-masks during the level pass. Drawing that shader after the pack composites instead lands past the TAA
  * resolve, so the slick keeps its per-frame aliasing, flickers and reads as z-fighting under any pack with TAA on
- * (BSL, Bliss).
+ * (BSL, Bliss). Only a config drawn where Iris overrides shaders is baked; wherever our own program draws,
+ * chromatic_direct runs the same noise per fragment (CustomGlintRenderer.chromaticDirect).
  *
  * <p>The bake needs our own program, so it runs at RenderTickEvent.START, before the level pass shows which configs
  * are on screen. textureId marks a config wanted and bakeFrame bakes it next frame; a new config draws black for one.
@@ -191,6 +192,23 @@ public final class ChromaticTextureBaker {
         return (float) (m < 0.0 ? m + period : m);
     }
 
+    static float seedX(Layer layer) { return (layer.seed() & 0xFFFF) / 256.0f * 3.1f; }
+    static float seedY(Layer layer) { return (layer.seed() & 0xFFFF) / 256.0f * 6.7f; }
+
+    // Where a layer's slick has flowed to now, for the bake and for the direct draw (chromatic_direct), which must
+    // agree: field-1 flow x and y, field-2 flow x and y, then the hue phase (the slow colour drift, 0..1). Field 2 is
+    // sampled at twice the frequency, so its lattice period and flow wrap are doubled too.
+    static void motion(Layer layer, float[] out) {
+        double t = (GlintClock.millis() / 1000.0) * FLOW_RATE * Math.max(0.05, layer.speed());
+        out[0] = wrap(t * 0.10, PERIOD);
+        out[1] = wrap(-t * 0.07, PERIOD);
+        out[2] = wrap(-t * 0.06, PERIOD * 2.0);
+        out[3] = wrap(-t * 0.04, PERIOD * 2.0);
+        out[4] = wrap(t * 0.02, 1.0);
+    }
+
+    private static final float[] MOTION = new float[5];
+
     private static final class Baked {
         private final TextureTarget target;
         private final Layer layer;
@@ -203,9 +221,8 @@ public final class ChromaticTextureBaker {
             this.layer = layer;
             this.palette = palette;
             this.colorCount = colorCount;
-            float s = (layer.seed() & 0xFFFF) / 256.0f;
-            this.seedX = s * 3.1f;
-            this.seedY = s * 6.7f;
+            this.seedX = ChromaticTextureBaker.seedX(layer);
+            this.seedY = ChromaticTextureBaker.seedY(layer);
         }
 
         static Baked create(Layer layer, int[] colors) {
@@ -266,17 +283,17 @@ public final class ChromaticTextureBaker {
         // cells across 0..1 itself), so all 16 slots are free and the vsh reads these as plain uniform elements.
         // Layout mirrors the comment block in chromatic.vsh; keep the two in step.
         private Matrix4f payload() {
-            double t = (GlintClock.millis() / 1000.0) * FLOW_RATE * Math.max(0.05, layer.speed());
+            float[] flow = MOTION;
+            motion(layer, flow);
             Matrix4f m = new Matrix4f();
             m.m00(seedX);
             m.m01(seedY);
-            m.m10(wrap(t * 0.10, PERIOD));                 // [1][0] field-1 flow x
-            m.m11(wrap(-t * 0.07, PERIOD));                // [1][1] field-1 flow y
-            // Field 2 is sampled at twice the frequency, so its lattice period and flow wrap are doubled too.
-            m.m20(wrap(-t * 0.06, PERIOD * 2.0));          // [2][0] field-2 flow x
-            m.m21(wrap(-t * 0.04, PERIOD * 2.0));          // [2][1] field-2 flow y
+            m.m10(flow[0]);                                // [1][0] field-1 flow x
+            m.m11(flow[1]);                                // [1][1] field-1 flow y
+            m.m20(flow[2]);                                // [2][0] field-2 flow x
+            m.m21(flow[3]);                                // [2][1] field-2 flow y
             m.m30((float) colorCount);                     // [3][0] colour count (0 is the shader's rainbow fallback)
-            m.m31(wrap(t * 0.02, 1.0));                    // [3][1] hue phase (colour drift)
+            m.m31(flow[4]);                                // [3][1] hue phase (colour drift)
             return m;
         }
 
