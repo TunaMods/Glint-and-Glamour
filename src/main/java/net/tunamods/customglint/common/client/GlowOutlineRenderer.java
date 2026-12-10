@@ -49,7 +49,10 @@ import org.slf4j.Logger;
 
 import com.google.common.collect.MapMaker;
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
@@ -205,6 +208,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         texSilhouetteTriRTs.clear();
         rtTextureCache.clear();
         ALPHA_TABLES.clear();
+        lastOpaqueTex = null;
+        lastOpaqueTable = null;
     }
 
     // NEW_ENTITY so putBulkData writes naturally; the silhouette shader reads only Position/Color/UV0.
@@ -380,9 +385,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                            int color, int category, float[] anchor, int[] scissor, int key) {}
 
     // Camera-relative [x,y,z,u,v] per vertex, traced against tex. data is the frame's vertex arena as it stood when the
-    // job was queued, offset where this job's vertices start in it. triangles replays through a TRIANGLES-mode type
-    // (Epic Fight's triangle lists).
-    private record ModelJob(float[] data, int offset, int len, ResourceLocation tex, Matrix4f modelView,
+    // job was queued, offset where this job's vertices start in it. bounds is their box (see trackBounds). triangles
+    // replays through a TRIANGLES-mode type (Epic Fight's triangle lists).
+    private record ModelJob(float[] data, int offset, int len, float[] bounds, ResourceLocation tex, Matrix4f modelView,
                             int color, int key, int category, float[] anchor, int[] scissor, boolean triangles) {}
 
     private static final List<ItemJob> worldJobs = new ArrayList<>();
@@ -437,8 +442,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                                         int key, int category, boolean triangles) {
         boolean world = CustomGlintRenderer.isRenderingWorld();
         if (!world && isFpHand()) return;
-        (world ? modelWorldJobs : modelGuiJobs).add(new ModelJob(arena, offset, len, tex, modelView, color, key, category,
-                null, world ? null : captureScissor(), triangles));
+        (world ? modelWorldJobs : modelGuiJobs).add(new ModelJob(arena, offset, len, stashedBounds, tex, modelView, color,
+                key, category, null, world ? null : captureScissor(), triangles));
     }
 
     // pose is the reproduced GUI transform, so the vertices are in GUI screen space. anchor is the slot's centre
@@ -488,7 +493,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 || ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND);
         // an item a figure in a screen holds: with the figure, in the GUI drain
         boolean figure = !gui && !fp && figureInGui();
-        ModelJob job = new ModelJob(arena, offset, len, tex, modelView, color, key,
+        ModelJob job = new ModelJob(arena, offset, len, stashedBounds, tex, modelView, color, key,
                 fp ? CAT_HELD_FP : figure ? CAT_ENTITY : CAT_ITEM,
                 gui ? anchor : null, gui || figure ? captureScissor() : null, false);
         if (gui || figure) modelGuiJobs.add(job);
@@ -528,6 +533,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         int kept = cullTransparent(data, len, tex, vertsPerPrim);
         if (kept >= 0) { data = cullScratch; len = kept; }
         if (len == 0) return -1;
+        len -= len % VERTEX_FLOATS;
         stashedLen = len;
         return stash(data, len);
     }
@@ -591,6 +597,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static int arenaUsed;
 
     // -1 when a value isn't finite: the vertices are projected later, and one bad value would poison the screen box.
+    // Leaves the vertices' bounds in stashedBounds.
     private static int stash(float[] data, int len) {
         if (arenaUsed + len > arena.length) {
             arena = new float[Math.max(arena.length * 2, len * 2)];
@@ -598,14 +605,42 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
         int offset = arenaUsed;
         float[] to = arena;
-        for (int i = 0; i < len; i++) {
-            float v = data[i];
-            if (!Float.isFinite(v)) return -1;
-            to[offset + i] = v;
+        float minX = Float.POSITIVE_INFINITY, minY = minX, minZ = minX, maxX = Float.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+        for (int i = 0, o = offset; i + VERTEX_FLOATS <= len; i += VERTEX_FLOATS, o += VERTEX_FLOATS) {
+            float x = data[i], y = data[i + 1], z = data[i + 2], u = data[i + 3], v = data[i + 4];
+            // one test a vertex: the sum is finite only when all five are
+            if (!Float.isFinite(x + y + z + u + v)) return -1;
+            to[o] = x; to[o + 1] = y; to[o + 2] = z; to[o + 3] = u; to[o + 4] = v;
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
         }
+        stashedBounds = new float[] { minX, minY, minZ, maxX, maxY, maxZ };
         arenaUsed = offset + len;
         GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
         return offset;
+    }
+
+    // The bounds of the vertices stash last copied: min x, y, z, then max. A new array each time, kept by the job.
+    private static float[] stashedBounds;
+
+    // The object's boxes from a model job's bounds, for a drain under the matrices beginAccumulation set: true when all
+    // eight corners are in front of the camera, where the corners' screen box holds every vertex's (always, in the
+    // GUI). The drain then projects eight points a job where it projected every vertex: a screen of 90 glowing
+    // backpacks spent 131 of 208 drain samples doing that (JFR, 2026-12-10). False for a box that crosses the camera
+    // plane, whose corners say nothing about where its visible vertices land; that job is tracked per vertex.
+    private static boolean trackBounds(float[] b) {
+        for (int c = 0; c < 8; c++) {
+            float x = b[(c & 1) == 0 ? 0 : 3], y = b[(c & 2) == 0 ? 1 : 4], z = b[(c & 4) == 0 ? 2 : 5];
+            if (MW0 * x + MW1 * y + MW2 * z + MW3 <= 1.0e-4f) return false;
+        }
+        for (int c = 0; c < 8; c++) {
+            SilhouetteConsumer.track(b[(c & 1) == 0 ? 0 : 3], b[(c & 2) == 0 ? 1 : 4], b[(c & 4) == 0 ? 2 : 5]);
+        }
+        return true;
     }
 
     // A model silhouette is a whole posed model traced against one texture, and every primitive whose texture area is
@@ -677,11 +712,30 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static AlphaTable alphaTable(ResourceLocation tex) {
         Optional<AlphaTable> known = ALPHA_TABLES.get(tex);
         if (known == null) {
+            // The TextureManager loads a texture when its first draw flushes, after the frame's captures asked: a
+            // miss kept from then would keep every primitive of that texture for good. Ask again until it is loaded.
+            if (Minecraft.getInstance().getTextureManager().getTexture(tex, null) == null) return null;
             known = Optional.ofNullable(readAlphaTable(tex));
             ALPHA_TABLES.put(tex, known);
         }
         return known.orElse(null);
     }
+
+    /** Whether a primitive with this UV box shows anything of {@code tex}: false only when the texture's image
+     *  was read and every texel under the box is below the silhouette shader's cutoff. For a model drawn with a
+     *  texture that leaves parts of it out (see cullTransparent, OpaqueQuadFilter). */
+    public static boolean anyOpaqueTexel(ResourceLocation tex, float u0, float v0, float u1, float v1) {
+        // asked per quad of one model walk: the table of the last texture is kept (a miss is asked again)
+        AlphaTable table = lastOpaqueTable;
+        if (tex != lastOpaqueTex || table == null) {
+            lastOpaqueTable = table = alphaTable(tex);
+            lastOpaqueTex = tex;
+        }
+        return table == null || table.anyOpaque(u0, v0, u1, v1);
+    }
+
+    @Nullable private static ResourceLocation lastOpaqueTex;
+    @Nullable private static AlphaTable lastOpaqueTable;
 
     // Only a texture the TextureManager loaded from this very resource, so the image read is the one bound.
     @Nullable
@@ -827,17 +881,21 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             maskTarget.bindWrite(true);
             RenderSystem.setShaderTexture(1, 0);
             itemBoxes.clear();
-            assignMaskIds(guiJobs, modelGuiJobs, main, null);
             sortForBatching(modelGuiJobs);
+            assignMaskIds(guiJobs, modelGuiJobs, main, null);
 
             VertexConsumer base = MASK_BUFFERS.getBuffer(silhouetteRT());
-            for (ItemJob job : guiJobs) {
+            for (int i = 0; i < guiJobs.size(); i++) {
+                ItemJob job = guiJobs.get(i);
                 int id = emitItemJob(base, job);
-                addBox(clipToScissor(computeGuiBox(main.width, main.height, id, false, job.anchor, job.category != CAT_ITEM), job.scissor()));
+                addBox(boxesMeasured ? withId(measuredItemBoxes[i], id)
+                        : clipToScissor(computeGuiBox(main.width, main.height, id, false, job.anchor, job.category != CAT_ITEM), job.scissor()));
             }
-            for (ModelJob job : modelGuiJobs) {
+            for (int i = 0; i < modelGuiJobs.size(); i++) {
+                ModelJob job = modelGuiJobs.get(i);
                 int id = emitModelJob(job);
-                addBox(clipToScissor(computeGuiBox(main.width, main.height, id, true, job.anchor, job.category != CAT_ITEM), job.scissor()));
+                addBox(boxesMeasured ? withId(measuredModelBoxes[i], id)
+                        : clipToScissor(computeGuiBox(main.width, main.height, id, true, job.anchor, job.category != CAT_ITEM), job.scissor()));
             }
             MASK_BUFFERS.endBatch();
             RenderSystem.setShaderTexture(1, 0);
@@ -953,8 +1011,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.setShaderTexture(1, sceneOcclusion ? main.getDepthTextureId() : 0);
         if (uSilBiasScale != null) uSilBiasScale.set(0.0f);
         itemBoxes.clear();
-        assignMaskIds(jobs, models, main, proj);
         sortForBatching(models);
+        assignMaskIds(jobs, models, main, proj);
 
         // One emit pass per distinct captured modelview, all into the same already-cleared mask, so the
         // composite below still sees every object in one image and runs once.
@@ -1013,13 +1071,17 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         RenderSystem.setProjectionMatrix(proj, VertexSorting.DISTANCE_TO_ORIGIN);
 
         VertexConsumer base = MASK_BUFFERS.getBuffer(silhouetteRT());
-        for (ItemJob job : jobs) {
+        for (int i = 0; i < jobs.size(); i++) {
+            ItemJob job = jobs.get(i);
             if (!modelView.equals(job.modelView)) continue;
-            addBox(worldBox(main, job.category, emitItemJob(base, job)));
+            int id = emitItemJob(base, job);
+            addBox(boxesMeasured ? withId(measuredItemBoxes[i], id) : worldBox(main, job.category, id));
         }
-        for (ModelJob job : models) {
+        for (int i = 0; i < models.size(); i++) {
+            ModelJob job = models.get(i);
             if (!modelView.equals(job.modelView)) continue;
-            addBox(worldBox(main, job.category, emitModelJob(job)));
+            int id = emitModelJob(job);
+            addBox(boxesMeasured ? withId(measuredModelBoxes[i], id) : worldBox(main, job.category, id));
         }
         // Flush before restoring the matrices: the buffered vertices only draw at endBatch, and that draw reads
         // the live matrices. Anything still buffered would draw under the next group's.
@@ -1036,23 +1098,44 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // vertex upload and draw call, where four would do; on 1.21.1 the drain's GPU time followed the job count (12
     // jobs 0.48 ms, 48 jobs about 1.15, 144 about 1.9). Each job keeps its own key, colour and screen box, the mask is
     // depth-tested LEQUAL so the order doesn't pick which silhouette wins, and the composite orders its passes from
-    // the boxes. Stable, in place, no allocation: insertion sort over a few hundred jobs at most.
-    private static void sortForBatching(List<ModelJob> models) {
-        for (int i = 1; i < models.size(); i++) {
-            ModelJob job = models.get(i);
-            int j = i - 1;
-            while (j >= 0 && batchOrder(models.get(j), job) > 0) {
-                models.set(j + 1, models.get(j));
-                j--;
-            }
-            models.set(j + 1, job);
-        }
-    }
+    // the boxes. Only neighbours count, so jobs are counted into groups in the order each texture first shows up and
+    // placed in one pass, stable within a group. An insertion sort compares ResourceLocations about n*n/4 times for
+    // jobs that arrive interleaved: on 1.21.1, 7 of 123 render-thread samples in a scene of 144 jobs (JFR).
+    private static final Object2IntOpenHashMap<ResourceLocation> BATCH_GROUPS = new Object2IntOpenHashMap<>();
+    private static int[] batchGroupOf = new int[64], batchStart = new int[32];
+    private static ModelJob[] batchScratch = new ModelJob[64];
 
-    private static int batchOrder(ModelJob a, ModelJob b) {
-        if (a.triangles() != b.triangles()) return a.triangles() ? 1 : -1;
-        if (a.tex() == b.tex()) return 0;
-        return a.tex().compareTo(b.tex());
+    static { BATCH_GROUPS.defaultReturnValue(-1); }
+
+    private static void sortForBatching(List<ModelJob> models) {
+        int n = models.size();
+        if (n < 3) return;
+        if (batchGroupOf.length < n) {
+            batchGroupOf = new int[Math.max(n, batchGroupOf.length * 2)];
+            batchScratch = new ModelJob[batchGroupOf.length];
+        }
+        // two slots a texture: its quad jobs, then its triangle jobs
+        int slots = 0;
+        for (int i = 0; i < n; i++) {
+            ModelJob job = models.get(i);
+            int group = BATCH_GROUPS.getInt(job.tex());
+            if (group < 0) {
+                group = slots;
+                slots += 2;
+                BATCH_GROUPS.put(job.tex(), group);
+            }
+            batchGroupOf[i] = job.triangles() ? group + 1 : group;
+        }
+        BATCH_GROUPS.clear();
+        if (batchStart.length < slots + 1) batchStart = new int[Math.max(slots + 1, batchStart.length * 2)];
+        Arrays.fill(batchStart, 0, slots + 1, 0);
+        for (int i = 0; i < n; i++) batchStart[batchGroupOf[i] + 1]++;
+        for (int g = 0; g < slots; g++) batchStart[g + 1] += batchStart[g];
+        for (int i = 0; i < n; i++) batchScratch[batchStart[batchGroupOf[i]]++] = models.get(i);
+        for (int i = 0; i < n; i++) {
+            models.set(i, batchScratch[i]);
+            batchScratch[i] = null;
+        }
     }
 
     // Padded for the ring this object can draw (ringRadius), not the widest category in the drain. null when off
@@ -1072,22 +1155,23 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     }
 
     // A flat item's silhouette into base (the block-atlas mask type) under its drain id, which it returns. Starts a
-    // new screen box.
+    // new screen box, unless assignMaskIds already measured this drain's.
     private static int emitItemJob(VertexConsumer base, ItemJob job) {
         resetCamBox();
         int id = maskIdOf(job.key);
-        emitItem(SILHOUETTE.set(base, job.color, (job.category << 5) | id), job);
+        emitItem(SILHOUETTE.set(base, job.color, (job.category << 5) | id).tracking(!boxesMeasured), job);
         return id;
     }
 
     // A model silhouette into the mask type bound to its own texture; the immediate buffer flushes the previous
-    // batch whenever that type changes. Returns its drain id. Starts a new screen box.
+    // batch whenever that type changes. Returns its drain id. Starts a new screen box, as emitItemJob does.
     private static int emitModelJob(ModelJob job) {
         resetCamBox();
         int id = maskIdOf(job.key);
         VertexConsumer tc = MASK_BUFFERS.getBuffer(
                 job.triangles ? silhouetteTexTriangleRT(job.tex) : silhouetteTexRT(job.tex));
-        emitModel(SILHOUETTE.set(tc, job.color, (job.category << 5) | id), job);
+        boolean tracked = boxesMeasured || trackBounds(job.bounds);
+        emitModel(SILHOUETTE.set(tc, job.color, (job.category << 5) | id).tracking(!tracked), job);
         return id;
     }
 
@@ -1118,13 +1202,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static void writeVertices(SilhouetteConsumer sc, float[] d, int offset, int count) {
         for (int v = sc.push(d, offset, count); v < count; v++) {
             int i = offset + v * VERTEX_FLOATS;
-            sc.vertex(d[i], d[i + 1], d[i + 2]);
-            sc.color(255, 255, 255, 255);   // overridden to glow colour + key by SilhouetteConsumer
-            sc.uv(d[i + 3], d[i + 4]);
-            sc.overlayCoords(OverlayTexture.NO_OVERLAY);
-            sc.uv2(0);                       // light (unused by the silhouette shader)
-            sc.normal(0.0f, 1.0f, 0.0f);
-            sc.endVertex();
+            // white, no light: SilhouetteConsumer forces the glow colour and key, and the shader reads no light
+            sc.vertex(d[i], d[i + 1], d[i + 2], 1.0f, 1.0f, 1.0f, 1.0f, d[i + 3], d[i + 4],
+                    OverlayTexture.NO_OVERLAY, 0, 0.0f, 1.0f, 0.0f);
         }
     }
 
@@ -1430,6 +1510,18 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return maskIdByKey[key];
     }
 
+    // Past 31 objects assignMaskIds walks every job's vertices to measure its box before any is written. Those boxes
+    // are kept, by the job's place in its list, and the write that follows takes them and skips the measuring: both
+    // passes tracking cost a drain of 72 objects about a quarter of its time (JFR, 2026-12-10). Good for the drain
+    // that set boxesMeasured, whose lists must not be reordered between the two.
+    private static boolean boxesMeasured;
+    private static Box[] measuredItemBoxes = new Box[32], measuredModelBoxes = new Box[32];
+
+    @Nullable
+    private static Box withId(@Nullable Box b, int id) {
+        return b == null ? null : new Box(b.x, b.y, b.w, b.h, b.scale, id, b.dist, b.snap, b.thickness, b.depth);
+    }
+
     // proj is what a world drain measures under; null for the GUI drain, which measures under the live matrices.
     private static void assignMaskIds(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main,
                                       @Nullable Matrix4f proj) {
@@ -1443,6 +1535,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         int count = 0;
         for (ItemJob j : jobs) count = addDrainObject(j.key, count);
         for (ModelJob j : models) count = addDrainObject(j.key, count);
+        boxesMeasured = false;
         if (count <= 31) {
             for (int i = 0; i < count; i++) maskIdByKey[drainKeys[i]] = i + 1;
             return;
@@ -1450,20 +1543,27 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
         if (objectBoxes.length < count) objectBoxes = new Box[count * 2];
         Arrays.fill(objectBoxes, 0, count, null);
-        for (ItemJob j : jobs) {
+        if (measuredItemBoxes.length < jobs.size()) measuredItemBoxes = new Box[jobs.size() * 2];
+        if (measuredModelBoxes.length < models.size()) measuredModelBoxes = new Box[models.size() * 2];
+        for (int i = 0; i < jobs.size(); i++) {
+            ItemJob j = jobs.get(i);
             if (proj != null) beginAccumulation(main.width, main.height, j.modelView, proj);
             resetCamBox();
             emitItem(SILHOUETTE.set(MEASURE_SINK, 0, 0), j);
-            unionObjectBox(j.key, proj != null ? worldBox(main, j.category, 0)
-                    : clipToScissor(computeGuiBox(main.width, main.height, 0, false, j.anchor, j.category != CAT_ITEM), j.scissor));
+            measuredItemBoxes[i] = proj != null ? worldBox(main, j.category, 0)
+                    : clipToScissor(computeGuiBox(main.width, main.height, 0, false, j.anchor, j.category != CAT_ITEM), j.scissor);
+            unionObjectBox(j.key, measuredItemBoxes[i]);
         }
-        for (ModelJob j : models) {
+        for (int i = 0; i < models.size(); i++) {
+            ModelJob j = models.get(i);
             if (proj != null) beginAccumulation(main.width, main.height, j.modelView, proj);
             resetCamBox();
-            emitModel(SILHOUETTE.set(MEASURE_SINK, 0, 0), j);
-            unionObjectBox(j.key, proj != null ? worldBox(main, j.category, 0)
-                    : clipToScissor(computeGuiBox(main.width, main.height, 0, true, j.anchor, j.category != CAT_ITEM), j.scissor));
+            if (!trackBounds(j.bounds)) emitModel(SILHOUETTE.set(MEASURE_SINK, 0, 0), j);
+            measuredModelBoxes[i] = proj != null ? worldBox(main, j.category, 0)
+                    : clipToScissor(computeGuiBox(main.width, main.height, 0, true, j.anchor, j.category != CAT_ITEM), j.scissor);
+            unionObjectBox(j.key, measuredModelBoxes[i]);
         }
+        boxesMeasured = true;
 
         for (int i = 0; i < count; i++) {
             Box mine = objectBoxes[i];
@@ -1502,6 +1602,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     private static final VertexConsumer MEASURE_SINK = new VertexConsumer() {
         @Override public VertexConsumer vertex(double x, double y, double z) { return this; }
+        @Override public void vertex(float x, float y, float z, float red, float green, float blue, float alpha,
+                                     float u, float v, int overlay, int light, float nx, float ny, float nz) {}
         @Override public VertexConsumer color(int red, int green, int blue, int alpha) { return this; }
         @Override public VertexConsumer uv(float u, float v) { return this; }
         @Override public VertexConsumer overlayCoords(int u, int v) { return this; }
@@ -1581,6 +1683,11 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final class SilhouetteConsumer implements VertexConsumer {
         private VertexConsumer delegate;
         private int r, g, b, key;
+        // r, g, b and key as the floats a full vertex call takes. A builder turns one back into a byte by
+        // truncating c * 255, and the half step keeps that on the byte it came from.
+        private float rf, gf, bf, keyf;
+        // false for a job whose boxes come from somewhere else (boxesMeasured, trackBounds)
+        private boolean tracking = true;
 
         SilhouetteConsumer set(VertexConsumer delegate, int color, int key) {
             this.delegate = delegate;
@@ -1588,13 +1695,31 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             this.g = (color >> 8) & 0xFF;
             this.b = color & 0xFF;
             this.key = key;
+            this.rf = (r + 0.5f) / 255.0f;
+            this.gf = (g + 0.5f) / 255.0f;
+            this.bf = (b + 0.5f) / 255.0f;
+            this.keyf = ((key & 255) + 0.5f) / 255.0f;
+            this.tracking = true;
+            return this;
+        }
+
+        SilhouetteConsumer tracking(boolean on) {
+            tracking = on;
             return this;
         }
 
         @Override public VertexConsumer vertex(double x, double y, double z) {
-            track((float) x, (float) y, (float) z);
+            if (tracking) track((float) x, (float) y, (float) z);
             delegate.vertex(x, y, z);
             return this;
+        }
+
+        // The whole vertex in one call, which a NEW_ENTITY builder writes straight to memory. Element by element it
+        // is seven calls through this consumer and seven more into the builder.
+        @Override public void vertex(float x, float y, float z, float red, float green, float blue, float alpha,
+                                     float u, float v, int overlay, int light, float nx, float ny, float nz) {
+            if (tracking) track(x, y, z);
+            delegate.vertex(x, y, z, rf, gf, bf, keyf, u, v, overlay, light, nx, ny, nz);
         }
 
         // Grows the object's camera-space and screen-space boxes by one vertex (the drain's scissor and ring size).
@@ -1622,43 +1747,58 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // NO_OVERLAY as the overlay element's two shorts, and an up normal as the normal element's bytes
         private static final int OVERLAY_BITS = OverlayTexture.NO_OVERLAY, NORMAL_BITS = 127 << 8;
 
-        /** Writes {@code count} [x,y,z,u,v] vertices of {@code d} from {@code offset} in one go through Embeddium's
-         *  bulk writer: each still grows the boxes, and takes the forced color and key. Returns how many went in, 0
-         *  without Embeddium; the caller writes the rest a vertex at a time.
+        // A block of PUSH_VERTICES staged vertices, kept for the session. Render thread only.
+        private static final ByteBuffer STAGE = MemoryUtil.memAlloc(PUSH_VERTICES * ENTITY_STRIDE);
+        private static final long STAGE_PTR = MemoryUtil.memAddress(STAGE);
+
+        /** Writes {@code count} [x,y,z,u,v] vertices of {@code d} from {@code offset} in blocks: through Embeddium's
+         *  bulk writer, or without Embeddium as a copy into a plain NEW_ENTITY builder (the mask builder). Each still
+         *  grows the boxes, and takes the forced color and key. Returns how many went in; the caller writes the rest
+         *  a vertex at a time. The measuring pass (MEASURE_SINK) only grows the boxes.
          *
          *  <p>A vertex written the vanilla way is six element calls and an endVertex, and with Oculus installed Iris
          *  hooks every element step. A glowing backpack in a slot is thousands of vertices, and its silhouette was 82%
          *  of the render thread with glints and glow on (JFR). The silhouette shader reads position, uv and color only,
          *  so overlay, light and normal are the constants the per-vertex path writes too. */
         int push(float[] d, int offset, int count) {
+            if (delegate == MEASURE_SINK) {
+                for (int i = 0, k = offset; i < count; i++, k += VERTEX_FLOATS) track(d[k], d[k + 1], d[k + 2]);
+                return count;
+            }
             // the ints below are laid out as vanilla's byte writes land on a little-endian machine
             if (ByteOrder.nativeOrder() != ByteOrder.LITTLE_ENDIAN) return 0;
             Object writer = SodiumBridge.writer(delegate);
-            if (writer == null) return 0;
+            if (writer == null && !GlintQuads.plainBuilder(delegate, DefaultVertexFormat.NEW_ENTITY)) return 0;
             int color = (key & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255);
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                long ptr = stack.nmalloc(PUSH_VERTICES * ENTITY_STRIDE);
-                for (int first = 0; first < count; first += PUSH_VERTICES) {
-                    int n = Math.min(PUSH_VERTICES, count - first);
-                    for (int i = 0; i < n; i++) {
-                        int k = offset + (first + i) * VERTEX_FLOATS;
-                        long p = ptr + (long) i * ENTITY_STRIDE;
-                        track(d[k], d[k + 1], d[k + 2]);
-                        MemoryUtil.memPutFloat(p, d[k]);
-                        MemoryUtil.memPutFloat(p + 4, d[k + 1]);
-                        MemoryUtil.memPutFloat(p + 8, d[k + 2]);
-                        MemoryUtil.memPutInt(p + 12, color);
-                        MemoryUtil.memPutFloat(p + 16, d[k + 3]);
-                        MemoryUtil.memPutFloat(p + 20, d[k + 4]);
-                        MemoryUtil.memPutInt(p + 24, OVERLAY_BITS);
-                        MemoryUtil.memPutInt(p + 28, 0);
-                        MemoryUtil.memPutInt(p + 32, NORMAL_BITS);
+            long ptr = STAGE_PTR;
+            boolean measure = tracking;
+            for (int first = 0; first < count; first += PUSH_VERTICES) {
+                int n = Math.min(PUSH_VERTICES, count - first);
+                for (int i = 0; i < n; i++) {
+                    int k = offset + (first + i) * VERTEX_FLOATS;
+                    long p = ptr + (long) i * ENTITY_STRIDE;
+                    if (measure) track(d[k], d[k + 1], d[k + 2]);
+                    MemoryUtil.memPutFloat(p, d[k]);
+                    MemoryUtil.memPutFloat(p + 4, d[k + 1]);
+                    MemoryUtil.memPutFloat(p + 8, d[k + 2]);
+                    MemoryUtil.memPutInt(p + 12, color);
+                    MemoryUtil.memPutFloat(p + 16, d[k + 3]);
+                    MemoryUtil.memPutFloat(p + 20, d[k + 4]);
+                    MemoryUtil.memPutInt(p + 24, OVERLAY_BITS);
+                    MemoryUtil.memPutInt(p + 28, 0);
+                    MemoryUtil.memPutInt(p + 32, NORMAL_BITS);
+                }
+                if (writer == null) {
+                    ((BufferBuilder) delegate).putBulkData(STAGE.position(0).limit(n * ENTITY_STRIDE));
+                } else {
+                    try (MemoryStack stack = MemoryStack.stackPush()) {
+                        if (!SodiumBridge.push(writer, stack, ptr, n, DefaultVertexFormat.NEW_ENTITY)) return first;
                     }
-                    if (!SodiumBridge.push(writer, stack, ptr, n, DefaultVertexFormat.NEW_ENTITY)) return first;
                 }
             }
             return count;
         }
+
         // Every glowing flat item's quads are replayed through here at the drain, and putBulkData would otherwise
         // take vanilla's path (see recordQuad): two arrays, a Vector3f and buffer views per quad and a Vector4f per
         // vertex. How much of that the JIT took away changed from build to build, and the GUI drain measured 263 KB
