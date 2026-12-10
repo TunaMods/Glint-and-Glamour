@@ -4,7 +4,14 @@ import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.advancements.AdvancementType;
 import net.minecraft.advancements.DisplayInfo;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.Model;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.client.gui.screens.advancements.AdvancementWidgetType;
 import net.minecraft.client.multiplayer.ClientAdvancements;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -51,8 +58,10 @@ import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -82,6 +91,8 @@ public class GlintGuideScreen extends Screen {
     private static final float TEXT_STEP = 0.05f, MIN_TEXT_SCALE = 0.5f;
     // ARGB: 26.x text drawing takes the alpha byte as given, so every color carries an opaque one.
     private static final int INK = 0xFF3B2A1A, HEADER = 0xFF5A2E8C, FAINT = 0xFF8C7550, TAB_TEXT = 0xFFF6E7C1;
+    private static final float MOB_TILT = -12.0f;
+    private static final int MOB_PAD = 4; // book units between the mob and the frame's edge
 
     private sealed interface View permits Landing, CategoryView, EntryView {}
     private record Landing(int spread) implements View {}
@@ -91,6 +102,9 @@ public class GlintGuideScreen extends Screen {
     // One page as drawn, built by slicesOf. page is null on a page of text that ran over.
     private record Slice(@Nullable Page page, @Nullable String header, Fit text) {}
     private record Fit(float scale, List<FormattedCharSequence> lines) {}
+    // A mob's drawn extent, in blocks from its feet: how far any part reaches from the turning axis, and the lowest
+    // and highest points. Taken from the model, not the hitbox, which wings, tails, heads and wool all overhang.
+    private record Bounds(float reach, float minY, float maxY) {}
 
     @Nullable private final Book book;
     private final Deque<View> history = new ArrayDeque<>();
@@ -98,6 +112,8 @@ public class GlintGuideScreen extends Screen {
     private record FitKey(String text, int maxHeight) {}
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
+    private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<LivingEntity, Bounds> bounds = new IdentityHashMap<>();
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -149,6 +165,7 @@ public class GlintGuideScreen extends Screen {
     @Override
     public void removed() {
         entities.clear();
+        bounds.clear();
     }
 
     //region Drawing
@@ -266,7 +283,7 @@ public class GlintGuideScreen extends Screen {
         } else if (page instanceof EntityPage p) {
             frame(g, x, y, PAGE_W, 64);
             LivingEntity entity = entity(p);
-            if (entity != null) entity(g, entity, x, y);
+            if (entity != null) entity(g, entity, x + 2, y + 2, PAGE_W - 4, 60);
         } else if (page instanceof ImagePage p) {
             int w = imageWidth(p);
             g.blit(RenderPipelines.GUI_TEXTURED, p.image(), x + (PAGE_W - w) / 2, y, 0, 0, w, imageHeight(p),
@@ -628,18 +645,21 @@ public class GlintGuideScreen extends Screen {
     @Nullable
     private LivingEntity entity(EntityPage p) {
         LivingEntity cached = entities.get(p);
-        if (cached != null || Minecraft.getInstance().level == null) return cached;
+        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
         Entity e = p.entity().create(Minecraft.getInstance().level, EntitySpawnReason.LOAD);
-        if (!(e instanceof LivingEntity living)) return null;
+        if (!(e instanceof LivingEntity living)) {
+            notLiving.add(p); // or the page would make a new entity every frame
+            return null;
+        }
         if (p.glint() != null) CustomGlint.writeEntity(living, p.glint());
         p.equipment().forEach((slot, stack) -> living.setItemSlot(slot, stack.copy()));
         entities.put(p, living);
         return living;
     }
 
-    // Turning slowly, sized to fit the 64-unit frame at (x, y) whatever the mob's height.
+    // The rect is in book units.
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private void entity(GuiGraphicsExtractor g, LivingEntity e, int x, int y) {
+    private void entity(GuiGraphicsExtractor g, LivingEntity e, int x, int y, int w, int h) {
         float spin = (Util.getMillis() % 12_000L) / 12_000f * 360f;
         EntityRenderer renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(e);
         EntityRenderState state = renderer.createRenderState(e, 1.0f);
@@ -649,17 +669,80 @@ public class GlintGuideScreen extends Screen {
             living.bodyRot = spin;
             living.yRot = 0.0f;
             living.xRot = 0.0f;
-            // As the inventory preview does, so a scaled mob (a baby, a slime) still fits the frame.
-            living.boundingBoxWidth = living.boundingBoxWidth / living.scale;
-            living.boundingBoxHeight = living.boundingBoxHeight / living.scale;
-            living.scale = 1.0f;
         }
-        float size = 44 / Math.max(e.getBbHeight(), e.getBbWidth()) * scale;
-        Quaternionf camera = new Quaternionf().rotateX((float) Math.toRadians(-12));
+        Bounds b = bounds.computeIfAbsent(e, GlintGuideScreen::measure);
+        // The camera tilt shows the top, so a point at height v and depth d lands at v*cos + d*sin, and turning
+        // sweeps d through the whole reach. Width is the reach either side whatever the turn.
+        float tilt = (float) Math.toRadians(-MOB_TILT), cos = (float) Math.cos(tilt), sin = (float) Math.sin(tilt);
+        float top = b.maxY() * cos + b.reach() * sin, bottom = b.minY() * cos - b.reach() * sin;
+        float size = Math.min((w - 2 * MOB_PAD) / Math.max(2 * b.reach(), 0.01f),
+                (h - 2 * MOB_PAD) / Math.max(top - bottom, 0.01f)) * scale;
+        Quaternionf camera = new Quaternionf().rotateX((float) Math.toRadians(MOB_TILT));
         Quaternionf rotation = new Quaternionf().rotateZ((float) Math.PI).mul(camera);
-        Vector3f translation = new Vector3f(0.0f, state.boundingBoxHeight / 2.0f + 0.0625f, 0.0f);
-        g.entity(state, size, translation, rotation, camera,
-                screenX(x), screenY(y), screenX(x + PAGE_W), screenY(y + 64));
+        g.entity(state, size, new Vector3f(0.0f, (top + bottom) / 2.0f, 0.0f), rotation, camera,
+                screenX(x), screenY(y), screenX(x + w), screenY(y + h));
+    }
+
+    // Submits a copy of the mob once into a collector that draws nothing and reads off where each model's cubes
+    // went. A guide mob holds still (no walk, its tick count never moves), so this pose is every frame's. The
+    // copy wears the same things with their glints taken off, so the submit queues no glint or glow of ours;
+    // a piece that still has one (a glint the item's type carries) is left off it. Hidden model parts count
+    // too, which can only make the mob a little smaller than it could be. Falls back to the hitbox.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Bounds measure(LivingEntity shown) {
+        Bounds hitbox = new Bounds(shown.getBbWidth() / 2 * (float) Math.sqrt(2), 0.0f, shown.getBbHeight());
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return hitbox;
+        try {
+            if (!(shown.getType().create(mc.level, EntitySpawnReason.LOAD) instanceof LivingEntity copy)) return hitbox;
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                ItemStack worn = shown.getItemBySlot(slot).copy();
+                if (worn.isEmpty()) continue;
+                CustomGlint.remove(worn);
+                CustomGlint.removeTrim(worn);
+                if (CustomGlint.readStateForRender(worn).isEmpty()) copy.setItemSlot(slot, worn);
+            }
+            float[] extent = { 0.0f, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY }; // reach squared, minY, maxY
+            Vector3f corner = new Vector3f();
+            ModelPart.Visitor cubes = (pose, path, index, cube) -> {
+                for (int i = 0; i < 8; i++) {
+                    pose.pose().transformPosition(((i & 1) == 0 ? cube.minX : cube.maxX) / 16.0f,
+                            ((i & 2) == 0 ? cube.minY : cube.maxY) / 16.0f,
+                            ((i & 4) == 0 ? cube.minZ : cube.maxZ) / 16.0f, corner);
+                    extent[0] = Math.max(extent[0], corner.x * corner.x + corner.z * corner.z);
+                    extent[1] = Math.min(extent[1], corner.y);
+                    extent[2] = Math.max(extent[2], corner.y);
+                }
+            };
+            SubmitNodeCollector recorder = (SubmitNodeCollector) Proxy.newProxyInstance(
+                    SubmitNodeCollector.class.getClassLoader(), new Class<?>[]{ SubmitNodeCollector.class },
+                    (proxy, method, args) -> {
+                        if (method.getDeclaringClass() == Object.class) {
+                            return switch (method.getName()) {
+                                case "hashCode" -> System.identityHashCode(proxy);
+                                case "equals" -> proxy == args[0];
+                                default -> "guide mob measure";
+                            };
+                        }
+                        if (args != null && args.length >= 3 && method.getName().equals("submitModel")
+                                && args[0] instanceof Model model && args[2] instanceof PoseStack pose) {
+                            if (args[1] != null) model.setupAnim(args[1]);
+                            model.root().visit(pose, cubes);
+                        } else if (args != null && args.length >= 2 && method.getName().equals("submitModelPart")
+                                && args[0] instanceof ModelPart part && args[1] instanceof PoseStack pose) {
+                            part.visit(pose, cubes);
+                        }
+                        return method.getReturnType().isInstance(proxy) ? proxy : null;
+                    });
+            EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+            EntityRenderState state = dispatcher.getRenderer(copy).createRenderState(copy, 1.0f);
+            state.shadowPieces.clear();
+            dispatcher.submit(state, new CameraRenderState(), 0.0, 0.0, 0.0, new PoseStack(), recorder);
+            if (extent[2] < extent[1]) return hitbox;
+            return new Bounds((float) Math.sqrt(extent[0]), extent[1], extent[2]);
+        } catch (Throwable t) {
+            return hitbox; // a renderer that can't draw here
+        }
     }
     //endregion
 
