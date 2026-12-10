@@ -56,6 +56,7 @@ import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -88,6 +89,8 @@ public class GlintGuideScreen extends Screen {
     private static final int INK = 0xFF3B2A1A, HEADER = 0xFF5A2E8C, FAINT = 0xFF8C7550, TAB_TEXT = 0xFFF6E7C1;
     // A block page's block, in book units along an edge, and the mob tilt, both as the 1.20.1 book had them.
     private static final float BLOCK_SIZE = 36.0f, MOB_TILT = -12.0f;
+    // Client-only entity ids, far below anything a server hands out and clear of the profiler's.
+    private static final int FAKE_ID_BASE = -7_400_000;
 
     private sealed interface View permits Landing, CategoryView, EntryView {}
     private record Landing(int spread) implements View {}
@@ -104,6 +107,7 @@ public class GlintGuideScreen extends Screen {
     private record FitKey(String text, int maxHeight) {}
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
+    private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -632,9 +636,14 @@ public class GlintGuideScreen extends Screen {
     @Nullable
     private LivingEntity entity(EntityPage p) {
         LivingEntity cached = entities.get(p);
-        if (cached != null || Minecraft.getInstance().level == null) return cached;
+        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
         Entity e = p.entity().create(Minecraft.getInstance().level, EntitySpawnReason.LOAD);
-        if (!(e instanceof LivingEntity living)) return null;
+        if (!(e instanceof LivingEntity living)) {
+            notLiving.add(p); // or the page would make a new entity every frame
+            return null;
+        }
+        // An entity has no id until a level takes it, and extracting its render state reads the id.
+        living.setId(FAKE_ID_BASE - entities.size());
         if (p.glint() != null) {
             try {
                 CustomGlint.writeEntity(living, p.glint());
