@@ -135,12 +135,10 @@ public final class CustomGlintRenderer {
      *  per-icon Window lookup it replaces was redundant on the full-creative-tab path. */
     private static int frameGuiScale = 1;
 
-    /** Refreshes {@link #frameGuiScale}; called once per rendered frame from the RenderFrameEvent.Pre hook. */
     public static void refreshFrameGuiScale() {
         frameGuiScale = Math.max(1, Math.min(127, (int) Minecraft.getInstance().getWindow().getGuiScale()));
     }
 
-    /** The GUI scale (1..127) cached at the start of the current frame. */
     public static int frameGuiScale() { return frameGuiScale; }
 
     /** Returns the cached grayscale design texture, building it on first request. A missing/unreadable design
@@ -1233,8 +1231,6 @@ public final class CustomGlintRenderer {
         return colors.length == 0 ? CHROMATIC_EMPTY_PALETTE : colors;
     }
 
-    /** Public accessor for the GUI overlay path: the cached palette-strip texture for {@code colors}
-     *  (same texture the world chromatic RenderType binds to Sampler1). */
     public static Identifier paletteTexture(int[] colors) {
         return getPaletteTexture(colors);
     }
@@ -2330,7 +2326,6 @@ public final class CustomGlintRenderer {
      *  every chromatic gate, every drain), so resolve it once in {@code RenderFrameEvent.Pre}. */
     private static volatile boolean frameShaderActive;
 
-    /** Refreshes {@link #frameShaderActive}; called once per frame from {@code CustomGlintClientInit}. */
     public static void refreshFrameShaderActive() { frameShaderActive = computeShaderPackActive(); }
 
     // False inside a GUI picture even with a pack on: the pack's programs run for the level only, so a picture's

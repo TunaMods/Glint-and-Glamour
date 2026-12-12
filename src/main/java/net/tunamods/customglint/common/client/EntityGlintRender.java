@@ -549,7 +549,6 @@ public final class EntityGlintRender {
      *  Combined with the live modelview in the FP drain to scissor the held-item composite to its
      *  silhouette instead of running it full-screen. Null until first captured. */
     private static Matrix4f firstPersonProjection;
-    /** Sets the captured first-person hand projection, see GameRendererMixin. */
     public static void setFirstPersonProjection(Matrix4f m) { firstPersonProjection = m; }
     // The uploaded level projection, bob and nausea included, captured by GameRendererMixin.
     @Nullable private static Matrix4f levelProjection;
@@ -723,7 +722,6 @@ public final class EntityGlintRender {
         GlintProfiler.count(Stat.CHROMA_JOB);
     }
 
-    /** Queues a normal-glint special-item part (trident) for the post-Iris overlay drain. */
     public static void queueGlintOverlayPart(ModelPart part, PoseStack.Pose pose, RenderType rt, int light,
                                              int color, boolean heldFirstPerson) {
         if (pose == null || !pose.pose().isFinite() || part == null || rt == null) return;
@@ -1604,7 +1602,6 @@ public final class EntityGlintRender {
     private static final Map<RenderType, Byte> SURFACE_CACHE = new WeakHashMap<>();
     private static final byte NOT_SURFACE = 0, OPAQUE_SURFACE = 1, TRANSLUCENT_SURFACE = 2;
 
-    /** Drops the entity-surface identity cache on resource reload (called from {@code clearTextures}). */
     public static void clearSurfaceCache() { SURFACE_CACHE.clear(); }
 
     /**
