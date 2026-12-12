@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.ArrayDeque;
 import java.util.Map;
@@ -47,17 +48,20 @@ public abstract class BatchableBufferSourceMixin {
         return spare;
     }
 
+    // A redirect, not a wrapped operation: Operation.call takes its arguments as an array, one per fixed type per
+    // endBatch(), which only the JIT's inlining removes. On 1.20.1 one run left it in, 24 bytes for every icon times
+    // every glint type on screen: 1.6 MB a frame for 90 icons of 8 layers (2026-12-10).
     @SuppressWarnings("unchecked")
-    @WrapOperation(method = "drawDirect",
+    @Redirect(method = "drawDirect",
             at = @At(value = "INVOKE", target = "Ljava/util/Map;remove(Ljava/lang/Object;)Ljava/lang/Object;"),
             require = 0)
-    private Object cg_takeSet(Map<Object, Object> pending, Object type, Operation<Object> original) {
+    private Object cg_takeSet(Map<Object, Object> pending, Object type) {
         Object done = cg_drawn;
         if (done instanceof ReferenceLinkedOpenHashSet<?> set && CG_SPARE.size() < CG_SPARE_CAP) {
             set.clear();
             CG_SPARE.push((ReferenceLinkedOpenHashSet<Object>) set);
         }
-        Object taken = original.call(pending, type);
+        Object taken = pending.remove(type);
         cg_drawn = taken;
         return taken;
     }
