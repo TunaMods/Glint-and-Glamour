@@ -22,6 +22,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
@@ -612,10 +613,12 @@ public final class EntityGlintRender {
         final int layerIdx;
         final int colorIdx;
         final int color;
+        // The item's armor trim sprite when this glint is the piece's own: it stays off the trim. Null otherwise.
+        @Nullable final TextureAtlasSprite trim;
         ChromaItemJob(List<BakedQuad> quads, PoseStack.Pose pose, int light, CustomGlint.Data glint,
-                      int layerIdx, int colorIdx, int color) {
+                      int layerIdx, int colorIdx, int color, @Nullable TextureAtlasSprite trim) {
             this.quads = quads; this.pose = pose; this.light = light; this.glint = glint; this.layerIdx = layerIdx;
-            this.colorIdx = colorIdx; this.color = color;
+            this.colorIdx = colorIdx; this.color = color; this.trim = trim;
         }
     }
 
@@ -667,22 +670,6 @@ public final class EntityGlintRender {
         queueGlintOverlayModel(model, state, pose, rt, light, 0xFFFFFFFF, heldFirstPerson, depthRt);
     }
 
-    /** Queues a chromatic special-item part (trident) for the post-Iris overlay drain. Called from
-     *  {@link #submitSpecialPartGlint} only when a shader pack is active. */
-    public static void queueChromaticPart(ModelPart part, PoseStack.Pose pose, RenderType rt, int light,
-                                          boolean heldFirstPerson) {
-        queueGlintOverlayPart(part, pose, rt, light, 0xFFFFFFFF, heldFirstPerson);
-    }
-
-    /** Queues a chromatic flat/quad item (held or dropped) for the post-Iris overlay drain. Called from
-     *  {@code ItemRendererMixin} only when a shader pack is active. {@code heldFirstPerson} routes the
-     *  first-person hand item to the hand-projection drain instead of the world drain. */
-    public static void queueChromaticItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
-                                          int layerIdx, int light, boolean heldFirstPerson) {
-        // Chromatic: colorIdx/color are unused at drain (the drain resolves the procedural RT + white).
-        queueGlintOverlayItem(quads, pose, glint, layerIdx, 0, 0xFFFFFFFF, light, heldFirstPerson);
-    }
-
     // Normal-glint overlay queueing (shader-pack path)
     //
     // Under a pack a NORMAL glint layer can't draw in-phase (Iris → opaque gbuffer program → SOLID glint),
@@ -725,9 +712,16 @@ public final class EntityGlintRender {
      *  per quad and tints it with {@code color}. */
     public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
                                              int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson) {
+        queueGlintOverlayItem(quads, pose, glint, layerIdx, colorIdx, color, light, heldFirstPerson, null);
+    }
+
+    // trim: the item's armor trim sprite, for the piece's own glint, which then skips the trim's quads and texels.
+    public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
+                                             int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson,
+                                             @Nullable TextureAtlasSprite trim) {
         if (pose == null || !pose.pose().isFinite() || quads == null || quads.isEmpty() || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
-        ChromaItemJob job = new ChromaItemJob(quads, keep(pose), light, glint, layerIdx, colorIdx, color);
+        ChromaItemJob job = new ChromaItemJob(quads, keep(pose), light, glint, layerIdx, colorIdx, color, trim);
         (heldFirstPerson ? HELD_FP_CHROMA_ITEMS : CHROMA_ITEMS).add(job);
         GlintProfiler.count(Stat.CHROMA_JOB);
     }
@@ -834,16 +828,21 @@ public final class EntityGlintRender {
                 // The cutout RT comes from each quad's OWN sprite atlas (mirrors accumulateItemGlowMask): a
                 // fixed atlas samples the wrong texels and the glint fills the whole quad or vanishes.
                 Identifier atlas = null;
+                TextureAtlasSprite base = null;
                 VertexConsumer color = null;
                 boolean resolved = false;
                 for (BakedQuad quad : job.quads) {
-                    Identifier quadAtlas = quad.materialInfo().sprite().atlasLocation();
-                    if (!resolved || !quadAtlas.equals(atlas)) {
+                    TextureAtlasSprite sprite = quad.materialInfo().sprite();
+                    if (job.trim != null && CustomGlintRenderer.isItemTrimSprite(sprite)) continue;
+                    Identifier quadAtlas = sprite.atlasLocation();
+                    if (!resolved || !quadAtlas.equals(atlas) || job.trim != null && sprite != base) {
                         atlas = quadAtlas;
+                        base = sprite;
                         resolved = true;
                         RenderType rt = chroma
-                                ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas)
-                                : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas);
+                                ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas, base, job.trim)
+                                : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas,
+                                        base, job.trim);
                         color = rt == null ? null : bs.getBuffer(rt);
                         if (rt != null) used.add(rt);
                     }

@@ -6,12 +6,16 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.OutlineBufferSource;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
@@ -20,13 +24,16 @@ import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlintCarrier;
 import net.tunamods.customglint.common.client.GlintDrawBatch;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Draws the custom per-item glint in the 26.1 deferred item pipeline.
@@ -101,25 +108,30 @@ public class ItemRendererMixin {
         // post-Iris overlay drain (world drain for 3rd-person/dropped, hand drain for first-person); the
         // in-phase applyGlint below skips all layers under a pack. Off the pack, applyGlint draws normally.
         CustomGlint.Data glint = holder.customglint$getGlint();
-        if (!isGui && glint != null && CustomGlintRenderer.isShaderPackActive()) {
-            CustomGlint.Layer[] gl = glint.layers();
-            for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                if (CustomGlint.isChromatic(gl[layerIdx])) {
-                    EntityGlintRender.queueChromaticItem(submit.quads(), submit.pose(),
-                            glint, layerIdx, submit.lightCoords(), heldFp);
-                    continue;
-                }
-                int[] colors = EntityGlintRender.layerColors(gl[layerIdx]);
-                if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++)
-                        EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),
-                                glint, layerIdx, i, CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]),
-                                submit.lightCoords(), heldFp);
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(),
-                            glint, layerIdx, 0, color, submit.lightCoords(), heldFp);
-                }
+        // A trimmed armor piece as an item: its trim's own glint goes on the trim's quads alone, and the piece's
+        // glint stays off them (CustomGlintRenderer.forItemTrimGlint). Without a trim glint nothing changes.
+        CustomGlint.Data trimGlint = isGui ? null : holder.customglint$getTrimGlint();
+        TextureAtlasSprite trim = trimGlint == null ? null : CustomGlintRenderer.itemTrimSprite(submit.quads());
+        cg_trim = trim;
+        cg_quads = submit.quads();
+        cg_quadIndex = 0;
+        cg_fanSprite = null;
+        if (!isGui && CustomGlintRenderer.isShaderPackActive()) {
+            if (glint != null) cg_queueOverlay(submit.quads(), submit, glint, heldFp, trim);
+            // The overlay cuts each quad to its own sprite's texels, so the trim's quads are all it takes.
+            if (trim != null) cg_queueOverlay(cg_trimQuads(submit.quads()), submit, trimGlint, heldFp, null);
+        }
+    }
+
+    private static void cg_queueOverlay(List<BakedQuad> quads, SubmitNodeStorage.ItemSubmit submit,
+            CustomGlint.Data glint, boolean heldFp, @Nullable TextureAtlasSprite trim) {
+        CustomGlint.Layer[] gl = glint.layers();
+        for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
+            boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
+            for (int pass = 0, passes = EntityGlintRender.passCount(gl[layerIdx]); pass < passes; pass++) {
+                EntityGlintRender.queueGlintOverlayItem(quads, submit.pose(), glint, layerIdx, pass,
+                        chroma ? 0xFFFFFFFF : EntityGlintRender.passColor(glint, layerIdx, pass),
+                        submit.lightCoords(), heldFp, trim);
             }
         }
     }
@@ -129,6 +141,76 @@ public class ItemRendererMixin {
             OutlineBufferSource outlineBufferSource, SubmitNodeStorage.ItemSubmit submit, CallbackInfo ci) {
         GlintCarrier.DRAW_GLINT.set(null);
         cg_itemFan = null;
+        TextureAtlasSprite trim = cg_trim;
+        cg_trim = null;
+        cg_quads = null;
+        if (trim != null && !CustomGlintRenderer.isShaderPackActive()) {
+            CustomGlint.Data trimGlint = ((CgGlintHolder) (Object) submit).customglint$getTrimGlint();
+            if (trimGlint != null) cg_drawTrimGlint(bufferSource, trimGlint, submit, trim);
+        }
+    }
+
+    // This item's armor trim sprite, null unless it has a trim glint to draw; its quads; and how many of them the
+    // foil hook has been asked about (vanilla asks once per quad, in order). Render thread only, as cg_itemFan is.
+    @Unique @Nullable private static TextureAtlasSprite cg_trim;
+    @Unique @Nullable private static List<BakedQuad> cg_quads;
+    @Unique private static int cg_quadIndex;
+    // The sprite cg_fan was last built for, on an item whose glint stays off its trim.
+    @Unique @Nullable private static TextureAtlasSprite cg_fanSprite;
+    @Unique private static final QuadInstance cg_trimInstance = new QuadInstance();
+
+    // A list of its own: the node's is the render state's scratch list, and a queued job keeps this one until
+    // the drain.
+    private static List<BakedQuad> cg_trimQuads(List<BakedQuad> quads) {
+        List<BakedQuad> trimQuads = new ArrayList<>();
+        for (BakedQuad quad : quads) {
+            if (CustomGlintRenderer.isItemTrimSprite(quad.materialInfo().sprite())) trimQuads.add(quad);
+        }
+        return trimQuads;
+    }
+
+    // In phase, after the item's own quads: the trim's quads again into each trim glint layer. The same quads
+    // under the same pose land on the depth the trim was drawn at, which the glint's EQUAL test needs.
+    private static void cg_drawTrimGlint(MultiBufferSource.BufferSource bufferSource, CustomGlint.Data trimGlint,
+            SubmitNodeStorage.ItemSubmit submit, TextureAtlasSprite trim) {
+        QuadInstance instance = cg_trimInstance;
+        instance.setLightCoords(submit.lightCoords());
+        instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
+        CustomGlint.Layer[] layers = trimGlint.layers();
+        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+            for (int pass = 0, passes = EntityGlintRender.passCount(layers[layerIdx]); pass < passes; pass++) {
+                cg_writeTrimGlint(bufferSource, CustomGlintRenderer.forItemTrimGlint(trimGlint, layerIdx, pass, trim),
+                        EntityGlintRender.passColor(trimGlint, layerIdx, pass), submit, instance);
+            }
+        }
+    }
+
+    // One layer at a time, each through its own buffer to the end: a source whose types share one builder ends
+    // a type's mesh when the next is asked for.
+    private static void cg_writeTrimGlint(MultiBufferSource.BufferSource bufferSource, @Nullable RenderType rt, int color,
+            SubmitNodeStorage.ItemSubmit submit, QuadInstance instance) {
+        if (rt == null) return;
+        VertexConsumer buffer = cg_buffer(bufferSource, rt);
+        instance.setColor(color);
+        for (BakedQuad quad : submit.quads()) {
+            if (CustomGlintRenderer.isItemTrimSprite(quad.materialInfo().sprite())) {
+                buffer.putBakedQuad(submit.pose(), quad, instance);
+            }
+        }
+    }
+
+    // The piece's own glint on an item with a trim glint: nothing on the trim's quads, and on the others a fan
+    // of types masked off the trim, built per sprite (a leather piece has two under its trim).
+    private static VertexConsumer cg_foilOffTrim(MultiBufferSource bufferSource, CustomGlint.Data glint) {
+        List<BakedQuad> quads = cg_quads;
+        int index = cg_quadIndex++;
+        if (quads == null || index >= quads.size()) return CustomGlintRenderer.NO_OP_CONSUMER;
+        TextureAtlasSprite sprite = quads.get(index).materialInfo().sprite();
+        if (CustomGlintRenderer.isItemTrimSprite(sprite)) return CustomGlintRenderer.NO_OP_CONSUMER;
+        if (sprite == cg_fanSprite && cg_fanReusable) return cg_fan;
+        VertexConsumer consumer = applyGlint(bufferSource, glint, sprite, cg_trim);
+        cg_fanSprite = consumer != null ? sprite : null;
+        return consumer;
     }
 
     // This item's glint consumer, built at its first quad. Vanilla asks for the foil buffer once per quad, and
@@ -166,7 +248,8 @@ public class ItemRendererMixin {
             cg_itemFan = CustomGlintRenderer.NO_OP_CONSUMER;
             return CustomGlintRenderer.NO_OP_CONSUMER;
         }
-        VertexConsumer consumer = applyGlint(bufferSource, glint);
+        if (glint != null && cg_trim != null) return cg_foilOffTrim(bufferSource, glint);
+        VertexConsumer consumer = applyGlint(bufferSource, glint, null, null);
         if (consumer != null && cg_fanReusable) cg_itemFan = consumer;
         return consumer;
     }
@@ -178,7 +261,8 @@ public class ItemRendererMixin {
      * {@link CustomGlintRenderer.GlintLayerFan} writes each layer's vertices in the layer's animated colour.
      * Without this the design is drawn tinted white.
      */
-    private static VertexConsumer applyGlint(MultiBufferSource buffer, CustomGlint.Data glint) {
+    private static VertexConsumer applyGlint(MultiBufferSource buffer, CustomGlint.Data glint,
+            @Nullable TextureAtlasSprite base, @Nullable TextureAtlasSprite trim) {
         if (glint == null) return null;
 
         CustomGlint.Layer[] layers = glint.layers();
@@ -188,18 +272,10 @@ public class ItemRendererMixin {
         // Off the shader path this draws the glint in-phase. Under a pack the foil-buffer hook returns the
         // swallowing NO_OP consumer before ever reaching here, so this loop is the non-pack path only.
         for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            // Chromatic composites every color in ONE draw (palette texture), so never loop per-color.
-            if (layers[layerIdx].simultaneous() && !CustomGlint.isChromatic(layers[layerIdx])) {
-                int[] colors = EntityGlintRender.layerColors(layers[layerIdx]);
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, true, i);
-                    if (rt == null) continue;
-                    fan.add(cg_buffer(buffer, rt), CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
-                }
-            } else {
-                RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, true, 0);
-                if (rt == null) continue;
-                fan.add(cg_buffer(buffer, rt), CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
+            for (int pass = 0, passes = EntityGlintRender.passCount(layers[layerIdx]); pass < passes; pass++) {
+                RenderType rt = trim == null ? CustomGlintRenderer.forGlint(glint, layerIdx, true, pass)
+                        : CustomGlintRenderer.forItemGlintOffTrim(glint, layerIdx, pass, base, trim);
+                if (rt != null) fan.add(cg_buffer(buffer, rt), EntityGlintRender.passColor(glint, layerIdx, pass));
             }
         }
         // Alpha as given (A=0 is fully transparent): every colour source carries full alpha by default

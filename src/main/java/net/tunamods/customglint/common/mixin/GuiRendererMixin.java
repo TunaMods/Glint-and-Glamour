@@ -1,10 +1,12 @@
 package net.tunamods.customglint.common.mixin;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuSampler;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.GuiItemAtlas;
 import net.minecraft.client.gui.render.GuiRenderer;
@@ -27,6 +29,7 @@ import net.tunamods.customglint.common.client.GuiItemGlintRenderState;
 import org.joml.Matrix3x2f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -141,15 +144,59 @@ public class GuiRendererMixin {
 
     private boolean cg_glintOverlay(GuiItemRenderState itemState, GuiItemAtlas.SlotView slotView) {
         ItemStackRenderState rs = itemState.itemStackRenderState();
-        if (!(rs instanceof CgGlintHolder holder) || !holder.customglint$isGuiGlintOverlay()) return false;
-        CustomGlint.Data glint = holder.customglint$getGlint();
-        if (glint == null) return false;
+        if (!(rs instanceof CgGlintHolder holder)) return false;
+        CustomGlint.Data glint = holder.customglint$isGuiGlintOverlay() ? holder.customglint$getGlint() : null;
+        CustomGlint.Data trimGlint = holder.customglint$getTrimGlint();
+        TextureAtlasSprite trim = trimGlint != null ? holder.customglint$getTrimSprite() : null;
+        if (glint == null && trim == null) return false;
 
-        // guiScale only, the shader derives the slot UV size from it. (The block-atlas aspect that used to
-        // ride the high bits is gone: forGlint's U:V density ratio is intrinsic, reproduced by a constant
-        // 0.5 in the shader, not atlas-derived.)
-        int guiScale = CustomGlintRenderer.frameGuiScale();
-        GpuSampler slotSampler = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
+        // Where the trim sprite sits on its atlas. Its width in 16ths sizes the trim glyphs' pattern; its place,
+        // when it is on the atlas's 16-texel grid, lets the piece's own glyphs find its texels and stay off them.
+        GpuTextureView trimAtlas = null;
+        int sixteenths = 0, trimPlace = -1;
+        if (trim != null) {
+            var atlas = Minecraft.getInstance().getTextureManager().getTexture(trim.atlasLocation());
+            trimAtlas = atlas != null ? atlas.getTextureView() : null;
+            if (trimAtlas != null) {
+                float w = trimAtlas.getWidth(0), h = trimAtlas.getHeight(0);
+                sixteenths = Math.round((trim.getU1() - trim.getU0()) * w / 16.0f);
+                float x = trim.getU0() * w / 16.0f, y = trim.getV0() * h / 16.0f;
+                int gridX = Math.round(x), gridY = Math.round(y);
+                boolean square = sixteenths == Math.round((trim.getV1() - trim.getV0()) * h / 16.0f);
+                if (square && Math.abs(x - gridX) < 0.01f && Math.abs(y - gridY) < 0.01f
+                        && gridX <= 254 && gridY <= 254 && sixteenths <= 254) {
+                    trimPlace = gridX | gridY << 8 | sixteenths << 16;
+                }
+            }
+            if (trimAtlas == null || sixteenths < 1 || sixteenths > 127) trim = null;
+        }
+        GpuSampler clampNearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        if (glint != null) {
+            // guiScale only, the shader derives the slot UV size from it. (The block-atlas aspect that used to
+            // ride the high bits is gone: forGlint's U:V density ratio is intrinsic, reproduced by a constant
+            // 0.5 in the shader, not atlas-derived.)
+            boolean offTrim = trim != null && trimPlace >= 0;
+            cg_emitLayers(glint, itemState, slotView.textureView(),
+                    RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST),
+                    slotView.u0(), slotView.u1(), slotView.v0(), slotView.v1(), CustomGlintRenderer.frameGuiScale(),
+                    false, offTrim ? trimAtlas : null, offTrim ? trimPlace : -1);
+        }
+        if (trim != null) {
+            // The trim's own glint, on the trim's texels alone: the same glyphs with the trim sprite's atlas as
+            // the mask and the sprite's rect as their UVs (the TRIM_ICON pipelines). A flat icon fills its slot
+            // with the sprite, so the sprite's corners are the glyph's.
+            cg_emitLayers(trimGlint, itemState, trimAtlas, clampNearest,
+                    trim.getU0(), trim.getU1(), trim.getV0(), trim.getV1(), sixteenths, true, null, -1);
+        }
+        return true;
+    }
+
+    // One glyph per layer and color of glint over the icon. mask is what cuts them to shape: the cached slot, with
+    // scale the GUI scale, or for trimIcon the trim sprite's atlas, with scale the sprite's width in 16ths.
+    // offTrim, with trimPlace, is the trim sprite's atlas for the piece's own glyphs to stay off its texels.
+    private void cg_emitLayers(CustomGlint.Data glint, GuiItemRenderState itemState, GpuTextureView mask,
+            GpuSampler slotSampler, float u0, float u1, float v0, float v1, int guiScale, boolean trimIcon,
+            @Nullable GpuTextureView offTrim, int trimPlace) {
         GpuSampler designSampler = GlintPipelines.glintSampler();
         long millis = Util.getMillis();
         int x0 = itemState.x(), y0 = itemState.y();
@@ -157,6 +204,8 @@ public class GuiRendererMixin {
         ScreenRectangle scissor = itemState.scissorArea();
         ScreenRectangle bounds = itemState.bounds() != null ? itemState.bounds() : scissor;
 
+        RenderPipeline pipeline = trimIcon ? GlintPipelines.GUI_ITEM_GLINT_TRIM
+                : offTrim != null ? GlintPipelines.GUI_ITEM_GLINT_OFF_TRIM : GlintPipelines.GUI_ITEM_GLINT;
         CustomGlint.Layer[] layers = glint.layers();
         for (int li = 0; li < layers.length; li++) {
             CustomGlint.Layer layer = layers[li];
@@ -169,7 +218,7 @@ public class GuiRendererMixin {
                 var palTex = Minecraft.getInstance().getTextureManager().getTexture(palId);
                 GpuTextureView palView = palTex != null ? palTex.getTextureView() : null;
                 if (palView == null) continue;
-                TextureSetup ctex = cg_double(slotView.textureView(), slotSampler, palView, designSampler);
+                TextureSetup ctex = cg_setup(mask, slotSampler, palView, designSampler, offTrim);
                 // × the flat-item match factor so the inventory icon's oil-slick density equals the in-world
                 // held item's (and thus worn armor's). The world flat-item RT applies the same factor.
                 int psPackedC = Math.min(32767, Math.round(
@@ -179,8 +228,11 @@ public class GuiRendererMixin {
                 int speedQ = Math.max(1, Math.min(255, Math.round((float) layer.speed() * 16.0f)));
                 int guiSpeedPacked = (guiScale & 127) | (speedQ << 7);
                 renderState.addGlyphToCurrentLayer(new GuiItemChromaticRenderState(ctex, itemState.pose(),
-                        x0, y0, x1, y1, slotView.u0(), slotView.u1(), slotView.v0(), slotView.v1(),
-                        layer.seed() & 0xFFFF, chromaCols.length, psPackedC, guiSpeedPacked, scissor, bounds));
+                        x0, y0, x1, y1, u0, u1, v0, v1,
+                        layer.seed() & 0xFFFF, chromaCols.length, psPackedC, guiSpeedPacked, scissor, bounds,
+                        trimIcon ? GlintPipelines.GUI_ITEM_CHROMATIC_TRIM
+                                : offTrim != null ? GlintPipelines.GUI_ITEM_CHROMATIC_OFF_TRIM : GlintPipelines.GUI_ITEM_CHROMATIC,
+                        trimPlace));
                 continue;
             }
             // Prefer the shared design atlas: every glinted icon's glyph then carries the SAME TextureSetup
@@ -193,8 +245,8 @@ public class GuiRendererMixin {
             Integer cell = CustomGlintRenderer.guiDesignCellIndex(layer.design());
             GpuTextureView atlasView = cell != null ? CustomGlintRenderer.guiDesignAtlasView() : null;
             if (cell != null && atlasView != null) {
-                tex = cg_double(slotView.textureView(), slotSampler,
-                        atlasView, CustomGlintRenderer.guiDesignAtlasSampler());
+                tex = cg_setup(mask, slotSampler,
+                        atlasView, CustomGlintRenderer.guiDesignAtlasSampler(), offTrim);
                 modeAspect = (guiScale & 127) | (1 << 7) | ((cell & 255) << 8);
             } else {
                 Identifier texId = CustomGlintRenderer.getTexture(layer.design());
@@ -204,7 +256,7 @@ public class GuiRendererMixin {
                 var designTex = Minecraft.getInstance().getTextureManager().getTexture(texId);
                 GpuTextureView designView = designTex != null ? designTex.getTextureView() : null;
                 if (designView == null) continue;
-                tex = cg_double(slotView.textureView(), slotSampler, designView, designSampler);
+                tex = cg_setup(mask, slotSampler, designView, designSampler, offTrim);
                 modeAspect = guiScale & 127;
             }
             int[] colors = EntityGlintRender.layerColors(layer);
@@ -215,16 +267,17 @@ public class GuiRendererMixin {
             float scrollOffset = layer.scrollOffset();
             if (layer.simultaneous()) {
                 for (int i = 0; i < colors.length; i++) {
-                    cg_emitGlint(tex, itemState.pose(), x0, y0, x1, y1, slotView, colors[i],
-                            layer.speed(), i, cc, psPacked, modeAspect, scrollDir, scrollOffset, millis, scissor, bounds);
+                    cg_emitGlint(tex, itemState.pose(), x0, y0, x1, y1, u0, u1, v0, v1, colors[i],
+                            layer.speed(), i, cc, psPacked, modeAspect, scrollDir, scrollOffset, millis, scissor, bounds,
+                            pipeline, trimPlace);
                 }
             } else {
-                cg_emitGlint(tex, itemState.pose(), x0, y0, x1, y1, slotView,
+                cg_emitGlint(tex, itemState.pose(), x0, y0, x1, y1, u0, u1, v0, v1,
                         CustomGlintRenderer.computeAnimatedColorGui(glint, li),
-                        layer.speed(), 0, cc, psPacked, modeAspect, scrollDir, scrollOffset, millis, scissor, bounds);
+                        layer.speed(), 0, cc, psPacked, modeAspect, scrollDir, scrollOffset, millis, scissor, bounds,
+                        pipeline, trimPlace);
             }
         }
-        return true;
     }
 
     // The last setups built. Every glinted icon in a frame samples the same slot atlas, and with the design atlas
@@ -256,9 +309,33 @@ public class GuiRendererMixin {
         return cg_doubleSetup;
     }
 
+    // The two textures a glint glyph samples, with the trim sprite's atlas as a third for an OFF_TRIM pipeline.
+    // The last one built is kept, as cg_double keeps its own: an icon's layers and colors all ask for the same.
+    @Unique private static GpuTextureView cg_tripleView0, cg_tripleView1, cg_tripleView2;
+    @Unique private static GpuSampler cg_tripleSampler0, cg_tripleSampler1;
+    @Unique private static TextureSetup cg_tripleSetup;
+
+    @Unique
+    private static TextureSetup cg_setup(GpuTextureView view0, GpuSampler sampler0, GpuTextureView view1, GpuSampler sampler1,
+            @Nullable GpuTextureView offTrim) {
+        if (offTrim == null) return cg_double(view0, sampler0, view1, sampler1);
+        if (cg_tripleSetup == null || cg_tripleView0 != view0 || cg_tripleSampler0 != sampler0
+                || cg_tripleView1 != view1 || cg_tripleSampler1 != sampler1 || cg_tripleView2 != offTrim) {
+            cg_tripleSetup = new TextureSetup(view0, view1, offTrim, sampler0, sampler1,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            cg_tripleView0 = view0;
+            cg_tripleSampler0 = sampler0;
+            cg_tripleView1 = view1;
+            cg_tripleSampler1 = sampler1;
+            cg_tripleView2 = offTrim;
+        }
+        return cg_tripleSetup;
+    }
+
     private void cg_emitGlint(TextureSetup tex, Matrix3x2f pose, int x0, int y0, int x1, int y1,
-            GuiItemAtlas.SlotView slotView, int color, double speed, int colorIdx, int cc, int psPacked,
-            int modeAspect, int scrollDir, float scrollOffset, long millis, ScreenRectangle scissor, ScreenRectangle bounds) {
+            float u0, float u1, float v0, float v1, int color, double speed, int colorIdx, int cc, int psPacked,
+            int modeAspect, int scrollDir, float scrollOffset, long millis, ScreenRectangle scissor, ScreenRectangle bounds,
+            RenderPipeline pipeline, int trimPlace) {
         // Compute the 2D scroll vector exactly like GlintPipelines.itemAnimationMatrix so the GUI overlay
         // drifts the same direction/speed as the in-hand glint (wall-clock millis keeps them in lockstep).
         float scrollX, scrollY;
@@ -282,7 +359,7 @@ public class GuiRendererMixin {
         int scrollXPacked = Math.round(scrollX * 16000.0f);
         int scrollYPacked = Math.round(scrollY * 16000.0f);
         renderState.addGlyphToCurrentLayer(GuiItemGlintRenderState.obtain(tex, pose,
-                x0, y0, x1, y1, slotView.u0(), slotView.u1(), slotView.v0(), slotView.v1(),
-                color, scrollXPacked, scrollYPacked, psPacked, modeAspect, scissor, bounds));
+                x0, y0, x1, y1, u0, u1, v0, v1,
+                color, scrollXPacked, scrollYPacked, psPacked, modeAspect, scissor, bounds, pipeline, trimPlace));
     }
 }

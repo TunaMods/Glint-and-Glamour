@@ -122,6 +122,41 @@ public final class GlintPipelines {
             .withColorTargetState(new ColorTargetState(BlendFunction.GLINT))
             .build();
 
+    // The two GUI overlays masked to an armor trim. Sampler0 is the atlas the icon's trim sprite is on, in place
+    // of the cached slot, and UV0 runs over that sprite (TRIM_ICON in both fragment shaders).
+    public static final RenderPipeline GUI_ITEM_GLINT_TRIM = trimIcon(GUI_ITEM_GLINT);
+    public static final RenderPipeline GUI_ITEM_CHROMATIC_TRIM = trimIcon(GUI_ITEM_CHROMATIC);
+
+    private static RenderPipeline trimIcon(RenderPipeline base) {
+        return base.toBuilder()
+                .withLocation(base.getLocation().withSuffix("_trim"))
+                .withShaderDefine("TRIM_ICON")
+                .build();
+    }
+
+    // And the two kept off an armor trim, for the piece's own glint on an icon whose trim has one: Sampler2 is the
+    // trim sprite's atlas, and the sprite's place on it rides the normal (see GuiItemGlintRenderState.trimNormal).
+    public static final VertexFormat GUI_GLINT_OFF_TRIM_FORMAT = VertexFormat.builder()
+            .add("Position", VertexFormatElement.POSITION)
+            .add("UV0", VertexFormatElement.UV0)
+            .add("UV1", VertexFormatElement.UV1)
+            .add("UV2", VertexFormatElement.UV2)
+            .add("Color", VertexFormatElement.COLOR)
+            .add("Normal", VertexFormatElement.NORMAL)
+            .padding(1)
+            .build();
+    public static final RenderPipeline GUI_ITEM_GLINT_OFF_TRIM = offTrim(GUI_ITEM_GLINT);
+    public static final RenderPipeline GUI_ITEM_CHROMATIC_OFF_TRIM = offTrim(GUI_ITEM_CHROMATIC);
+
+    private static RenderPipeline offTrim(RenderPipeline base) {
+        return base.toBuilder()
+                .withLocation(base.getLocation().withSuffix("_off_trim"))
+                .withShaderDefine("OFF_TRIM")
+                .withVertexFormat(GUI_GLINT_OFF_TRIM_FORMAT, VertexFormat.Mode.QUADS)
+                .withSampler("Sampler2")
+                .build();
+    }
+
     /** Silhouette shader for the isolated glow target: writes a per-fragment distance falloff into the
      *  mask's alpha (read by the composite as a 0..1 thickness scale) so the ring thins with distance like
      *  the old geometry-dilated ring did. */
@@ -199,8 +234,8 @@ public final class GlintPipelines {
         return m;
     }
 
-    // The trim sprite's {u0, v0, u1 - u0, v1 - v0} on the trim atlas, in m03/m13/m22/m32. The shader maps the
-    // model UV into it the way TextureAtlasSprite.wrap does.
+    // The rect a vertex UV goes through to land on the trim's texels (offset, then scale: CustomGlintRenderer.trimRect),
+    // in m03/m13/m22/m32.
     public static Matrix4f withTrimRect(Matrix4f m, float[] rect) {
         m.m03(rect[0]);
         m.m13(rect[1]);

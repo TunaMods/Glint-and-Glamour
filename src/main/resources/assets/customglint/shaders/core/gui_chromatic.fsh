@@ -23,6 +23,10 @@ layout(std140) uniform Globals {
 };
 
 uniform sampler2D Sampler0;   // cached item slot, the silhouette mask
+#ifdef OFF_TRIM
+uniform sampler2D Sampler2;   // the atlas the icon's armor trim sprite is on
+flat in vec3 vTrim;
+#endif
 uniform sampler2D Sampler1;   // palette strip (1px tall, one texel per colour)
 
 in vec2 texCoord0;
@@ -88,10 +92,24 @@ vec3 cgChroma(int n, float n1, float n2, float t) {
 void main() {
     // Item-local (0..1 over the 16px icon, v measured downward) from the atlas slot coord. Same scheme as
     // gui_item_glint, slot UV size s derived exactly from guiScale.
+#ifdef TRIM_ICON
+    // Sampler0 is the atlas the icon's armor trim sprite is on and texCoord0 runs over that sprite, so the
+    // alpha test below keeps the trim's texels alone. vGuiScale carries the sprite's width in 16ths. The
+    // coordinate is in sprite widths from the atlas corner: the sprite's place there only shifts the pattern.
+    vec2 itemLocal = texCoord0 * vec2(textureSize(Sampler0, 0)) / (16.0 * vGuiScale);
+#else
     float s = 16.0 * vGuiScale / float(textureSize(Sampler0, 0).x);
     float vv = 1.0 - texCoord0.y;
     vec2 origin = vec2(floor(texCoord0.x / s), floor(vv / s)) * s;
     vec2 itemLocal = vec2((texCoord0.x - origin.x) / s, (vv - origin.y) / s);
+#endif
+#ifdef OFF_TRIM
+    // The piece's own glint stays off its armor trim: the trim sprite's texel under this pixel.
+    vec2 trimTexel = (vTrim.xy + itemLocal * vTrim.z) * 16.0;
+    if (texture(Sampler2, trimTexel / vec2(textureSize(Sampler2, 0))).a >= 0.1) {
+        discard;
+    }
+#endif
 
     if (texture(Sampler0, texCoord0).a < EDGE) {
         discard;

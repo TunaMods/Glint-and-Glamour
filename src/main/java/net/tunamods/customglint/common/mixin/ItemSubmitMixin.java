@@ -26,6 +26,7 @@ import java.util.List;
 public class ItemSubmitMixin implements CgGlintHolder {
 
     @Unique private CustomGlint.Data customglint$glint;
+    @Unique private CustomGlint.Data customglint$trimGlint;
     @Unique private boolean customglint$glowing;
     @Unique private int[] customglint$glowColors;
     @Unique private float customglint$glowSpeed = 1.0f;
@@ -39,6 +40,16 @@ public class ItemSubmitMixin implements CgGlintHolder {
     @Override
     public void customglint$setGlint(CustomGlint.Data glint) {
         this.customglint$glint = glint;
+    }
+
+    @Override
+    public CustomGlint.Data customglint$getTrimGlint() {
+        return this.customglint$trimGlint;
+    }
+
+    @Override
+    public void customglint$setTrimGlint(CustomGlint.Data trimGlint) {
+        this.customglint$trimGlint = trimGlint;
     }
 
     @Override
@@ -86,6 +97,7 @@ public class ItemSubmitMixin implements CgGlintHolder {
             int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
             ItemStackRenderState.FoilType foilType, CallbackInfo ci) {
         this.customglint$glint = GlintCarrier.SUBMIT_GLINT.get();
+        this.customglint$trimGlint = GlintCarrier.SUBMIT_TRIM_GLINT.get();
         Boolean glowing = GlintCarrier.SUBMIT_GLOWING.get();
         this.customglint$glowing = glowing != null && glowing;
         this.customglint$glowColors = GlintCarrier.SUBMIT_GLOW_COLORS.get();

@@ -19,8 +19,7 @@ out float cylindricalVertexDistance;
 out vec2 texCoord0;
 out vec4 vertexColor;
 #ifdef TRIM_MASK
-// This vertex on the trim atlas: the model UV mapped into the trim sprite's rect, as TextureAtlasSprite.wrap
-// maps it (rect = {u0, v0, u1 - u0, v1 - v0} in TextureMat m03/m13/m22/m32, see GlintPipelines.withTrimRect).
+// This vertex on the trim atlas: its UV through the rect in TextureMat m03/m13/m22/m32 (GlintPipelines.withTrimRect).
 out vec2 trimCoord;
 #endif
 

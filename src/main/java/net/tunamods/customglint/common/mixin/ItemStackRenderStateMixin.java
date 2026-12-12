@@ -3,6 +3,7 @@ package net.tunamods.customglint.common.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CgGlintHolder;
 import net.tunamods.customglint.common.client.GlintCarrier;
@@ -23,11 +24,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class ItemStackRenderStateMixin implements CgGlintHolder {
 
     @Unique private CustomGlint.Data customglint$glint;
+    @Unique private CustomGlint.Data customglint$trimGlint;
     @Unique private boolean customglint$glowing;
     @Unique private int[] customglint$glowColors;
     @Unique private float customglint$glowSpeed = 1.0f;
     @Unique private boolean customglint$glowInterp = true;
     @Unique private boolean customglint$guiGlintOverlay;
+    @Unique private TextureAtlasSprite customglint$trimSprite;
 
     @Override
     public CustomGlint.Data customglint$getGlint() {
@@ -37,6 +40,16 @@ public class ItemStackRenderStateMixin implements CgGlintHolder {
     @Override
     public void customglint$setGlint(CustomGlint.Data glint) {
         this.customglint$glint = glint;
+    }
+
+    @Override
+    public CustomGlint.Data customglint$getTrimGlint() {
+        return this.customglint$trimGlint;
+    }
+
+    @Override
+    public void customglint$setTrimGlint(CustomGlint.Data trimGlint) {
+        this.customglint$trimGlint = trimGlint;
     }
 
     @Override
@@ -80,6 +93,16 @@ public class ItemStackRenderStateMixin implements CgGlintHolder {
     }
 
     @Override
+    public TextureAtlasSprite customglint$getTrimSprite() {
+        return this.customglint$trimSprite;
+    }
+
+    @Override
+    public void customglint$setTrimSprite(TextureAtlasSprite sprite) {
+        this.customglint$trimSprite = sprite;
+    }
+
+    @Override
     public boolean customglint$isGuiGlintOverlay() {
         return this.customglint$guiGlintOverlay;
     }
@@ -108,6 +131,7 @@ public class ItemStackRenderStateMixin implements CgGlintHolder {
         // and a glint drawn there (a compat hook forcing the foil on, the special-model glint nodes) would sit
         // frozen under the overlay.
         GlintCarrier.pushSubmit(this.customglint$guiGlintOverlay ? null : this.customglint$glint,
+                this.customglint$trimGlint,
                 this.customglint$glowing, this.customglint$glowColors,
                 new Object(), this.customglint$glowSpeed, this.customglint$glowInterp);
     }

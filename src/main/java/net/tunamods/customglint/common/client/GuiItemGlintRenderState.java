@@ -35,6 +35,10 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
     private int modeAspect;               // guiScale (low 7 bits) | atlas-mode bit 7 | atlas cell (bits 8-15)
     private @Nullable ScreenRectangle scissorArea;
     private @Nullable ScreenRectangle bounds;
+    private RenderPipeline pipeline;
+    // For an OFF_TRIM pipeline, where the icon's trim sprite sits on its atlas: x, y in 16-texel steps and its width
+    // in 16ths, a byte each (0 to 254). -1 otherwise.
+    private int trimPlace;
 
     private GuiItemGlintRenderState() {}
 
@@ -47,7 +51,8 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
     public static GuiItemGlintRenderState obtain(TextureSetup textureSetup, Matrix3x2f pose,
             int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,
             int color, int scrollXPacked, int scrollYPacked, int psPacked, int modeAspect,
-            @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds) {
+            @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds, RenderPipeline pipeline,
+            int trimPlace) {
         int frame = CustomGlintRenderer.glintFrame();
         if (frame != poolFrame) {
             poolFrame = frame;
@@ -70,6 +75,8 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
         s.psPacked = psPacked; s.modeAspect = modeAspect;
         s.scissorArea = scissorArea;
         s.bounds = bounds;
+        s.pipeline = pipeline;
+        s.trimPlace = trimPlace;
         return s;
     }
 
@@ -87,11 +94,23 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
           .setUv1(this.scrollXPacked, this.scrollYPacked)
           .setUv2(this.psPacked, this.modeAspect)
           .setColor(this.color);
+        if (this.trimPlace >= 0) setTrimNormal(vc, this.trimPlace);
+    }
+
+    // A normal component is a signed byte of -127 to 127, written by truncating value * 127: the half step keeps
+    // that from landing one short.
+    public static void setTrimNormal(VertexConsumer vc, int trimPlace) {
+        vc.setNormal(normalByte(trimPlace & 0xFF), normalByte((trimPlace >> 8) & 0xFF), normalByte((trimPlace >> 16) & 0xFF));
+    }
+
+    private static float normalByte(int value) {
+        int k = value - 127;
+        return (k + (k >= 0 ? 0.5f : -0.5f)) / 127.0f;
     }
 
     @Override
     public RenderPipeline pipeline() {
-        return GlintPipelines.GUI_ITEM_GLINT;
+        return this.pipeline;
     }
 
     @Override

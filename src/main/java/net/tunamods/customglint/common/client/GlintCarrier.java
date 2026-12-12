@@ -20,6 +20,7 @@ import java.util.Arrays;
 public final class GlintCarrier {
     public static final ThreadLocal<CustomGlint.Data> SUBMIT_GLINT = new ThreadLocal<>();
     public static final ThreadLocal<CustomGlint.Data> DRAW_GLINT = new ThreadLocal<>();
+    public static final ThreadLocal<CustomGlint.Data> SUBMIT_TRIM_GLINT = new ThreadLocal<>();
 
     /**
      * Item glow state published during {@code ItemStackRenderState.submit(...)} so each
@@ -45,6 +46,7 @@ public final class GlintCarrier {
     // One enclosing item's submit context, saved while a nested submit(...) runs. Reused from item to item.
     private static final class SubmitFrame {
         CustomGlint.Data glint;
+        CustomGlint.Data trimGlint;
         Boolean glowing;
         int[] glowColors;
         Object token;
@@ -78,16 +80,18 @@ public final class GlintCarrier {
      * while an outer item's submit is still on the stack, the inner pop restores the outer item's context
      * instead of wiping it. Without that, the rest of the outer item's geometry would lose its glint/glow.
      */
-    public static void pushSubmit(CustomGlint.Data glint, boolean glowing, int[] glowColors, Object token,
-            float glowSpeed, boolean glowInterp) {
+    public static void pushSubmit(CustomGlint.Data glint, CustomGlint.Data trimGlint, boolean glowing, int[] glowColors,
+            Object token, float glowSpeed, boolean glowInterp) {
         SubmitFrame saved = SUBMIT_STACK.get().push();
         saved.glint = SUBMIT_GLINT.get();
+        saved.trimGlint = SUBMIT_TRIM_GLINT.get();
         saved.glowing = SUBMIT_GLOWING.get();
         saved.glowColors = SUBMIT_GLOW_COLORS.get();
         saved.token = SUBMIT_TOKEN.get();
         saved.glowSpeed = SUBMIT_GLOW_SPEED.get();
         saved.glowInterp = SUBMIT_GLOW_INTERP.get();
         SUBMIT_GLINT.set(glint);
+        SUBMIT_TRIM_GLINT.set(trimGlint);
         SUBMIT_GLOWING.set(glowing);
         SUBMIT_GLOW_COLORS.set(glowColors);
         SUBMIT_TOKEN.set(token);
@@ -103,12 +107,14 @@ public final class GlintCarrier {
         }
         SubmitFrame prev = stack.frames[--stack.depth];
         SUBMIT_GLINT.set(prev.glint);
+        SUBMIT_TRIM_GLINT.set(prev.trimGlint);
         SUBMIT_GLOWING.set(prev.glowing);
         SUBMIT_GLOW_COLORS.set(prev.glowColors);
         SUBMIT_TOKEN.set(prev.token);
         SUBMIT_GLOW_SPEED.set(prev.glowSpeed);
         SUBMIT_GLOW_INTERP.set(prev.glowInterp);
         prev.glint = null;
+        prev.trimGlint = null;
         prev.glowColors = null;
         prev.token = null;
     }
@@ -117,6 +123,7 @@ public final class GlintCarrier {
     // these are read and written per item (5% of what a frame of glinted items allocated, JFR, world_glint).
     private static void clearSubmit() {
         SUBMIT_GLINT.set(null);
+        SUBMIT_TRIM_GLINT.set(null);
         SUBMIT_GLOWING.set(null);
         SUBMIT_GLOW_COLORS.set(null);
         SUBMIT_TOKEN.set(null);
@@ -137,6 +144,7 @@ public final class GlintCarrier {
         while (stack.depth > 0) {
             SubmitFrame frame = stack.frames[--stack.depth];
             frame.glint = null;
+            frame.trimGlint = null;
             frame.glowColors = null;
             frame.token = null;
         }

@@ -25,6 +25,12 @@ in vec2 UV0;
 in ivec2 UV1;
 in ivec2 UV2;
 in vec4 Color;
+#ifdef OFF_TRIM
+// Where the icon's armor trim sprite sits on its atlas: x and y in 16-texel steps and its width in 16ths, each
+// as a normal byte offset by 127.
+in vec3 Normal;
+flat out vec3 vTrim;
+#endif
 
 out vec2 texCoord0;
 out vec4 vertexColor;
@@ -38,6 +44,9 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
 
     texCoord0 = UV0;
+#ifdef OFF_TRIM
+    vTrim = floor(Normal * 127.0 + 127.5);
+#endif
     vertexColor = Color;
     vSeed     = float(UV1.x) / 256.0;
     vCount    = float(UV1.y);
