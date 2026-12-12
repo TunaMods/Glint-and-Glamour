@@ -125,6 +125,7 @@ public class HumanoidArmorLayerMixin {
             LivingEntity entity, EquipmentSlot slot, int packedLight, HumanoidModel model) {
         ItemStack stack = entity.getItemBySlot(slot);
         if (stack.isEmpty() || !(stack.getItem() instanceof ArmorItem armor)) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
         if (CustomGlintRenderer.armorGlintedElsewhere(stack)) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         CustomGlint.Data trimGlint = CustomGlint.readTrim(stack);
@@ -147,8 +148,7 @@ public class HumanoidArmorLayerMixin {
 
         // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a
         // trim glint goes on that cover alone. Vanilla draws the trim only for a piece in its own slot.
-        ArmorTrim trim = armor.getEquipmentSlot() == slot && !CustomGlintRenderer.isInShadowPass()
-                ? stack.get(DataComponents.TRIM) : null;
+        ArmorTrim trim = armor.getEquipmentSlot() == slot ? stack.get(DataComponents.TRIM) : null;
         TextureAtlasSprite trimSprite = trim != null ? trimSprite(trim, armor, slot) : null;
         boolean pack = CustomGlintRenderer.irisOverridesShaders();
         // The entity glint wrapper isn't a BufferSource; the flushes below need the real one under it.

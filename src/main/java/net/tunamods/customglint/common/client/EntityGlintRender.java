@@ -112,6 +112,7 @@ public final class EntityGlintRender {
         // Idempotent: never wrap an already-wrapped source (would double-wrap and break
         // body-builder vertex routing).
         if (original instanceof GlintWrappingBufferSource) return original;
+        if (CustomGlintRenderer.isInShadowPass()) return original;
         CustomGlint.Data data = resolveData(entity);
         if (data == null) return original;
         return new GlintWrappingBufferSource(original, data);
@@ -127,7 +128,7 @@ public final class EntityGlintRender {
      */
     public static MultiBufferSource rewrapTriangles(LivingEntity entity, MultiBufferSource buffer) {
         MultiBufferSource raw = unwrap(buffer);
-        if (entity.isInvisible()) return raw;
+        if (entity.isInvisible() || CustomGlintRenderer.isInShadowPass()) return raw;
         CustomGlint.Data data = resolveData(entity);
         if (data == null) return raw;
         return new GlintWrappingBufferSource(raw, data, true);

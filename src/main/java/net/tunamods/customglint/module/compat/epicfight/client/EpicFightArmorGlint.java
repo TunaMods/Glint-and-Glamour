@@ -90,8 +90,8 @@ public final class EpicFightArmorGlint {
      *  glint/glow or has already been handled (later material layers of the same piece). */
     public static MultiBufferSource wrapBuffers(MultiBufferSource original) {
         Ctx c = CTX.get();
-        if (c.drawn || c.stack == null || c.entity == null
-                || c.stack.isEmpty() || !(c.stack.getItem() instanceof ArmorItem)) {
+        if (c.drawn || c.stack == null || c.entity == null || c.stack.isEmpty()
+                || !(c.stack.getItem() instanceof ArmorItem) || CustomGlintRenderer.isInShadowPass()) {
             return original;
         }
         CustomGlint.Data glint = CustomGlint.readForRender(c.stack);

@@ -71,7 +71,7 @@ public final class ImmersiveArmorsGlint {
      *  armor into, which is IA's own {@code base} plus the glint fanned into the same submission. */
     public static VertexConsumer fanGlint(VertexConsumer base) {
         ItemStack stack = CURRENT_STACK.get();
-        CustomGlint.Data glint = stack == null ? null : CustomGlint.readForRender(stack);
+        CustomGlint.Data glint = stack == null || CustomGlintRenderer.isInShadowPass() ? null : CustomGlint.readForRender(stack);
         if (glint == null) return base;
         long started = GlintProfiler.begin();
         try {

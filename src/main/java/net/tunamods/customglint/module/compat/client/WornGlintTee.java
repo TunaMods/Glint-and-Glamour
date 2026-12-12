@@ -125,7 +125,7 @@ public final class WornGlintTee {
      *  the silhouette traces. */
     public VertexConsumer wrap(VertexConsumer base, RenderType rt) {
         ItemStack piece = stack.get();
-        if (piece == null || piece.isEmpty()) return base;
+        if (piece == null || piece.isEmpty() || CustomGlintRenderer.isInShadowPass()) return base;
         CustomGlint.Data glint = CustomGlint.readForRender(piece);
         boolean capture = EntityGlintRender.needsArmorCapture(piece);
         if (glint == null && !capture) return base;

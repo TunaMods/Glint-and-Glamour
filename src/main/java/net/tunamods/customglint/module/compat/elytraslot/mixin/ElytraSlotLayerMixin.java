@@ -87,7 +87,7 @@ public class ElytraSlotLayerMixin {
         } catch (Throwable t) {
             return;
         }
-        if (stack == null || stack.isEmpty()) return;
+        if (stack == null || stack.isEmpty() || CustomGlintRenderer.isInShadowPass()) return;
 
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         boolean glowing = CustomGlint.hasGlowEffect(stack);

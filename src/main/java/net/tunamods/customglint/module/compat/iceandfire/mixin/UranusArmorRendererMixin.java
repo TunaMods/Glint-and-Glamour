@@ -60,7 +60,7 @@ public interface UranusArmorRendererMixin {
     private void cg_drawArmor(PoseStack pose, MultiBufferSource buffer, LivingEntity entity,
             EquipmentSlot slot, int light, ItemStack stack, HumanoidModel defaultModel, CallbackInfo ci,
             @Local(ordinal = 1) HumanoidModel armorModel) {
-        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        if (CustomGlintRenderer.IN_OUTLINE.get() || CustomGlintRenderer.isInShadowPass()) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         boolean glow = CustomGlint.hasGlowEffect(stack);
         if (glint == null && !glow) return;

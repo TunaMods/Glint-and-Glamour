@@ -150,6 +150,7 @@ public final class IceAndFireGlint {
     public static void drawItemGlint(CustomGlint.Data glint, Model model, @Nullable ResourceLocation shownBy,
                                      PoseStack pose, MultiBufferSource buffer,
                                      int light, int overlay, float tx, float ty, float tz) {
+        if (CustomGlintRenderer.isInShadowPass()) return;
         long started = GlintProfiler.begin();
         try {
             itemGlint(glint, model, shownBy, pose, buffer, light, overlay, tx, ty, tz);

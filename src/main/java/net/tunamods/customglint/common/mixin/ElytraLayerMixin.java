@@ -80,7 +80,7 @@ public class ElytraLayerMixin {
     private static void applyElytraGlint(ElytraLayer<LivingEntity, ?> self, PoseStack poseStack, MultiBufferSource buffer,
             int packedLight, LivingEntity entity, ElytraModel<?> elytraModel) {
         ItemStack stack = entity.getItemBySlot(EquipmentSlot.CHEST);
-        if (stack.isEmpty()) return;
+        if (stack.isEmpty() || CustomGlintRenderer.isInShadowPass()) return;
         // Honor the layer's own shouldRender so subclass layers (e.g. Mekanism's MekanismElytraLayer,
         // which only renders HDPE elytra) don't double-draw glint on a vanilla elytra.
         if (!((ElytraLayer)self).shouldRender(stack, entity)) return;

@@ -91,7 +91,7 @@ public class HorseArmorLayerMixin {
     private static void applyHorseArmorGlint(PoseStack poseStack, MultiBufferSource buffer,
             int packedLight, Horse entity, HorseModel<Horse> model) {
         ItemStack stack = entity.getBodyArmorItem();
-        if (stack.isEmpty()) return;
+        if (stack.isEmpty() || CustomGlintRenderer.isInShadowPass()) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         if (glint == null) return; // glow outline is captured by the in-phase tee wrap above
         if (!(stack.getItem() instanceof AnimalArmorItem aa)

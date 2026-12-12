@@ -150,7 +150,7 @@ public class ItemRendererMixin {
         // tripped this whenever a custom glint+outline was applied: glint worked, outline didn't.
         if (CustomGlintRenderer.IN_OUTLINE.get()) return buffer.getBuffer(renderType);
         ItemStack stack = CustomGlintRenderer.CURRENT_ITEM_STACK.get();
-        if (stack == null) return null;
+        if (stack == null || CustomGlintRenderer.isInShadowPass()) return null;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         if (glint == null) return null;
 
@@ -284,6 +284,8 @@ public class ItemRendererMixin {
         CustomGlint.Data cgGlint = CustomGlintRenderer.irisOverridesShaders() ? CustomGlint.readForRender(stack) : null;
         boolean chromaPack = cgGlint != null && EntityGlintRender.hasChromaticLayer(cgGlint);
         if (!glow && !chromaPack) return;
+        // every queue below drops a shadow-pass capture, after a special item has been drawn again to make it
+        if (CustomGlintRenderer.isInShadowPass()) return;
         long started = GlintProfiler.begin();
         try {
             cg_captureFor(stack, ctx, leftHand, pose, light, model, gui, firstPerson, glow, chromaPack ? cgGlint : null);
