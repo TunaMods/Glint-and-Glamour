@@ -106,9 +106,10 @@ public class HumanoidArmorLayerMixin {
         // A modded IClientItemExtensions.getArmorModel override can return null.
         if (rendererModel == null) rendererModel = model;
 
-        // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a
-        // trim glint goes on that cover alone.
-        TextureAtlasSprite trimSprite = glint != null || trimGlint != null ? trimSprite(entity, stack, armor, slot) : null;
+        // A trim with a glint of its own keeps the piece's glint off it: the trim is drawn again over that glint
+        // (forTrimCover), and the trim glint goes on the cover alone. A trim without one takes the piece's glint
+        // like the rest of the piece, as it does on the item.
+        TextureAtlasSprite trimSprite = trimGlint != null ? trimSprite(entity, stack, armor, slot) : null;
         // Through the entity glint wrapper, so a wearer with a glint of its own still gets the flushes below. Our
         // types and the trims sheet pass that wrapper straight through to this source. The shader mod's batching
         // source ignores these flushes and orders by bucket instead: glint, then cover, then trim glint (see
@@ -140,13 +141,11 @@ public class HumanoidArmorLayerMixin {
             rendererModel.renderToBuffer(poseStack, trimSprite.wrap(buffer.getBuffer(cover)), packedLight,
                     OverlayTexture.NO_OVERLAY, 1.0f, 1.0f, 1.0f, 1.0f);
             if (batched != null) batched.endBatch(cover);
-            if (trimGlint != null) {
-                EntityGlintRender.renderGlint(rendererModel, poseStack, packedLight, buffer, trimGlint, CustomGlintRenderer.TRIM);
-                // Drawn now, under the same state as the cover its EQUAL test matches. First Person Model draws the
-                // local player outside the entity loop (at a checkPoseStack call in renderLevel), and a trim glint
-                // left for the batch flush never showed on that player.
-                CustomGlintRenderer.endGlintBatches(batched);
-            }
+            EntityGlintRender.renderGlint(rendererModel, poseStack, packedLight, buffer, trimGlint, CustomGlintRenderer.TRIM);
+            // Drawn now, under the same state as the cover its EQUAL test matches. First Person Model draws the
+            // local player outside the entity loop (at a checkPoseStack call in renderLevel), and a trim glint
+            // left for the batch flush never showed on that player.
+            CustomGlintRenderer.endGlintBatches(batched);
         }
 
         // Keyed on the wearer, so the body and every armor piece form one ring.
