@@ -146,9 +146,10 @@ public class HumanoidArmorLayerMixin {
         // model passed in rather than NPE out of the inject into HumanoidArmorLayer.render (hard crash).
         if (rendererModel == null) rendererModel = model;
 
-        // The piece's own glint never shows on its trim: the trim is drawn again over it (forTrimCover), and a
-        // trim glint goes on that cover alone. Vanilla draws the trim only for a piece in its own slot.
-        ArmorTrim trim = armor.getEquipmentSlot() == slot ? stack.get(DataComponents.TRIM) : null;
+        // A trim with a glint of its own keeps the piece's glint off it: the trim is drawn again over that glint
+        // (forTrimCover), and the trim glint goes on the cover alone. A trim without one takes the piece's glint
+        // like the rest of the piece, as it does on the item. Vanilla draws the trim only for a piece in its own slot.
+        ArmorTrim trim = trimGlint != null && armor.getEquipmentSlot() == slot ? stack.get(DataComponents.TRIM) : null;
         TextureAtlasSprite trimSprite = trim != null ? trimSprite(trim, armor, slot) : null;
         boolean pack = CustomGlintRenderer.irisOverridesShaders();
         // The entity glint wrapper isn't a BufferSource; the flushes below need the real one under it.
@@ -182,13 +183,11 @@ public class HumanoidArmorLayerMixin {
             rendererModel.renderToBuffer(poseStack, trimSprite.wrap(buffer.getBuffer(cover)), packedLight,
                     OverlayTexture.NO_OVERLAY);
             if (batched != null) batched.endBatch(cover);
-            if (trimGlint != null) {
-                List<RenderType> drawn = drawGlint(trimGlint, true, pack, buffer, poseStack, packedLight,
-                        rendererModel, entity, stack, slot);
-                // Drawn now, under the same state as the cover its EQUAL test matches. A player drawn outside the
-                // entity loop (First Person Model) never showed a trim glint left for the batch flush.
-                if (batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
-            }
+            List<RenderType> drawn = drawGlint(trimGlint, true, pack, buffer, poseStack, packedLight,
+                    rendererModel, entity, stack, slot);
+            // Drawn now, under the same state as the cover its EQUAL test matches. A player drawn outside the
+            // entity loop (First Person Model) never showed a trim glint left for the batch flush.
+            if (batched != null) for (RenderType rt : drawn) batched.endBatch(rt);
         }
     }
 
