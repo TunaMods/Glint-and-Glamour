@@ -570,9 +570,33 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         if (len < 20 || tex == null) return; // need at least one quad (4 verts * 5 floats)
         if (!allFinite(data, len)) return;
         int kept = cullTransparent(data, len, tex, 4);
-        if (kept >= 0) { data = cullScratch; len = kept; }
+        if (kept >= 0) { data = cullScratch[0]; len = kept; }
         if (len < 20) return;
         addModelOutline(data, len, tex, color, key, category, priority, false);
+    }
+
+    /** {@link #queueModelOutline} for one capture traced against each of {@code texes}, a job a texture in their
+     *  order: a model drawn once per texture with the same vertices (Ice and Fire CE's dragon armor parts). The
+     *  capture is checked and its primitives' UV boxes are read once for all of them. */
+    public static void queueModelOutlines(float[] data, int len, List<ResourceLocation> texes, int color, int key,
+                                          int category, int priority) {
+        int count = texes.size();
+        if (count == 0 || CustomGlintRenderer.isInShadowPass() || len < 20 || !allFinite(data, len)) return;
+        cullRoom(count);
+        int tabled = 0;
+        for (int i = 0; i < count; i++) {
+            AlphaTable table = alphaTable(texes.get(i));
+            cullSlot[i] = table == null ? -1 : tabled;
+            if (table != null) cullTables[tabled++] = table;
+        }
+        if (tabled > 0) cullTransparent(data, len, tabled, 4);
+        for (int i = 0; i < count; i++) {
+            int slot = cullSlot[i];
+            if (slot < 0) addModelOutline(data, len, texes.get(i), color, key, category, priority, false);
+            else if (cullKept[slot] >= 20) {
+                addModelOutline(cullScratch[slot], cullKept[slot], texes.get(i), color, key, category, priority, false);
+            }
+        }
     }
 
     // A model silhouette into the world queue, or the GUI one for a figure in a screen (figureInGui). Dropped in the hand
@@ -598,7 +622,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         if (CustomGlintRenderer.isInShadowPass() || tex == null || !allFinite(data, len)) return;
         int usable = wholePrimitives(len, true);
         int kept = cullTransparent(data, usable, tex, 3);
-        if (kept >= 0) { data = cullScratch; usable = kept; }
+        if (kept >= 0) { data = cullScratch[0]; usable = kept; }
         if (usable == 0) return;
         addModelOutline(data, usable, tex, color, key, category, priority, true);
     }
@@ -629,19 +653,25 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final class AlphaTable {
         private static final int MAX_CELLS = 256;  // per axis: big textures go to tiles of several texels
         private static final int MIN_ALPHA = 13;   // ceil(0.05 * 255)
-        final int width, height, tile, cols, rows;
+        // a tile is 1 << shift texels a side, so anyOpaque, which runs per primitive, shifts where it would divide
+        final int width, height, shift, cols, rows;
         final int[] sums; // (cols + 1) * (rows + 1)
+        // the culls that had this table first, the oldest replaced
+        final CullMemo[] memos = new CullMemo[4];
+        int memoNext;
 
         AlphaTable(NativeImage image) {
             width = image.getWidth();
             height = image.getHeight();
-            tile = Math.max(1, (Math.max(width, height) + MAX_CELLS - 1) / MAX_CELLS);
-            cols = (width + tile - 1) / tile;
-            rows = (height + tile - 1) / tile;
+            int texels = (Math.max(width, height) + MAX_CELLS - 1) / MAX_CELLS;
+            shift = texels <= 1 ? 0 : 32 - Integer.numberOfLeadingZeros(texels - 1);
+            int tile = 1 << shift;
+            cols = (width + tile - 1) >> shift;
+            rows = (height + tile - 1) >> shift;
             boolean[] opaque = new boolean[cols * rows];
             for (int y = 0; y < height; y++) {
                 for (int x = 0; x < width; x++) {
-                    if ((image.getPixelRGBA(x, y) >>> 24) >= MIN_ALPHA) opaque[(y / tile) * cols + x / tile] = true;
+                    if ((image.getPixelRGBA(x, y) >>> 24) >= MIN_ALPHA) opaque[(y >> shift) * cols + (x >> shift)] = true;
                 }
             }
             sums = new int[(cols + 1) * (rows + 1)];
@@ -658,13 +688,13 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // 0..1 wrap or clamp, so those always count as opaque.
         // Past the range check every product is above -1, where the int cast is the floor except in (-1, 0), which it
         // takes to 0 for floor's -1: at most a texel wider, never narrower, so a kept primitive stays kept. Called per
-        // primitive per job (about 16k a frame in the dragon scenes), so no double floor.
+        // primitive per job, so no double floor.
         boolean anyOpaque(float u0, float v0, float u1, float v1) {
             if (u0 < -1.0e-4f || v0 < -1.0e-4f || u1 > 1.0001f || v1 > 1.0001f) return true;
-            int x0 = clampTexel((int) (u0 * width) - 1, width) / tile;
-            int x1 = clampTexel((int) (u1 * width) + 1, width) / tile;
-            int y0 = clampTexel((int) (v0 * height) - 1, height) / tile;
-            int y1 = clampTexel((int) (v1 * height) + 1, height) / tile;
+            int x0 = clampTexel((int) (u0 * width) - 1, width) >> shift;
+            int x1 = clampTexel((int) (u1 * width) + 1, width) >> shift;
+            int y0 = clampTexel((int) (v0 * height) - 1, height) >> shift;
+            int y1 = clampTexel((int) (v1 * height) + 1, height) >> shift;
             int stride = cols + 1;
             int count = sums[(y1 + 1) * stride + x1 + 1] - sums[y0 * stride + x1 + 1]
                     - sums[(y1 + 1) * stride + x0] + sums[y0 * stride + x0];
@@ -726,17 +756,90 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     @Nullable private static ResourceLocation lastOpaqueTex;
     @Nullable private static AlphaTable lastOpaqueTable;
 
-    private static float[] cullScratch = new float[4096];
+    // One cull's tables, and per table the primitives it kept and how many floats of them. cullSlot is
+    // queueModelOutlines' table index per texture.
+    private static AlphaTable[] cullTables = new AlphaTable[1];
+    private static float[][] cullScratch = {new float[4096]};
+    private static int[] cullKept = new int[1];
+    private static int[] cullSlot = new int[1];
+
+    // A capture culled against several tables comes back each frame with the same UVs, only its positions move, so
+    // the table lookups, a bit per table for every primitive, are kept with the UV box they answered. A primitive
+    // whose box differs is looked up again.
+    private static final class CullMemo {
+        final AlphaTable[] tables;
+        final int prims;
+        final float[] boxes;
+        final int[] keeps;
+
+        CullMemo(AlphaTable[] tables, int prims) {
+            this.tables = tables;
+            this.prims = prims;
+            boxes = new float[prims * 4];
+            Arrays.fill(boxes, Float.NaN);
+            keeps = new int[prims];
+        }
+
+        boolean covers(int count, int prims) {
+            if (this.prims != prims || tables.length != count) return false;
+            for (int t = 0; t < count; t++) if (tables[t] != cullTables[t]) return false;
+            return true;
+        }
+
+        boolean holds(int prim, float u0, float v0, float u1, float v1) {
+            int b = prim * 4;
+            return boxes[b] == u0 && boxes[b + 1] == v0 && boxes[b + 2] == u1 && boxes[b + 3] == v1;
+        }
+
+        void put(int prim, float u0, float v0, float u1, float v1, int keeps) {
+            int b = prim * 4;
+            boxes[b] = u0;
+            boxes[b + 1] = v0;
+            boxes[b + 2] = u1;
+            boxes[b + 3] = v1;
+            this.keeps[prim] = keeps;
+        }
+    }
+
+    private static CullMemo cullMemo(int tables, int prims) {
+        AlphaTable first = cullTables[0];
+        for (CullMemo memo : first.memos) if (memo != null && memo.covers(tables, prims)) return memo;
+        CullMemo memo = new CullMemo(Arrays.copyOf(cullTables, tables), prims);
+        first.memos[first.memoNext] = memo;
+        first.memoNext = (first.memoNext + 1) % first.memos.length;
+        return memo;
+    }
+
+    private static void cullRoom(int tables) {
+        int had = cullTables.length;
+        if (had >= tables) return;
+        cullTables = Arrays.copyOf(cullTables, tables);
+        cullScratch = Arrays.copyOf(cullScratch, tables);
+        for (int t = had; t < tables; t++) cullScratch[t] = new float[4096];
+        cullKept = new int[tables];
+        cullSlot = new int[tables];
+    }
 
     // data's whole primitives (vertsPerPrim vertices of [x,y,z,u,v]) that can put a pixel in the mask, copied into
-    // cullScratch; returns how many floats that is. Returns -1, copying nothing, when tex has no table.
+    // cullScratch[0]; returns how many floats that is. Returns -1, copying nothing, when tex has no table.
     private static int cullTransparent(float[] data, int len, ResourceLocation tex, int vertsPerPrim) {
         AlphaTable table = alphaTable(tex);
         if (table == null) return -1;
+        cullTables[0] = table;
+        cullTransparent(data, len, 1, vertsPerPrim);
+        return cullKept[0];
+    }
+
+    // The same against cullTables' first `tables`, each primitive's UV box read once: what table t keeps goes to
+    // cullScratch[t], cullKept[t] floats of it.
+    private static void cullTransparent(float[] data, int len, int tables, int vertsPerPrim) {
         int primFloats = vertsPerPrim * VERTEX_FLOATS;
-        if (cullScratch.length < len) cullScratch = new float[Math.max(len, cullScratch.length * 2)];
-        int kept = 0;
-        for (int p = 0; p + primFloats <= len; p += primFloats) {
+        for (int t = 0; t < tables; t++) {
+            if (cullScratch[t].length < len) cullScratch[t] = new float[Math.max(len, cullScratch[t].length * 2)];
+            cullKept[t] = 0;
+        }
+        CullMemo memo = tables > 1 && tables <= Integer.SIZE ? cullMemo(tables, len / primFloats) : null;
+        for (int p = 0, prim = 0; p + primFloats <= len; p += primFloats, prim++) {
             float u0 = Float.POSITIVE_INFINITY, v0 = Float.POSITIVE_INFINITY;
             float u1 = Float.NEGATIVE_INFINITY, v1 = Float.NEGATIVE_INFINITY;
             for (int i = p + 3; i < p + primFloats; i += VERTEX_FLOATS) {
@@ -746,12 +849,21 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                 if (v < v0) v0 = v;
                 if (v > v1) v1 = v;
             }
-            if (!table.anyOpaque(u0, v0, u1, v1)) continue;
-            System.arraycopy(data, p, cullScratch, kept, primFloats);
-            kept += primFloats;
+            boolean known = memo != null && memo.holds(prim, u0, v0, u1, v1);
+            int keeps = known ? memo.keeps[prim] : 0;
+            for (int t = 0; t < tables; t++) {
+                boolean keep = known ? (keeps >>> t & 1) != 0 : cullTables[t].anyOpaque(u0, v0, u1, v1);
+                if (!keep) continue;
+                if (!known) keeps |= 1 << t;
+                System.arraycopy(data, p, cullScratch[t], cullKept[t], primFloats);
+                cullKept[t] += primFloats;
+            }
+            if (memo != null && !known) memo.put(prim, u0, v0, u1, v1, keeps);
         }
-        GlintProfiler.add(GlintProfiler.Stat.GLOW_CULLED, (len - kept) / primFloats);
-        return kept;
+        for (int t = 0; t < tables; t++) {
+            GlintProfiler.add(GlintProfiler.Stat.GLOW_CULLED, (len - cullKept[t]) / primFloats);
+            cullTables[t] = null;
+        }
     }
 
     private static float[] jobCopy(float[] data, int len) {
@@ -817,7 +929,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         if (CustomGlintRenderer.isInShadowPass()) return;
         if (len < 20 || tex == null) return; // need at least one quad (4 verts * 5 floats)
         int kept = cullTransparent(data, len, tex, 4);
-        if (kept >= 0) { data = cullScratch; len = kept; }
+        if (kept >= 0) { data = cullScratch[0]; len = kept; }
         if (len < 20) return;
         GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
         boolean gui = ctx == ItemDisplayContext.GUI;

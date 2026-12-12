@@ -65,6 +65,8 @@ public class LayerDragonArmorMixin {
     private static final ThreadLocal<Integer> CG_GLOW = new ThreadLocal<>(); // null = no glow; else ARGB
     // this dragon's silhouette, recorded in its first glowing part's walk (a frame capture, valid to frame end)
     private static final ThreadLocal<EntityGlintRender.CapturingModelConsumer> CG_CAPTURE = new ThreadLocal<>();
+    // the textures of the parts drawn since, each a job of that silhouette at the layer's RETURN
+    private static final ThreadLocal<List<ResourceLocation>> CG_GLOW_TEX = ThreadLocal.withInitial(ArrayList::new);
     private static final EquipmentSlot[] CG_SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
     };
@@ -98,7 +100,8 @@ public class LayerDragonArmorMixin {
         CG_ENTITY.set(null);
         CG_GLOW.set(null);
         CG_CAPTURE.set(null);
-        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        CG_GLOW_TEX.get().clear();
+        if (CustomGlintRenderer.IN_OUTLINE.get() || CustomGlintRenderer.isInShadowPass()) return;
         CG_ENTITY.set(entity);
         for (EquipmentSlot s : CG_SLOTS) {
             ItemStack stack = entity.getItemBySlot(s);
@@ -146,15 +149,14 @@ public class LayerDragonArmorMixin {
         // Recorded once per dragon, in the first part's walk. CE's renderer loops the four slots and draws the parent
         // TabulaModel for each with only the texture changed, and the walk (BasicEntityModel.renderToBuffer ->
         // AdvancedModelBox.render) reads the pose set before the layer, so every part walk is the same geometry. The
-        // later parts queue that capture against their own texture, where queueModelOutline drops the primitives
-        // their texture leaves transparent (each part texture is about 1% opaque).
+        // capture is queued against every part's texture at the layer's RETURN, where queueModelOutlines drops the
+        // primitives each texture leaves transparent (each part texture is about 1% opaque).
         Integer glowColor = CG_GLOW.get();
         LivingEntity glowEnt = CG_ENTITY.get();
-        boolean glowHere = tex != null && glowColor != null && glowEnt != null && !CustomGlintRenderer.IN_OUTLINE.get()
-                && !CustomGlintRenderer.isInShadowPass();
-        EntityGlintRender.CapturingModelConsumer recorded = glowHere ? CG_CAPTURE.get() : null;
-        EntityGlintRender.CapturingModelConsumer recording = glowHere && recorded == null
+        boolean glowHere = tex != null && glowColor != null && glowEnt != null && !CustomGlintRenderer.IN_OUTLINE.get();
+        EntityGlintRender.CapturingModelConsumer recording = glowHere && CG_CAPTURE.get() == null
                 ? EntityGlintRender.frameCapture() : null;
+        if (glowHere) CG_GLOW_TEX.get().add(tex);
         // The glint rides the first part's base walk, once per dragon. forArmorGlint masks by EQUAL depth against the
         // armorCutoutNoCull bases: each base alpha-discards to its opaque armor texels at the armor's offset depth, and
         // the glint batches flush after every part's base, so one walk over the whole model lands on every part's
@@ -185,14 +187,8 @@ public class LayerDragonArmorMixin {
                     recording.delegate = null;
                 }
                 CG_CAPTURE.set(recording);
-                recorded = recording;
             } else {
                 original.call(model, pose, draw, light, overlay, color);
-            }
-            if (recorded != null) {
-                GlowOutlineRenderer.queueModelOutline(recorded.data, recorded.count, tex, glowColor,
-                        GlowOutlineRenderer.glowKeyFor(glowEnt, GlowOutlineRenderer.CAT_ARMOR),
-                        GlowOutlineRenderer.CAT_ARMOR, 0);
             }
         } finally {
             // The section now covers the base walk the glint rides; 1.20.1's covered a separate glint walk.
@@ -204,6 +200,16 @@ public class LayerDragonArmorMixin {
             at = @At("RETURN"), require = 0)
     private void cg_clear(PoseStack pose, MultiBufferSource buffer, int light,
             @Coerce LivingEntity entity, float a, float b, float c, float d, float e, float f, CallbackInfo ci) {
+        EntityGlintRender.CapturingModelConsumer recorded = CG_CAPTURE.get();
+        Integer glowColor = CG_GLOW.get();
+        LivingEntity glowEnt = CG_ENTITY.get();
+        List<ResourceLocation> parts = CG_GLOW_TEX.get();
+        if (recorded != null && glowColor != null && glowEnt != null) {
+            GlowOutlineRenderer.queueModelOutlines(recorded.data, recorded.count, parts, glowColor,
+                    GlowOutlineRenderer.glowKeyFor(glowEnt, GlowOutlineRenderer.CAT_ARMOR),
+                    GlowOutlineRenderer.CAT_ARMOR, 0);
+        }
+        parts.clear();
         CG_TEX.set(null);
         CG_GLINT.set(null);
         CG_GLINT_DRAWN.set(null);
