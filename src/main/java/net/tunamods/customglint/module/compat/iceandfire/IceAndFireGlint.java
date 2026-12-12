@@ -176,7 +176,6 @@ public final class IceAndFireGlint {
         pose.popPose();
     }
 
-
     // The texture a troll weapon item draws the shared weapon model with: TrollWeaponItem.weapon (a public field)
     // and ITrollWeapon.getTexture (javap, IceAndFireCE 2.2.2). Null for any other item, which the renderer draws as
     // its fallback weapon, and when CE renames either.

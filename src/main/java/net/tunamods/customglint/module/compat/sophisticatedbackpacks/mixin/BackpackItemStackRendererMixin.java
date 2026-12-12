@@ -28,18 +28,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Standalone-only compat: BackpackItemStackRenderer (BEWLR) iterates renderPasses from its
- * BakedModel and calls MultiBufferSource.getBuffer(RenderType) directly per pass, bypassing
- * ItemRenderer.getFoilBuffer, so ItemRendererMixin never wraps the consumer with our glint
- * layers. The outline already works because it's the generic post-process silhouette driven from
- * ItemRenderer.render at the BEWLR boundary, independent of getFoilBuffer.
- *
- * At RETURN of renderByItem we re-resolve the baked model the same way SB did and submit it
- * to ItemRenderer.renderModelLists with a VertexMultiConsumer of our glint render types. SB
- * does not push/pop pose inside renderByItem, so the pose state at RETURN matches what the
- * model was rendered in, so no extra translate is needed.
- *
- * isItem=false on forGlint (3D BEWLR scale 1.0), same as the troll weapon path.
+ * BackpackItemStackRenderer takes a buffer straight from the source for each render pass, skipping getFoilBuffer, so
+ * at RETURN the model is resolved the same way and its quads go into the glint layers. SB doesn't push the pose
+ * inside renderByItem, so the pose at RETURN is the one the model drew in.
  */
 @Pseudo
 @Mixin(targets = "net.p3pp3rf1y.sophisticatedbackpacks.client.render.BackpackItemStackRenderer", remap = false)
