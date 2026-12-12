@@ -92,10 +92,10 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     private GlowOutlineRenderer() { super("", () -> {}, () -> {}); }
 
-    // key = (category << 5) | id : the low 5 bits are a running 1..31 id, the bits above them the category
-    // (so a key never exceeds 127 and fits the vertex-colour alpha byte). Stamped into the silhouette's
-    // vertex-colour alpha so the composite can keep each object's ring separate and pick a per-category
-    // thickness (see glow_composite.fsh THICKNESS[]).
+    // key = (object << 8) | (category << 5) | id. object numbers each glowing thing of the frame from 1. The low
+    // byte is what a silhouette stamps into its vertex-colour alpha, so the composite can keep each object's ring
+    // separate and pick a per-category thickness (see glow_composite.fsh THICKNESS[]); its id is 1..31, the object's
+    // number taken round. A world drain stamps an id of its own choosing in its place (assignMaskIds).
     public static final int CAT_ENTITY = 0, CAT_ARMOR = 1, CAT_ITEM = 2, CAT_HELD_FP = 3;
 
     // Per-category ring thickness in texels. MUST mirror glow_composite.fsh THICKNESS[]. Times an object's
@@ -104,9 +104,13 @@ public final class GlowOutlineRenderer extends RenderStateShard {
 
     private static int glowIdCounter = 0;
 
-    private static int nextGlowId() { glowIdCounter = (glowIdCounter % 31) + 1; return glowIdCounter; }
+    private static int nextGlowId() { return ++glowIdCounter; }
 
-    public static int nextGlowKey(int category) { return (category << 5) | nextGlowId(); }
+    private static int glowKey(int category, int object) {
+        return object << 8 | category << 5 | ((object - 1) % 31 + 1);
+    }
+
+    public static int nextGlowKey(int category) { return glowKey(category, nextGlowId()); }
 
     private static ShaderInstance silhouetteShader;
     private static ShaderInstance compositeShader;
@@ -373,8 +377,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final Map<Object, Integer> glowIdByIdentity = new IdentityHashMap<>();
 
     public static int glowKeyFor(Object identity, int category) {
-        int id = glowIdByIdentity.computeIfAbsent(identity, k -> nextGlowId());
-        return (category << 5) | id;
+        return glowKey(category, glowIdByIdentity.computeIfAbsent(identity, k -> nextGlowId()));
     }
 
     // 4096 bytes is only the starting allocation; ByteBufferBuilder grows itself as a drain fills it.
@@ -1614,10 +1617,14 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     }
 
     private static void accumulateJobs(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main, List<Box> outBoxes) {
+        assignMaskIds(jobs, models, main);
         VertexConsumer base = MASK_BUFFERS.getBuffer(silhouetteRT());
-        for (ItemJob job : jobs) {
-            int key = emitItem(base, job);
-            addWorldBox(outBoxes, main, job.category, key & 31, 0);
+        for (int i = 0; i < jobs.size(); i++) {
+            ItemJob job = jobs.get(i);
+            int id = itemMaskId[i];
+            emitItem(base, job, job.category << 5 | id, !boxesMeasured);
+            if (!boxesMeasured) addWorldBox(outBoxes, main, job.category, id, 0);
+            else if (measuredItemBoxes[i] != null) outBoxes.add(withId(measuredItemBoxes[i], id));
         }
 
         // Model silhouettes (special / 3D BEWLR items, armor pieces, entity bodies): each traces its real
@@ -1626,8 +1633,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // a figure's body + armor (or a multi-texture item's buckets) share one id → one unified ring.
         sortForBatching(models);
         for (ModelJob job : models) {
-            emitModel(job);
-            addWorldBox(outBoxes, main, job.category, job.key & 31, job.priority);
+            int id = maskIdOf(job.key);
+            emitModel(job, job.category << 5 | id);
+            addWorldBox(outBoxes, main, job.category, id, job.priority);
         }
         MASK_BUFFERS.endBatch();
     }
@@ -1678,15 +1686,20 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         }
     }
 
-    /** Boxes the silhouette just accumulated, padded for the ring it can actually draw (see
-     *  {@link #ringRadius}) rather than the widest category in the drain. */
-    private static void addWorldBox(List<Box> outBoxes, RenderTarget main, int category, int id, int prio) {
+    // The ring box of whatever was just tracked, padded for the ring its own category can draw (ringRadius); null
+    // when none of it is in front of the camera.
+    @Nullable
+    private static Box worldBox(RenderTarget main, int category, int id, int prio) {
         float d = computeDist();
         float scale = computeScale(d);
         int[] box = computeScissor(main.width, main.height, ringRadius(CAT_THICKNESS[category], scale));
-        if (box != null) {
-            outBoxes.add(new Box(box[0], box[1], box[2], box[3], scale, id, d, prio, 1.0f, CAT_THICKNESS[category], 0.0f));
-        }
+        return box == null ? null
+                : new Box(box[0], box[1], box[2], box[3], scale, id, d, prio, 1.0f, CAT_THICKNESS[category], 0.0f);
+    }
+
+    private static void addWorldBox(List<Box> outBoxes, RenderTarget main, int category, int id, int prio) {
+        Box box = worldBox(main, category, id, prio);
+        if (box != null) outBoxes.add(box);
     }
 
     // The composite rings a source out to r = THICKNESS * ThicknessScale, so ceil(r) texels covers every tap.
@@ -1702,7 +1715,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static void composite(RenderTarget main, List<Box> boxes, float projA, float projB,
                                   TextureTarget mask, int edgeBleed) {
         if (!boxes.isEmpty()) {
-            groupById(boxes);                       // merge same-id boxes; distinct ids stay separate
+            groupById(boxes);                       // merge same-id boxes that touch; distinct ids stay separate
             // Lower priority first, then far→near, so the nearer object is drawn on top within a priority
             // and a high-priority worn layer (the elytra) always draws LAST over the body/armor it covers,
             // regardless of which is technically nearer at the seam.
@@ -1732,9 +1745,20 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // A baked-quad item's silhouette into the block-atlas mask buffer, under a fresh outline key, which it returns.
     // Starts a new screen box.
     private static int emitItem(VertexConsumer base, ItemJob job) {
-        resetCamBox();
         int key = nextGlowKey(job.category);
-        SilhouetteConsumer sc = SILHOUETTE.set(base, job.color, key);
+        emitItem(base, job, key, true);
+        return key;
+    }
+
+    // The same under a key the caller chose; track off when the caller has the job's box already.
+    private static void emitItem(VertexConsumer base, ItemJob job, int key, boolean track) {
+        resetCamBox();
+        SilhouetteConsumer sc = SILHOUETTE.set(base, job.color, key).tracking(track);
+        writeVertices(sc, itemScratch, 0, recordItem(job) / VERTEX_FLOATS);
+    }
+
+    // job's quads as [x,y,z,u,v] under its pose, into itemScratch; returns how many floats that is.
+    private static int recordItem(ItemJob job) {
         int floats = 0;
         for (BakedQuad quad : job.quads) floats += quadFloats(quad);
         if (itemScratch.length < floats) itemScratch = new float[Math.max(floats, itemScratch.length * 2)];
@@ -1743,19 +1767,26 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             recordQuad(job.pose, quad, itemScratch, at);
             at += quadFloats(quad);
         }
-        writeVertices(sc, itemScratch, 0, at / VERTEX_FLOATS);
-        return key;
+        return at;
     }
 
     /** Replay a captured model's [x,y,z,u,v] vertices (camera-relative) into the silhouette buffer bound to its own
      *  texture. The real UVs drive the shader's alpha-discard against the model texture, so the silhouette follows
      *  the real armor / body shape (not a box). Starts a new screen box. */
     private static void emitModel(ModelJob job) {
+        emitModel(job, job.key);
+    }
+
+    // The same with key stamped into the mask in place of the job's own.
+    private static void emitModel(ModelJob job, int key) {
         resetCamBox();
+
         VertexConsumer texBuf = MASK_BUFFERS.getBuffer(
                 job.triangles ? silhouetteTexTriangleRT(job.tex) : silhouetteTexRT(job.tex));
         // the colour each vertex gives is replaced by the glow colour + key
-        writeVertices(SILHOUETTE.set(texBuf, job.color, job.key), job.data, 0, job.len / VERTEX_FLOATS);
+        boolean tracked = trackBounds(job.data, job.len);
+        writeVertices(SILHOUETTE.set(texBuf, job.color, key).tracking(!tracked), job.data, 0,
+                job.len / VERTEX_FLOATS);
     }
 
     // [x,y,z,u,v] vertices into the silhouette, in bulk where the buffer takes it, the rest a vertex at a time.
@@ -2083,23 +2114,168 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         return new Box(x0, y0, x1 - x0, y1 - y0, b.scale, b.id, b.dist, b.prio, b.snap, b.thickness, b.depth);
     }
 
-    /** Groups boxes by outline id in-place: same-id boxes (a figure's body + all its armor pieces) union
-     *  into one box (union geometry, MAX scale = nearest thickness, MIN dist = nearest so it draws on top),
-     *  but DISTINCT ids stay separate so the per-id far→near passes can layer them. Ids are 1..31
-     *  ({@link #nextGlowId}), so one pass through a slot per id. */
-    private static void groupById(List<Box> boxes) {
-        Box[] byId = BOX_BY_ID;
-        Arrays.fill(byId, null);
-        for (int i = 0; i < boxes.size(); i++) {
-            Box b = boxes.get(i);
-            int id = b.id & 31;
-            byId[id] = byId[id] == null ? b : unionBox(byId[id], b);
-        }
-        boxes.clear();
-        for (Box b : byId) if (b != null) boxes.add(b);
+    // The mask carries 5 bits of id, so a drain with more than 31 glowing objects has to reuse ids, and two objects
+    // that share one read as the same object to the composite: no ring where they meet. A world drain with 31
+    // objects or fewer numbers them in order, and past that each object takes the lowest id no object touching its
+    // ring box already has. Only that case measures the boxes before anything is written. As 1.20.1 does it.
+
+    // This drain's id for each item job, by its place in the list, and for each model job's object, by its number.
+    private static int[] itemMaskId = new int[32];
+    private static int[] maskIdByObject = new int[64];
+    // The drain an object number was last seen in, and its place among this drain's objects (the items come first).
+    private static int[] objectSeen = new int[64];
+    private static int[] objectIndex = new int[64];
+    private static int drainStamp;
+    private static Box[] objectBoxes = new Box[32];
+    private static int[] idOfIndex = new int[32];
+    // Past 31 objects, the item boxes assignMaskIds measured, by the job's place in its list: the write that follows
+    // takes them and doesn't track every vertex a second time. Good for the drain that set boxesMeasured.
+    private static boolean boxesMeasured;
+    private static Box[] measuredItemBoxes = new Box[32];
+
+    // A key with no object number (made by something else) keeps the id it carries.
+    private static int maskIdOf(int key) {
+        int object = key >>> 8;
+        return object > 0 && object < objectSeen.length && objectSeen[object] == drainStamp
+                ? maskIdByObject[object] : key & 31;
     }
 
-    private static final Box[] BOX_BY_ID = new Box[32];
+    private static Box withId(Box b, int id) {
+        return new Box(b.x, b.y, b.w, b.h, b.scale, id, b.dist, b.prio, b.snap, b.thickness, b.depth);
+    }
+
+    // Under the matrices beginAccumulation set.
+    private static void assignMaskIds(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main) {
+        int objects = glowIdCounter + 1;
+        if (maskIdByObject.length < objects) {
+            maskIdByObject = new int[objects * 2];
+            objectSeen = new int[objects * 2];
+            objectIndex = new int[objects * 2];
+        }
+        drainStamp++;
+        int items = jobs.size();
+        if (itemMaskId.length < items) itemMaskId = new int[items * 2];
+        int count = items;
+        for (int i = 0; i < models.size(); i++) {
+            int object = models.get(i).key >>> 8;
+            if (object == 0 || object >= objects || objectSeen[object] == drainStamp) continue;
+            objectSeen[object] = drainStamp;
+            objectIndex[object] = count++;
+        }
+        boxesMeasured = false;
+        if (count <= 31) {
+            for (int i = 0; i < items; i++) itemMaskId[i] = i + 1;
+            for (int i = 0; i < models.size(); i++) {
+                int object = models.get(i).key >>> 8;
+                if (object > 0 && object < objects) maskIdByObject[object] = objectIndex[object] + 1;
+            }
+            return;
+        }
+
+        if (objectBoxes.length < count) {
+            objectBoxes = new Box[count * 2];
+            idOfIndex = new int[count * 2];
+        }
+        Arrays.fill(objectBoxes, 0, count, null);
+        if (measuredItemBoxes.length < items) measuredItemBoxes = new Box[items * 2];
+        for (int i = 0; i < items; i++) {
+            ItemJob job = jobs.get(i);
+            resetCamBox();
+            int floats = recordItem(job);
+            for (int v = 0; v < floats; v += VERTEX_FLOATS) {
+                SilhouetteConsumer.track(itemScratch[v], itemScratch[v + 1], itemScratch[v + 2]);
+            }
+            objectBoxes[i] = measuredItemBoxes[i] = worldBox(main, job.category, 0, 0);
+        }
+        for (int i = 0; i < models.size(); i++) {
+            ModelJob job = models.get(i);
+            int object = job.key >>> 8;
+            if (object == 0 || object >= objects) continue;
+            resetCamBox();
+            if (!trackBounds(job.data, job.len)) {
+                for (int v = 0; v + VERTEX_FLOATS <= job.len; v += VERTEX_FLOATS) {
+                    SilhouetteConsumer.track(job.data[v], job.data[v + 1], job.data[v + 2]);
+                }
+            }
+            Box box = worldBox(main, job.category, 0, job.priority);
+            if (box == null) continue;
+            int at = objectIndex[object];
+            objectBoxes[at] = objectBoxes[at] == null ? box : unionBox(objectBoxes[at], box);
+        }
+        boxesMeasured = true;
+
+        for (int i = 0; i < count; i++) {
+            Box mine = objectBoxes[i];
+            int taken = 0;
+            if (mine != null) {
+                for (int k = 0; k < i; k++) {
+                    Box other = objectBoxes[k];
+                    if (other != null && touches(mine, other)) taken |= 1 << idOfIndex[k];
+                }
+            }
+            int free = ~taken & 0xFFFFFFFE; // ids 1..31
+            // Only an object touching 31 others finds none free; it gets one in turn.
+            idOfIndex[i] = free != 0 ? Integer.numberOfTrailingZeros(free) : i % 31 + 1;
+        }
+        for (int i = 0; i < items; i++) itemMaskId[i] = idOfIndex[i];
+        for (int i = 0; i < models.size(); i++) {
+            int object = models.get(i).key >>> 8;
+            if (object > 0 && object < objects) maskIdByObject[object] = idOfIndex[objectIndex[object]];
+        }
+    }
+
+    // Boxes of one outline id, linked through nextInId from the head in ID_HEAD. Ids are 1..31.
+    private static final int[] ID_HEAD = new int[32];
+    private static int[] nextInId = new int[64];
+    private static final List<Box> GROUPED = new ArrayList<>();
+
+    /** Groups boxes by outline id in-place: same-id boxes that touch union into one (union geometry, MAX scale =
+     *  nearest thickness, MIN dist = nearest so it draws on top); distinct ids stay separate so the per-id
+     *  far→near passes can layer them.
+     *
+     *  <p>Same-id boxes that do not touch stay separate too, each a pass of its own. The parts of one figure
+     *  (body, layers, armor) overlap, so they still merge. Past 31 glowing objects two that are far apart can
+     *  share an id (assignMaskIds never gives one to two that touch), and merging those gave one scissor rect
+     *  spanning both with the composite kernel run over everything in between: 24 mobs and 48 items drew 31 passes
+     *  whose boxes each covered two or three objects, where 1.20.1 draws 72 of one object each. */
+    private static void groupById(List<Box> boxes) {
+        int count = boxes.size();
+        if (count < 2) return;
+        if (nextInId.length < count) nextInId = new int[count * 2];
+        Arrays.fill(ID_HEAD, -1);
+        for (int i = count - 1; i >= 0; i--) {
+            int id = boxes.get(i).id & 31;
+            nextInId[i] = ID_HEAD[id];
+            ID_HEAD[id] = i;
+        }
+        List<Box> out = GROUPED;
+        out.clear();
+        for (int id = 0; id < ID_HEAD.length; id++) {
+            int first = out.size();
+            for (int i = ID_HEAD[id]; i >= 0; i = nextInId[i]) {
+                Box box = boxes.get(i);
+                // Fold in every group this box touches. A union can reach a group the box alone did not, so
+                // go round again until none is left.
+                for (int g = first; g < out.size(); ) {
+                    if (touches(out.get(g), box)) {
+                        box = unionBox(out.get(g), box);
+                        out.remove(g);
+                        g = first;
+                    } else {
+                        g++;
+                    }
+                }
+                out.add(box);
+            }
+        }
+        boxes.clear();
+        boxes.addAll(out);
+        out.clear();
+    }
+
+    private static boolean touches(Box a, Box b) {
+        return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+    }
 
     private static Box unionBox(Box a, Box b) {
         int x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y);
@@ -2109,9 +2285,9 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     }
 
     // Wraps the mask buffer and forces every vertex colour to (glow rgb, key) so the silhouette shader
-    // receives the glow colour in rgb and the per-object key (1..127) in alpha. Position / uv / overlay /
+    // receives the glow colour in rgb and the key's low byte (category and id) in alpha. Position / uv / overlay /
     // light / normal pass through unchanged (the shader uses only Position, UV0 and the forced Color).
-
+    //
     // One instance, re-aimed per silhouette: the drains run on the render thread one at a time.
     private static final SilhouetteConsumer SILHOUETTE = new SilhouetteConsumer();
 
