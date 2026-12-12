@@ -131,7 +131,7 @@ public class ItemStackRenderStateMixin implements CgGlintHolder {
         // and a glint drawn there (a compat hook forcing the foil on, the special-model glint nodes) would sit
         // frozen under the overlay.
         GlintCarrier.pushSubmit(this.customglint$guiGlintOverlay ? null : this.customglint$glint,
-                this.customglint$trimGlint,
+                this.customglint$trimGlint, this.customglint$trimSprite,
                 this.customglint$glowing, this.customglint$glowColors,
                 new Object(), this.customglint$glowSpeed, this.customglint$glowInterp);
     }

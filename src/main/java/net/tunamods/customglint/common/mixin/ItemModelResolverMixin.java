@@ -40,8 +40,7 @@ public class ItemModelResolverMixin {
         holder.customglint$setGlint(glint);
         CustomGlint.Data trimGlint = CustomGlint.readTrim(item);
         holder.customglint$setTrimGlint(trimGlint);
-        holder.customglint$setTrimSprite(trimGlint != null && displayContext == ItemDisplayContext.GUI
-                ? cg_trimSprite(output) : null);
+        holder.customglint$setTrimSprite(trimGlint != null ? cg_trimSprite(output) : null);
         // Glow rides the carrier independently of the glint: a Glow-Trimmed item with no glint still
         // outlines. The deferred item draw reads these back off the ItemSubmit node to queue the ring.
         holder.customglint$setGlowing(glowing);

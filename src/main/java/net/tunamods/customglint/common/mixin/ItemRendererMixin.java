@@ -110,16 +110,20 @@ public class ItemRendererMixin {
         CustomGlint.Data glint = holder.customglint$getGlint();
         // A trimmed armor piece as an item: its trim's own glint goes on the trim's quads alone, and the piece's
         // glint stays off them (CustomGlintRenderer.forItemTrimGlint). Without a trim glint nothing changes.
+        // The trim is a layer of its own in the item model, so the piece and its trim come as two nodes on one
+        // plane: the sprite rides both (ItemModelResolverMixin), and only the trim's node has quads of it.
         CustomGlint.Data trimGlint = isGui ? null : holder.customglint$getTrimGlint();
-        TextureAtlasSprite trim = trimGlint == null ? null : CustomGlintRenderer.itemTrimSprite(submit.quads());
+        TextureAtlasSprite trim = trimGlint == null ? null : holder.customglint$getTrimSprite();
+        boolean ownsTrim = trim != null && CustomGlintRenderer.itemTrimSprite(submit.quads()) != null;
         cg_trim = trim;
+        cg_ownsTrim = ownsTrim;
         cg_quads = submit.quads();
         cg_quadIndex = 0;
         cg_fanSprite = null;
         if (!isGui && CustomGlintRenderer.isShaderPackActive()) {
             if (glint != null) cg_queueOverlay(submit.quads(), submit, glint, heldFp, trim);
             // The overlay cuts each quad to its own sprite's texels, so the trim's quads are all it takes.
-            if (trim != null) cg_queueOverlay(cg_trimQuads(submit.quads()), submit, trimGlint, heldFp, null);
+            if (ownsTrim) cg_queueOverlay(cg_trimQuads(submit.quads()), submit, trimGlint, heldFp, null);
         }
     }
 
@@ -144,15 +148,17 @@ public class ItemRendererMixin {
         TextureAtlasSprite trim = cg_trim;
         cg_trim = null;
         cg_quads = null;
-        if (trim != null && !CustomGlintRenderer.isShaderPackActive()) {
+        if (trim != null && cg_ownsTrim && !CustomGlintRenderer.isShaderPackActive()) {
             CustomGlint.Data trimGlint = ((CgGlintHolder) (Object) submit).customglint$getTrimGlint();
             if (trimGlint != null) cg_drawTrimGlint(bufferSource, trimGlint, submit, trim);
         }
     }
 
-    // This item's armor trim sprite, null unless it has a trim glint to draw; its quads; and how many of them the
-    // foil hook has been asked about (vanilla asks once per quad, in order). Render thread only, as cg_itemFan is.
+    // This item's armor trim sprite, null unless it has a trim glint to draw; whether this node holds the trim's
+    // quads; the node's quads; and how many of them the foil hook has been asked about (vanilla asks once per
+    // quad, in order). Render thread only, as cg_itemFan is.
     @Unique @Nullable private static TextureAtlasSprite cg_trim;
+    @Unique private static boolean cg_ownsTrim;
     @Unique @Nullable private static List<BakedQuad> cg_quads;
     @Unique private static int cg_quadIndex;
     // The sprite cg_fan was last built for, on an item whose glint stays off its trim.
