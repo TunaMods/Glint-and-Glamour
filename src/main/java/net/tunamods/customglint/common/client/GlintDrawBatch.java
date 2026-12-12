@@ -238,6 +238,7 @@ public final class GlintDrawBatch {
                 LibCString.nmemcpy(to + (long) v * VERTEX_SIZE, address + (long) v * stride, VERTEX_SIZE);
             }
         }
+        CustomGlintRenderer.applyGlowIdRemap(type, vertices, vertexBytes, vertexCount);
         vertexBytes += bytes;
         count++;
         mesh.close();

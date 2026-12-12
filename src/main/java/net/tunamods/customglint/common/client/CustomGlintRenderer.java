@@ -8,10 +8,13 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuSampler;
 import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import com.mojang.logging.LogUtils;
 import net.minecraft.util.ARGB;
@@ -44,6 +47,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -300,6 +304,8 @@ public final class CustomGlintRenderer {
             } catch (UnsupportedOperationException ignored) {}
         }
         freeBuilder(GLOW_BODY_FIXED.remove(rt));
+        BODY_MASK_RUNS.remove(rt);
+        DRAIN_MASK_RUNS.remove(rt);
         releasePalette(rt);
     }
 
@@ -378,6 +384,9 @@ public final class CustomGlintRenderer {
         // and drop them so the next frame rebuilds against the new RenderTypes.
         for (ByteBufferBuilder b : GLOW_BODY_FIXED.values()) freeBuilder(b);
         GLOW_BODY_FIXED.clear();
+        BODY_MASK_RUNS.clear();
+        DRAIN_MASK_RUNS.clear();
+        BODY_RUNS_IN_USE.clear();
         // The shared fallback builder lives inside glowBodyBuffer, not in GLOW_BODY_FIXED, so the loop
         // above never closed it, close it here so it doesn't leak one native allocation per reload.
         if (glowBodySpare != null) {
@@ -459,13 +468,75 @@ public final class CustomGlintRenderer {
             RenderType maskRT, int packedLight, int color, int glowKey) {
         if (model == null || maskRT == null) return;
         MultiBufferSource.BufferSource bs = Minecraft.getInstance().renderBuffers().bufferSource();
-        VertexConsumer c = maskConsumer(bs.getBuffer(maskRT), color, glowKey, glowMaskBox);
+        VertexConsumer c = maskConsumer(bs.getBuffer(maskRT), color, glowKey, glowMaskBox, drainRuns(maskRT));
         model.renderToBuffer(pose, c, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
     }
 
-    private static VertexConsumer maskConsumer(VertexConsumer maskBuffer, int color, int glowKey, float[] box) {
+    private static VertexConsumer maskConsumer(VertexConsumer maskBuffer, int color, int glowKey, float[] box,
+                                               MaskRuns runs) {
+        runs.start(maskBuffer instanceof BufferBuilder builder ? builder.vertices : -1, glowKey >>> 8);
         return new AABBTrackingConsumer(new FullColorOverrideConsumer(
-                maskBuffer, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, glowKey), box);
+                maskBuffer, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, glowKey & 0x7F), box);
+    }
+
+    // Which object wrote which stretch of a mask builder's vertices: the builder's vertex count as each writer is
+    // made, in order. A drain that moves an object to another id (EntityGlintRender.assignMaskIds) rewrites those
+    // vertices in the mesh by this. One per mask RenderType per source: bodies are written in phase into
+    // glowBodyBuffer, the rest in the drain.
+    private static final class MaskRuns {
+        int[] starts = new int[16], objects = new int[16];
+        int count;
+        // A start that is not a BufferBuilder's, or one below the start before it (the builder was drawn in between).
+        boolean broken;
+
+        void start(int vertex, int object) {
+            if (vertex < 0 || count > 0 && vertex < starts[count - 1]) broken = true;
+            if (count == starts.length) {
+                starts = Arrays.copyOf(starts, count * 2);
+                objects = Arrays.copyOf(objects, count * 2);
+            }
+            starts[count] = vertex;
+            objects[count++] = object;
+        }
+
+        void reset() {
+            count = 0;
+            broken = false;
+        }
+    }
+
+    private static final Map<RenderType, MaskRuns> BODY_MASK_RUNS = new IdentityHashMap<>();
+    private static final Map<RenderType, MaskRuns> DRAIN_MASK_RUNS = new IdentityHashMap<>();
+    private static final List<MaskRuns> BODY_RUNS_IN_USE = new ArrayList<>();
+
+    private static MaskRuns drainRuns(RenderType maskRT) {
+        return DRAIN_MASK_RUNS.computeIfAbsent(maskRT, k -> new MaskRuns());
+    }
+
+    // ids[object] is the id that object's vertices take in place of the one they were written with, 0 to keep
+    // it. Null ends the remap. Set around a group's mask flush.
+    @Nullable private static int[] glowIdRemap;
+    private static boolean flushingBodyGlow;
+
+    public static void remapGlowIds(@Nullable int[] ids) { glowIdRemap = ids; }
+
+    // For each mesh GlintDrawBatch takes: vertices holds its ENTITY copy from byte from.
+    static void applyGlowIdRemap(RenderType type, ByteBuffer vertices, int from, int vertexCount) {
+        int[] ids = glowIdRemap;
+        if (ids == null) return;
+        MaskRuns runs = (flushingBodyGlow ? BODY_MASK_RUNS : DRAIN_MASK_RUNS).get(type);
+        if (runs == null || runs.broken || runs.count == 0 || runs.starts[runs.count - 1] > vertexCount) return;
+        int stride = DefaultVertexFormat.ENTITY.getVertexSize();
+        // Vertex colors are the bytes R, G, B, A in memory order.
+        int alpha = from + DefaultVertexFormat.ENTITY.getOffset(VertexFormatElement.COLOR) + 3;
+        for (int i = 0; i < runs.count; i++) {
+            int object = runs.objects[i];
+            int id = object < ids.length ? ids[object] : 0;
+            if (id == 0) continue;
+            int at = alpha + runs.starts[i] * stride;
+            int end = alpha + (i + 1 < runs.count ? runs.starts[i + 1] : vertexCount) * stride;
+            for (; at < end; at += stride) vertices.put(at, (byte) (vertices.get(at) & 0x60 | id));
+        }
     }
 
     // In-phase entity-body glow capture (option A, vanilla-parity)
@@ -489,9 +560,12 @@ public final class CustomGlintRenderer {
     // One camera-relative silhouette AABB per body and per layer, filled while the model draws. The drain
     // scissors the composite passes to them.
     private static final List<float[]> bgTightBoxes = new ArrayList<>();
+    // The object number of each box in bgTightBoxes.
+    private static int[] bgBoxObjects = new int[64];
     // Per-frame per-object mask key stamped into the vertex-colour alpha so the id-aware composite
     // (post/glow_outline_id) keeps each silhouette's outline separate AND picks a per-category thickness.
     // key = (category << 5) | id : top 2 bits = category, low 5 = a running 1..31 id. Reset in resetBodyGlow.
+    // Above those 7 bits a key carries its object's number in the drain (1, 2, ...), which never wraps.
     private static int glowIdCounter = 0;
     /** Outline category, top 2 bits of the mask key, indexes THICKNESS[] in post/glow_outline_id.
      *  CAT_ITEM = 3rd-person held + dropped; CAT_HELD_FP = first-person held. */
@@ -506,7 +580,10 @@ public final class CustomGlintRenderer {
     private static int glowIdsAllocated;
     /** Mask key = (category << 5) | id (1..127). The composite separates objects by key and reads the
      *  per-category outline thickness from the category bits. */
-    public static int nextGlowKey(int category) { return (category << 5) | nextGlowId(); }
+    public static int nextGlowKey(int category) {
+        int id = nextGlowId();
+        return (glowIdsAllocated << 8) | (category << 5) | id;
+    }
 
     /** One id per outline IDENTITY, shared by every silhouette that belongs to it, an entity's body and
      *  ALL its worn armor (identity = the entity render-state instance), or a special item's sub-models
@@ -518,8 +595,7 @@ public final class CustomGlintRenderer {
     /** Mask key for a silhouette belonging to {@code identity}: that identity's shared id (allocated on
      *  first use this frame) combined with {@code category} for per-category thickness. */
     public static int glowKeyFor(Object identity, int category) {
-        int id = GLOW_ID_BY_IDENTITY.computeIfAbsent(identity, k -> nextGlowId());
-        return (category << 5) | id;
+        return GLOW_ID_BY_IDENTITY.computeIfAbsent(identity, k -> nextGlowKey(0)) | (category << 5);
     }
 
     /**
@@ -589,7 +665,13 @@ public final class CustomGlintRenderer {
         } finally {
             IrisCompat.skipVertexExtension(wasSkipping);
         }
-        VertexConsumer mask = maskConsumer(maskBuffer, color, glowKeyFor(entityState, CAT_ENTITY), tight);
+        int glowKey = glowKeyFor(entityState, CAT_ENTITY);
+        MaskRuns runs = BODY_MASK_RUNS.get(rt);
+        if (runs == null) BODY_MASK_RUNS.put(rt, runs = new MaskRuns());
+        if (runs.count == 0) BODY_RUNS_IN_USE.add(runs);
+        VertexConsumer mask = maskConsumer(maskBuffer, color, glowKey, tight, runs);
+        if (bgTightBoxes.size() == bgBoxObjects.length) bgBoxObjects = Arrays.copyOf(bgBoxObjects, bgBoxObjects.length * 2);
+        bgBoxObjects[bgTightBoxes.size()] = glowKey >>> 8;
         bgTightBoxes.add(tight);
         // A layer fanning before its body (rare) still needs the entity group to be processed.
         bodyGlowPresent = true;
@@ -601,13 +683,30 @@ public final class CustomGlintRenderer {
     // Live list, valid only during the drain. A model that never drew leaves its empty sentinel (min > max).
     public static List<float[]> bodyGlowBoxes() { return bgTightBoxes; }
 
+    public static int bodyGlowObject(int box) { return bgBoxObjects[box]; }
+
     /** Draws all captured body silhouettes into the current output override (the mask target). The
      *  endBatch consumes + resets the builders, so next frame starts clean. */
     public static void flushBodyGlow() {
-        if (glowBodyBuffer != null) glowBodyBuffer.endBatch();
+        if (glowBodyBuffer == null) return;
+        flushingBodyGlow = true;
+        try {
+            glowBodyBuffer.endBatch();
+        } finally {
+            flushingBodyGlow = false;
+        }
     }
 
-    public static void resetBodyGlow() { bodyGlowPresent = false; bodyGlowCount = 0; bgTightBoxes.clear(); glowIdCounter = 0; glowIdsAllocated = 0; GLOW_ID_BY_IDENTITY.clear(); }
+    public static void resetBodyGlow() {
+        bodyGlowPresent = false;
+        bodyGlowCount = 0;
+        bgTightBoxes.clear();
+        glowIdCounter = 0;
+        glowIdsAllocated = 0;
+        GLOW_ID_BY_IDENTITY.clear();
+        for (MaskRuns runs : BODY_RUNS_IN_USE) runs.reset();
+        BODY_RUNS_IN_USE.clear();
+    }
 
     // Silhouette AABB of the job being accumulated. The drain resets it before each job and reads it after,
     // so every armor piece and item gets its own scissor box.
@@ -649,7 +748,7 @@ public final class CustomGlintRenderer {
             RenderType maskRT, int packedLight, int color, int glowKey) {
         if (part == null || maskRT == null) return;
         MultiBufferSource.BufferSource bs = Minecraft.getInstance().renderBuffers().bufferSource();
-        VertexConsumer c = maskConsumer(bs.getBuffer(maskRT), color, glowKey, glowMaskBox);
+        VertexConsumer c = maskConsumer(bs.getBuffer(maskRT), color, glowKey, glowMaskBox, drainRuns(maskRT));
         part.render(pose, c, packedLight, OverlayTexture.NO_OVERLAY);
     }
 
@@ -665,9 +764,9 @@ public final class CustomGlintRenderer {
      *  space the entity bodies drew in, so the silhouette lands at the right screen position. Each distinct
      *  atlas used is added to {@code texturesOut} so the drain flushes its buffer once. Runs inside the
      *  AfterWeather drain, sharing the mask + composite with entity outlines (one unioned ring). */
-    public static void accumulateItemGlowMask(PoseStack.Pose pose, List<BakedQuad> quads, int packedLight,
+    public static int accumulateItemGlowMask(PoseStack.Pose pose, List<BakedQuad> quads, int packedLight,
             int color, Set<Identifier> texturesOut, int category) {
-        if (quads == null || quads.isEmpty()) return;
+        if (quads == null || quads.isEmpty()) return 0;
         MultiBufferSource.BufferSource bs = Minecraft.getInstance().renderBuffers().bufferSource();
         QuadInstance qi = new QuadInstance();
         qi.setLightCoords(packedLight);
@@ -684,18 +783,25 @@ public final class CustomGlintRenderer {
             Identifier tex = quad.materialInfo().sprite().atlasLocation();
             VertexConsumer c = byAtlas.get(tex);
             if (c == null) {
-                c = maskConsumer(bs.getBuffer(glowMaskRT(tex)), color, gid, glowMaskBox);
+                RenderType maskRT = glowMaskRT(tex);
+                c = maskConsumer(bs.getBuffer(maskRT), color, gid, glowMaskBox, drainRuns(maskRT));
                 byAtlas.put(tex, c);
                 texturesOut.add(tex);
             }
             c.putBakedQuad(pose, quad, qi);
         }
+        return gid;
     }
 
     /** Draws one accumulated glow RT (all mobs that shared its texture) to the current output override. */
     public static void flushGlowRT(RenderType rt) {
         if (rt == null) return;
-        Minecraft.getInstance().renderBuffers().bufferSource().endBatch(rt);
+        try {
+            Minecraft.getInstance().renderBuffers().bufferSource().endBatch(rt);
+        } finally {
+            MaskRuns runs = DRAIN_MASK_RUNS.get(rt);
+            if (runs != null) runs.reset();
+        }
     }
 
     /** Re-points the scene-depth holder at the live main-target depth view (registering it with
