@@ -25,9 +25,9 @@ layout(std140) uniform Globals {
 };
 
 uniform sampler2D Sampler0;   // cached item slot, the silhouette mask
-#ifdef OFF_TRIM
+#ifdef TRIM_MASK
 uniform sampler2D Sampler2;   // the atlas the icon's armor trim sprite is on
-flat in vec3 vTrim;
+flat in vec4 vTrim;           // the sprite's x, y and width there in texels, then 1 for the trim's own glint
 #endif
 uniform sampler2D Sampler1;   // grayscale glint design: single design (REPEAT), or the shared atlas (CLAMP)
 
@@ -84,21 +84,16 @@ void main() {
     // Item-local (0..1 over the 16px icon, v measured downward) from the atlas slot coord. s is the slot
     // UV size, derived EXACTLY from guiScale (the slot is always 16*guiScale atlas texels). Same scheme
     // as gui_item_outline, no fwidth/drift.
-#ifdef TRIM_ICON
-    // Sampler0 is the atlas the icon's armor trim sprite is on and texCoord0 runs over that sprite, so the
-    // alpha test below keeps the trim's texels alone. vGuiScale carries the sprite's width in 16ths. The
-    // coordinate is in sprite widths from the atlas corner: the sprite's place there only shifts the pattern.
-    vec2 itemLocal = texCoord0 * vec2(textureSize(Sampler0, 0)) / (16.0 * vGuiScale);
-#else
     float s = 16.0 * vGuiScale / float(textureSize(Sampler0, 0).x);
     float vv = 1.0 - texCoord0.y;
     vec2 origin = vec2(floor(texCoord0.x / s), floor(vv / s)) * s;
     vec2 itemLocal = vec2((texCoord0.x - origin.x) / s, (vv - origin.y) / s);
-#endif
-#ifdef OFF_TRIM
-    // The piece's own glint stays off its armor trim: the trim sprite's texel under this pixel.
-    vec2 trimTexel = (vTrim.xy + itemLocal * vTrim.z) * 16.0;
-    if (texture(Sampler2, trimTexel / vec2(textureSize(Sampler2, 0))).a >= 0.1) {
+#ifdef TRIM_MASK
+    // The trim sprite's texel under this pixel (vanilla's cutout is 0.1): the trim's own glint keeps to the
+    // trim, the piece's stays off it.
+    vec2 trimTexel = vTrim.xy + itemLocal * vTrim.z;
+    bool onTrim = texture(Sampler2, trimTexel / vec2(textureSize(Sampler2, 0))).a >= 0.1;
+    if (onTrim != (vTrim.w > 0.5)) {
         discard;
     }
 #endif

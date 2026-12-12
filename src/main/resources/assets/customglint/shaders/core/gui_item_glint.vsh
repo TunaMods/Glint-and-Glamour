@@ -26,11 +26,13 @@ in vec2 UV0;
 in ivec2 UV1;
 in ivec2 UV2;
 in vec4 Color;
-#ifdef OFF_TRIM
-// Where the icon's armor trim sprite sits on its atlas: x and y in 16-texel steps and its width in 16ths, each
-// as a normal byte offset by 127.
+#ifdef TRIM_MASK
+// Where the icon's armor trim sprite sits on its atlas, in texels (GuiItemGlintRenderState.setTrimPlace): the line
+// width is x plus 16384 times the sprite's width, and the normal's bytes, offset by 127, are y in base 255 and
+// then 1 for the trim's own glint or 0 for the piece's.
 in vec3 Normal;
-flat out vec3 vTrim;
+in float LineWidth;
+flat out vec4 vTrim;   // x, y, width, and that 1 or 0
 #endif
 
 out vec2 texCoord0;
@@ -45,8 +47,11 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
 
     texCoord0 = UV0;
-#ifdef OFF_TRIM
-    vTrim = floor(Normal * 127.0 + 127.5);
+#ifdef TRIM_MASK
+    vec3 trimBytes = floor(Normal * 127.0 + 127.5);
+    float trimXW = floor(LineWidth + 0.5);
+    float trimWidth = floor(trimXW / 16384.0);
+    vTrim = vec4(trimXW - trimWidth * 16384.0, trimBytes.x + trimBytes.y * 255.0, trimWidth, trimBytes.z);
 #endif
     vertexColor = Color;
     // UV1 = the 2D scroll vector (design-UV, wrapped to 0..1, direction + speed already resolved CPU-side

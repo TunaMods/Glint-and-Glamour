@@ -36,9 +36,7 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
     private @Nullable ScreenRectangle scissorArea;
     private @Nullable ScreenRectangle bounds;
     private RenderPipeline pipeline;
-    // For an OFF_TRIM pipeline, where the icon's trim sprite sits on its atlas: x, y in 16-texel steps and its width
-    // in 16ths, a byte each (0 to 254). -1 otherwise.
-    private int trimPlace;
+    private int trimXW, trimYMode;        // see trimXW, -1 off a TRIM pipeline
 
     private GuiItemGlintRenderState() {}
 
@@ -52,7 +50,7 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
             int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,
             int color, int scrollXPacked, int scrollYPacked, int psPacked, int modeAspect,
             @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds, RenderPipeline pipeline,
-            int trimPlace) {
+            int trimXW, int trimYMode) {
         int frame = CustomGlintRenderer.glintFrame();
         if (frame != poolFrame) {
             poolFrame = frame;
@@ -76,7 +74,8 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
         s.scissorArea = scissorArea;
         s.bounds = bounds;
         s.pipeline = pipeline;
-        s.trimPlace = trimPlace;
+        s.trimXW = trimXW;
+        s.trimYMode = trimYMode;
         return s;
     }
 
@@ -94,14 +93,31 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
           .setUv1(this.scrollXPacked, this.scrollYPacked)
           .setUv2(this.psPacked, this.modeAspect)
           .setColor(this.color);
-        if (this.trimPlace >= 0) setTrimNormal(vc, this.trimPlace);
+        if (this.trimXW >= 0) setTrimPlace(vc, this.trimXW, this.trimYMode);
+    }
+
+    // Where an icon's armor trim sprite sits on its atlas, in texels, for the TRIM pipelines. The sprite is square.
+    // A float holds 24 bits whole and a normal three bytes of 0 to 254, so the place is split over the two.
+    private static final int TRIM_PLACE_BITS = 14, TRIM_WIDTH_BITS = 10;
+    private static final int TRIM_MAX_PLACE = (1 << TRIM_PLACE_BITS) - 1, TRIM_MAX_WIDTH = (1 << TRIM_WIDTH_BITS) - 1;
+    // The trim's own glint, on its texels alone. Without it a glyph is the piece's glint, kept off them.
+    public static final int TRIM_ONLY = 1 << 16;
+
+    // x and the width, for the line width. -1 when the sprite can't be placed this way.
+    public static int trimXW(int x, int y, int width, int height) {
+        if (width != height || width < 1 || width > TRIM_MAX_WIDTH || x < 0 || y < 0 || x > TRIM_MAX_PLACE
+                || y > TRIM_MAX_PLACE) return -1;
+        return x | width << TRIM_PLACE_BITS;
+    }
+
+    // yMode is y, with TRIM_ONLY or without, for the normal: y as two bytes, the mode as the third.
+    public static void setTrimPlace(VertexConsumer vc, int xw, int yMode) {
+        int y = yMode & 0xFFFF;
+        vc.setNormal(normalByte(y % 255), normalByte(y / 255), normalByte(yMode >> 16)).setLineWidth((float) xw);
     }
 
     // A normal component is a signed byte of -127 to 127, written by truncating value * 127: the half step keeps
     // that from landing one short.
-    public static void setTrimNormal(VertexConsumer vc, int trimPlace) {
-        vc.setNormal(normalByte(trimPlace & 0xFF), normalByte((trimPlace >> 8) & 0xFF), normalByte((trimPlace >> 16) & 0xFF));
-    }
 
     private static float normalByte(int value) {
         int k = value - 127;

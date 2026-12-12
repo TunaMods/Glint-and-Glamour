@@ -30,13 +30,13 @@ public final class GuiItemChromaticRenderState implements GuiElementRenderState 
     private final @Nullable ScreenRectangle scissorArea;
     private final @Nullable ScreenRectangle bounds;
     private final RenderPipeline pipeline;
-    private final int trimPlace;                // see GuiItemGlintRenderState.trimPlace
+    private final int trimXW, trimYMode;        // see GuiItemGlintRenderState.trimXW, -1 off a TRIM pipeline
 
     public GuiItemChromaticRenderState(TextureSetup textureSetup, Matrix3x2f pose,
             int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,
             int seedPacked, int colorCount, int psPacked, int guiScale,
             @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds, RenderPipeline pipeline,
-            int trimPlace) {
+            int trimXW, int trimYMode) {
         this.textureSetup = textureSetup;
         this.pose = pose;
         this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1;
@@ -48,7 +48,8 @@ public final class GuiItemChromaticRenderState implements GuiElementRenderState 
         this.scissorArea = scissorArea;
         this.bounds = bounds;
         this.pipeline = pipeline;
-        this.trimPlace = trimPlace;
+        this.trimXW = trimXW;
+        this.trimYMode = trimYMode;
     }
 
     @Override
@@ -65,7 +66,7 @@ public final class GuiItemChromaticRenderState implements GuiElementRenderState 
           .setUv1(this.seedPacked, this.colorCount)
           .setUv2(this.psPacked, this.guiScale)
           .setColor(0xFFFFFFFF);
-        if (this.trimPlace >= 0) GuiItemGlintRenderState.setTrimNormal(vc, this.trimPlace);
+        if (this.trimXW >= 0) GuiItemGlintRenderState.setTrimPlace(vc, this.trimXW, this.trimYMode);
     }
 
     @Override

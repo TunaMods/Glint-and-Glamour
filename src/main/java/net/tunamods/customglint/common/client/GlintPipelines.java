@@ -122,21 +122,11 @@ public final class GlintPipelines {
             .withColorTargetState(new ColorTargetState(BlendFunction.GLINT))
             .build();
 
-    // The two GUI overlays masked to an armor trim. Sampler0 is the atlas the icon's trim sprite is on, in place
-    // of the cached slot, and UV0 runs over that sprite (TRIM_ICON in both fragment shaders).
-    public static final RenderPipeline GUI_ITEM_GLINT_TRIM = trimIcon(GUI_ITEM_GLINT);
-    public static final RenderPipeline GUI_ITEM_CHROMATIC_TRIM = trimIcon(GUI_ITEM_CHROMATIC);
-
-    private static RenderPipeline trimIcon(RenderPipeline base) {
-        return base.toBuilder()
-                .withLocation(base.getLocation().withSuffix("_trim"))
-                .withShaderDefine("TRIM_ICON")
-                .build();
-    }
-
-    // And the two kept off an armor trim, for the piece's own glint on an icon whose trim has one: Sampler2 is the
-    // trim sprite's atlas, and the sprite's place on it rides the normal (see GuiItemGlintRenderState.trimNormal).
-    public static final VertexFormat GUI_GLINT_OFF_TRIM_FORMAT = VertexFormat.builder()
+    // The two GUI overlays on an icon whose armor trim has a glint, for both of its glints: the trim's, on the trim's
+    // texels alone, and the piece's own, kept off them. Sampler2 is the trim sprite's atlas. Where the sprite sits
+    // on it, and which of the two glints a glyph is, ride a normal and a line width added to the vertex format
+    // (GuiItemGlintRenderState.setTrimPlace), so every glyph of every such icon shares one pipeline and batches.
+    public static final VertexFormat GUI_GLINT_TRIM_FORMAT = VertexFormat.builder()
             .add("Position", VertexFormatElement.POSITION)
             .add("UV0", VertexFormatElement.UV0)
             .add("UV1", VertexFormatElement.UV1)
@@ -144,15 +134,16 @@ public final class GlintPipelines {
             .add("Color", VertexFormatElement.COLOR)
             .add("Normal", VertexFormatElement.NORMAL)
             .padding(1)
+            .add("LineWidth", VertexFormatElement.LINE_WIDTH)
             .build();
-    public static final RenderPipeline GUI_ITEM_GLINT_OFF_TRIM = offTrim(GUI_ITEM_GLINT);
-    public static final RenderPipeline GUI_ITEM_CHROMATIC_OFF_TRIM = offTrim(GUI_ITEM_CHROMATIC);
+    public static final RenderPipeline GUI_ITEM_GLINT_TRIM = trimMasked(GUI_ITEM_GLINT);
+    public static final RenderPipeline GUI_ITEM_CHROMATIC_TRIM = trimMasked(GUI_ITEM_CHROMATIC);
 
-    private static RenderPipeline offTrim(RenderPipeline base) {
+    private static RenderPipeline trimMasked(RenderPipeline base) {
         return base.toBuilder()
-                .withLocation(base.getLocation().withSuffix("_off_trim"))
-                .withShaderDefine("OFF_TRIM")
-                .withVertexFormat(GUI_GLINT_OFF_TRIM_FORMAT, VertexFormat.Mode.QUADS)
+                .withLocation(base.getLocation().withSuffix("_trim"))
+                .withShaderDefine("TRIM_MASK")
+                .withVertexFormat(GUI_GLINT_TRIM_FORMAT, VertexFormat.Mode.QUADS)
                 .withSampler("Sampler2")
                 .build();
     }
