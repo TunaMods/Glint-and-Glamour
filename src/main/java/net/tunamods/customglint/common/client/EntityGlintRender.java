@@ -905,7 +905,7 @@ public final class EntityGlintRender {
     public static void drainBodyOutlines(boolean allowScissor) {
         guarded("drainBodyOutlines", allowScissor ? Stat.GLOW_DRAIN_WORLD : Stat.GLOW_DRAIN_FP,
                 allowScissor ? Stat.GPU_GLOW_DRAIN_WORLD : Stat.GPU_GLOW_DRAIN_FP,
-                () -> drainBodyOutlinesUnguarded(allowScissor, null, null));
+                () -> drainBodyOutlinesUnguarded(allowScissor, null, null, null));
     }
 
     /**
@@ -915,13 +915,13 @@ public final class EntityGlintRender {
      * sat in the queues until the next frame cleared them. The rings go onto the picture's own texture, tested
      * against its own depth, and the picture's output override is put back for the batch vanilla ends after it.
      */
-    public static void drainGuiFigureOutlines() {
+    public static void drainGuiFigureOutlines(Matrix4f projection) {
         GpuTextureView color = RenderSystem.outputColorTextureOverride;
         GpuTextureView depth = RenderSystem.outputDepthTextureOverride;
         if (color == null || depth == null) return;
         try {
             guarded("drainGuiFigureOutlines", Stat.GLOW_DRAIN_GUI, Stat.GPU_GLOW_DRAIN_GUI,
-                    () -> drainBodyOutlinesUnguarded(true, color, depth));
+                    () -> drainBodyOutlinesUnguarded(true, color, depth, projection));
         } finally {
             RenderSystem.outputColorTextureOverride = color;
             RenderSystem.outputDepthTextureOverride = depth;
@@ -935,8 +935,10 @@ public final class EntityGlintRender {
     }
 
     // guiColor and guiDepth: the picture a GUI figure is drawn into, null for the level and hand drains.
+    // guiProjection: the picture's own projection, for its pass rects.
     private static void drainBodyOutlinesUnguarded(boolean allowScissor, @Nullable GpuTextureView guiColor,
-                                                   @Nullable GpuTextureView guiDepth) {
+                                                   @Nullable GpuTextureView guiDepth,
+                                                   @Nullable Matrix4f guiProjection) {
         boolean gui = guiColor != null && guiDepth != null;
         boolean hasBodyGlow = allowScissor && CustomGlintRenderer.hasBodyGlow();
         // World drain (allowScissor) composites dropped/3rd-person items + worn armor; the hand drain
@@ -1001,7 +1003,11 @@ public final class EntityGlintRender {
         // modelview. Null before the hand projection is first captured: the hand pass then runs full screen.
         Matrix4f mvp;
         if (gui) {
-            mvp = null; // one pass over the whole picture, at full ring width
+            // A pass over the whole picture ran the full kernel on all of it, twice a figure (body and armor, then
+            // the held item). Null is still that.
+            mvp = guiProjection != null
+                    ? new Matrix4f(guiProjection).mul(RenderSystem.getModelViewMatrix())
+                    : null;
         } else if (allowScissor) {
             Camera camera = mc.gameRenderer.getMainCamera();
             mvp = levelProjection != null
