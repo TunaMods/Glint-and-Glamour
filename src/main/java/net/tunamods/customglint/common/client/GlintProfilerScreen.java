@@ -438,12 +438,16 @@ public final class GlintProfilerScreen extends Screen {
         if (trims == Trims.TRIM_GLINT) CustomGlint.writeTrim(armor, layers(seed + 11, 2, 3, false));
     }
 
+    private static ItemStack armorPiece(ClientLevel level, int seed, Variant variant, Trims trims) {
+        ItemStack piece = variant.item(ARMOR[Math.floorMod(seed, ARMOR.length)], seed);
+        trim(piece, level, seed, trims);
+        return piece;
+    }
+
     private static Zombie zombie(ClientLevel level, int i, Variant variant, Trims trims) {
         Zombie z = new Zombie(EntityType.ZOMBIE, level);
         for (int s = 0; s < ARMOR.length; s++) {
-            ItemStack piece = variant.item(ARMOR[s], i * 4 + s);
-            trim(piece, level, i * 4 + s, trims);
-            z.setItemSlot(ARMOR_SLOTS[s], piece);
+            z.setItemSlot(ARMOR_SLOTS[s], armorPiece(level, i * 4 + s, variant, trims));
         }
         z.setItemSlot(EquipmentSlot.MAINHAND, variant.item(Items.DIAMOND_SWORD, i));
         variant.dressBody(z, i);
@@ -480,14 +484,43 @@ public final class GlintProfilerScreen extends Screen {
                 made.add(z);
             }
             for (int i = 0; i < WORLD_DROPS; i++) {
-                Vec3 p = frame.at(2.5 + (i / 8) * 0.6, (i % 8 - 3.5) * 0.5, 0.6);
-                ItemEntity drop = new ItemEntity(level, p.x, p.y, p.z, variant.item(FLAT_ITEMS[i % FLAT_ITEMS.length], i));
-                put(drop, p, 0.0f);
-                made.add(drop);
+                made.add(drop(level, frame, i, variant.item(FLAT_ITEMS[i % FLAT_ITEMS.length], i)));
             }
             return made;
         };
         return new World("world", name, baseline, note, spawn, spawned -> {}, spawned -> {});
+    }
+
+    private static ItemEntity drop(ClientLevel level, Frame frame, int i, ItemStack stack) {
+        Vec3 p = frame.at(2.5 + (i / 8) * 0.6, (i % 8 - 3.5) * 0.5, 0.6);
+        ItemEntity drop = new ItemEntity(level, p.x, p.y, p.z, stack);
+        put(drop, p, 0.0f);
+        return drop;
+    }
+
+    // Trimmed armor in its item form, where the trim is a layer of the item model: as icons, as drops and in the
+    // first-person hand. The world_trims and entity_trims scenarios cover it worn.
+    private static Grid guiItemTrims(String name, @Nullable String baseline, String note, Variant variant, Trims trims) {
+        return gui(name, baseline, note, () -> {
+            ClientLevel level = Minecraft.getInstance().level;
+            List<ItemStack> out = new ArrayList<>(GRID_ITEMS);
+            for (int i = 0; i < GRID_ITEMS; i++) out.add(armorPiece(level, i, variant, trims));
+            return out;
+        });
+    }
+
+    private static Scenario worldItemTrims(String name, @Nullable String baseline, String note, Variant variant,
+                                           Trims trims) {
+        return new World("world", name, baseline, note, (level, frame) -> {
+            List<Entity> made = new ArrayList<>(WORLD_DROPS);
+            for (int i = 0; i < WORLD_DROPS; i++) made.add(drop(level, frame, i, armorPiece(level, i, variant, trims)));
+            return made;
+        }, spawned -> {}, spawned -> {});
+    }
+
+    private static Scenario handItemTrims(String name, @Nullable String baseline, String note, Variant variant,
+                                          Trims trims) {
+        return new Hand(name, baseline, note, () -> armorPiece(Minecraft.getInstance().level, 1, variant, trims));
     }
 
     private static ResourceLocation design(int i) {
@@ -566,6 +599,13 @@ public final class GlintProfilerScreen extends Screen {
         s.add(gui("gui_special_glint_glow", "gui_special_plain", "tridents and shields, glint plus glow",
                 grid(SPECIAL_ITEMS, GRID_ITEMS, (st, i) -> { CustomGlint.write(st, layers(i, 2, 2, false)); glow(st, i); })));
         for (ExtraGrid extra : EXTRA_GRIDS) s.add(gui(extra.name(), plain, extra.note(), extra.stacks()));
+        s.add(guiItemTrims("gui_item_trims_plain", null, "trimmed armor icons, no glint", Variant.PLAIN, Trims.TRIM));
+        s.add(guiItemTrims("gui_item_trims_glint", "gui_item_trims_plain", "the same with glinted armor",
+                Variant.GLINT, Trims.TRIM));
+        s.add(guiItemTrims("gui_item_trims_trim_glint", "gui_item_trims_plain",
+                "unglinted armor whose trims carry a glint", Variant.PLAIN, Trims.TRIM_GLINT));
+        s.add(guiItemTrims("gui_item_trims_both", "gui_item_trims_plain", "glinted armor whose trims carry a glint",
+                Variant.GLINT, Trims.TRIM_GLINT));
 
         s.add(guiMobs("entity_plain", null, "armored zombies, no glint", Variant.PLAIN));
         s.add(guiMobs("entity_armor_glint", "entity_plain", "2 layer glint on every armor piece and the sword", Variant.GLINT));
@@ -578,16 +618,24 @@ public final class GlintProfilerScreen extends Screen {
         s.add(world("world_glint_glow", "world_plain", "the same with glints and glow", Variant.GLINT_GLOW));
         s.add(world("world_body_glint_glow", "world_plain", "the same plus glinted, glowing bodies", Variant.BODY_GLINT_GLOW));
 
-        // Vanilla armor trims. A glinted, trimmed piece draws the trim again over its glint (the trim cover) and,
-        // for a trim glint, a third pass, each ending batches per piece.
+        // Vanilla armor trims. A piece whose trim has a glint draws the trim again over its own glint (the trim
+        // cover) and then the trim glint, each ending batches per piece.
         s.add(world("world_trims_plain", null, "24 zombies in trimmed armor and 24 dropped items, no glint",
                 Variant.PLAIN, Trims.TRIM));
-        s.add(world("world_trims_glint", "world_trims_plain", "the same with glinted armor (trim cover over the glint)",
+        s.add(world("world_trims_glint", "world_trims_plain", "the same with glinted armor",
                 Variant.GLINT, Trims.TRIM));
         s.add(world("world_trims_trim_glint", "world_trims_plain", "unglinted armor whose trims carry a glint",
                 Variant.PLAIN, Trims.TRIM_GLINT));
         s.add(world("world_trims_both", "world_trims_plain", "glinted, glowing armor whose trims carry a glint",
                 Variant.GLINT_GLOW, Trims.TRIM_GLINT));
+        s.add(worldItemTrims("world_item_trims_plain", null, "24 dropped pieces of trimmed armor, no glint",
+                Variant.PLAIN, Trims.TRIM));
+        s.add(worldItemTrims("world_item_trims_glint", "world_item_trims_plain", "the same with glinted armor",
+                Variant.GLINT, Trims.TRIM));
+        s.add(worldItemTrims("world_item_trims_trim_glint", "world_item_trims_plain",
+                "unglinted armor whose trims carry a glint", Variant.PLAIN, Trims.TRIM_GLINT));
+        s.add(worldItemTrims("world_item_trims_both", "world_item_trims_plain",
+                "glinted armor whose trims carry a glint", Variant.GLINT, Trims.TRIM_GLINT));
         s.add(guiMobs("entity_trims_plain", null, "zombies in trimmed armor, no glint", Variant.PLAIN, Trims.TRIM));
         s.add(guiMobs("entity_trims_both", "entity_trims_plain", "glinted, glowing armor whose trims carry a glint",
                 Variant.GLINT_GLOW, Trims.TRIM_GLINT));
@@ -605,6 +653,14 @@ public final class GlintProfilerScreen extends Screen {
             glow(st, 4);
             return st;
         }));
+        s.add(handItemTrims("hand_item_trims_plain", null, "first-person trimmed chestplate, no glint",
+                Variant.PLAIN, Trims.TRIM));
+        s.add(handItemTrims("hand_item_trims_glint", "hand_item_trims_plain", "the same, glinted",
+                Variant.GLINT, Trims.TRIM));
+        s.add(handItemTrims("hand_item_trims_trim_glint", "hand_item_trims_plain",
+                "unglinted, its trim carrying a glint", Variant.PLAIN, Trims.TRIM_GLINT));
+        s.add(handItemTrims("hand_item_trims_both", "hand_item_trims_plain", "glinted, its trim carrying a glint",
+                Variant.GLINT, Trims.TRIM_GLINT));
 
         for (Function<String, List<Scenario>> compat : COMPAT) s.addAll(compat.apply("compat"));
         return s;
