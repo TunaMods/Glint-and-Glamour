@@ -1847,6 +1847,14 @@ public final class CustomGlintRenderer extends RenderStateShard {
         }
     }
 
+    // layers (from combine) for a model that writes one vertex at a time whatever is installed, as Uranus's boxes do.
+    // A single glint layer is a bare builder, which Sodium fills fast from a vanilla model part but which takes a
+    // per-vertex model through the six element calls when it is POSITION_TEX (under a shader pack, or an item model's
+    // layer); that one is wrapped. A chain already writes its glint ends directly.
+    public static VertexConsumer forVertexWrites(VertexConsumer layers) {
+        return GlintQuads.positionTexBuilder(layers) ? new GlintLink.Single(layers) : layers;
+    }
+
     // quads, already in the pose's space after transform, written once into every buffer in glints (glint layers
     // only, no base). For a draw that knows its quads, so a lone glint layer doesn't go through putBulkData.
     public static void writeGlintQuads(List<VertexConsumer> glints, List<BakedQuad> quads, PoseStack.Pose pose, int light) {

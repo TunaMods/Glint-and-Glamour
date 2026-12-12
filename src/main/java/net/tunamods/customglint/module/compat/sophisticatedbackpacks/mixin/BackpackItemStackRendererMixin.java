@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.GlintQuads;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -99,15 +100,14 @@ public class BackpackItemStackRendererMixin {
         // one layer), so the layers skip Sodium's boxing and vanilla's per-quad garbage all the same.
         VertexConsumer combined = CustomGlintRenderer.combineForQuads(list);
         if (combined == null) return;
-        // The stack only picks each tinted quad's colour, which a glint layer doesn't write. Passing it ran the
-        // backpack's colour handler for every quad, and that allocates: 110 KB a frame for a screen of glinted
-        // backpacks (JFR).
-        ir.renderModelLists(model, ItemStack.EMPTY, light, overlay, pose, combined);
+        // No stack: it only picks each tinted quad's colour, which a glint layer doesn't write, and the backpack's
+        // colour handler allocates for every quad (110 KB a frame for a screen of glinted backpacks, JFR).
+        GlintQuads.drawModel(model, pose.last(), combined, light);
     }
 
     // The glow capture re-renders the backpack through renderByItem into a record-only source, and each render pass
     // (lambda$renderByItem$0, javap of 3.26.23) hands renderModelLists the real stack, which only picks the tinted
-    // quads' colour. The silhouette never reads colour, so the capture passes EMPTY, as the glint pass above does:
+    // quads' colour. The silhouette never reads colour, so the capture passes EMPTY:
     // the colour handler (BackpackItem.getMainColor / getAccentColor through LegacyBackpackDataMigration) was about
     // 210 KB a frame in a screen of glowing backpacks (JFR).
     @WrapOperation(method = "lambda$renderByItem$0",

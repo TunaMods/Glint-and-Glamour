@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.client;
 
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
@@ -14,11 +15,14 @@ import javax.annotation.Nullable;
  * default (which Sodium boxes and vanilla allocates in): a glint end gets the quad transformed once (GlintQuads),
  * shared down the chain; a plain BufferBuilder end gets GlintQuads.writeBase without Sodium, and Sodium's own encoder
  * (SodiumBridge) when Sodium encodes its format; any other end gets the overload this link was called with, so a
- * consumer that overrides only one keeps working.
+ * consumer that overrides only one keeps working. A model vertex goes to a POSITION_TEX glint end as position and uv
+ * alone (GlintQuads.vertex).
  */
 final class GlintLink extends VertexMultiConsumer.Double {
     private final VertexConsumer first, second;
     private final boolean firstGlint, secondGlint;
+    // a glint end GlintQuads.vertex can write
+    private final boolean firstPlain, secondPlain;
 
     // A quad on its way down a chain: the outermost link with a glint end transforms it, links inside reuse it.
     // Render thread only.
@@ -30,6 +34,17 @@ final class GlintLink extends VertexMultiConsumer.Double {
         this.second = second;
         this.firstGlint = firstGlint;
         this.secondGlint = secondGlint;
+        this.firstPlain = firstGlint && GlintQuads.positionTexBuilder(first);
+        this.secondPlain = secondGlint && GlintQuads.positionTexBuilder(second);
+    }
+
+    @Override
+    public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light, float nx,
+                          float ny, float nz) {
+        if (firstPlain) GlintQuads.vertex((BufferBuilder) first, x, y, z, u, v);
+        else first.addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz);
+        if (secondPlain) GlintQuads.vertex((BufferBuilder) second, x, y, z, u, v);
+        else second.addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz);
     }
 
     // Built from these same ends (CustomGlintRenderer.combine's reuse).
@@ -129,14 +144,18 @@ final class GlintLink extends VertexMultiConsumer.Double {
     }
 
     /**
-     * A lone glint layer for a baked-quad draw (CustomGlintRenderer.combineForQuads): putBulkData through GlintQuads,
-     * every vertex call passed on. Not for a model walk, which wants the bare builder so Sodium writes it in bulk.
+     * A lone glint layer for a baked-quad draw (CustomGlintRenderer.combineForQuads) or a model that writes a vertex
+     * at a time (CustomGlintRenderer.forVertexWrites): putBulkData through GlintQuads, a model vertex as a link
+     * writes one, every other call passed on. Not for a vanilla model walk, which wants the bare builder so Sodium
+     * writes it in bulk.
      */
     static final class Single implements VertexConsumer {
         private final VertexConsumer glint;
+        private final boolean plain;
 
         Single(VertexConsumer glint) {
             this.glint = glint;
+            this.plain = GlintQuads.positionTexBuilder(glint);
         }
 
         private void quad(PoseStack.Pose pose, BakedQuad quad, int light) {
@@ -154,7 +173,8 @@ final class GlintLink extends VertexMultiConsumer.Double {
         @Override public VertexConsumer setNormal(float nx, float ny, float nz) { glint.setNormal(nx, ny, nz); return this; }
         @Override public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light,
                                         float nx, float ny, float nz) {
-            glint.addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz);
+            if (plain) GlintQuads.vertex((BufferBuilder) glint, x, y, z, u, v);
+            else glint.addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz);
         }
     }
 }

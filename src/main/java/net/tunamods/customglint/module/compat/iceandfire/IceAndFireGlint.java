@@ -43,7 +43,9 @@ public final class IceAndFireGlint {
         List<VertexConsumer> list = new ArrayList<>();
         armorGlintLayers(list, entity, model, tex, pose, flush, light, glint, true);
         VertexConsumer combined = CustomGlintRenderer.combine(list);
-        if (combined != null) model.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        if (combined == null) return;
+        model.renderToBuffer(pose, CustomGlintRenderer.forVertexWrites(combined), light, OverlayTexture.NO_OVERLAY,
+                0xFFFFFFFF);
     }
 
     /** Adds the armor glint's layer buffers to {@code out}, for a walk that draws them (combine the list). With
@@ -177,6 +179,7 @@ public final class IceAndFireGlint {
         }
         VertexConsumer combined = CustomGlintRenderer.combine(list);
         if (combined == null) return;
+        combined = CustomGlintRenderer.forVertexWrites(combined);
         pose.pushPose();
         pose.translate(tx, ty, tz);
         model.renderToBuffer(pose, shownBy != null ? OpaqueQuadFilter.wrap(combined, shownBy) : combined, light, overlay,
