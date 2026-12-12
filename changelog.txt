@@ -5,7 +5,7 @@ Added:
 - Treasure trims: the top two tiers can turn up finished in structure chests, about 1 chest in 600, each element in its own structures. Fire in bastions, nether fortresses and ruined portals, Water in shipwrecks, buried treasure and ocean ruins, Grass in jungle temples and woodland mansions, Ghost in ancient cities and strongholds, Dark in end cities, dungeons and mineshafts, Light in desert pyramids, pillager outposts and igloos
 - Import list names are drawn in each trim's own name color
 - The Glint Guide: a book you get the first time you join a world. It walks you through everything from finding your first trim to printing at the Glint Table, with the recipes laid out and glinted items and mobs shown as they look in game. It also lists every advancement as you earn it, and fills in each treasure trim once you find one and each design once it's in your collection. Lost it? Craft any Glint or Glow Trim with a Book for another. Resource packs can change its pages
-- Trim glints: a glinted armor trim smithing template puts its glint on the trim it applies, and only there. The armor piece's own glint stays off its trim, so the two can differ. Copying a glinted template keeps the glint on both copies
+- Trim glints: a glinted armor trim smithing template puts its glint on the trim it applies, and only there. The armor piece's own glint stays off its trim, so the two can differ. Copying a glinted template keeps the glint on both copies, and the trim glint shows on the armor's trim as an item too, in your inventory, in hand and dropped
 - Spanish for item tooltips, chat messages, commands and the JEI info pages, and resource packs can translate them into other languages
 - The Mob Glint Tear: craft it with a colored trim or any glinted item and it takes on that glint and glow, then right-click a mob to give it that glint. Found in structure chests with the other tears
 
@@ -39,6 +39,7 @@ Fixed:
 - Another mod that changes the same part of ImmediatelyFast can now load alongside Glint & Glamour
 - Give Item and Give Trim in the wand editor drop the item at your feet when your inventory is full, where it used to be lost
 - The static scroll offset in the wand editor and the Glint Table shows a decimal point in every language
+- With more than 31 glowing things on screen, two that overlap no longer merge into one glow outline
 
 [1.9.0]
 
