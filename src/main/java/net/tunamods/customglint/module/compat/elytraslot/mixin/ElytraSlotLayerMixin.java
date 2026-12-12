@@ -105,23 +105,11 @@ public class ElytraSlotLayerMixin {
         VertexConsumer combined = null;
         List<VertexConsumer> list = new ArrayList<>();
         if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    // Under a shader pack chromatic can't draw in-phase; the elytra is captured for the post-Iris
-                    // overlay drain below instead (see EntityGlintRender.captureChromaticModel).
-                    if (!pack) {
-                        RenderType crt = cutout
-                                ? CustomGlintRenderer.forElytraChromaticGlint(glint, layerIdx)
-                                : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
-                    }
-                    continue;
-                }
-                CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx, (l, c, i) -> cutout
-                        ? CustomGlintRenderer.forElytraGlint(glint, l, c, i)
-                        : CustomGlintRenderer.forArmorGlint(glint, l, c, i));
-            }
+            CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, cutout
+                    ? CustomGlintRenderer::forElytraChromaticGlint : CustomGlintRenderer::forChromaticArmorGlint,
+                    (l, c, i) -> cutout
+                            ? CustomGlintRenderer.forElytraGlint(glint, l, c, i)
+                            : CustomGlintRenderer.forArmorGlint(glint, l, c, i));
             if (!list.isEmpty() && !(cutout && SodiumBridge.RENDERS_ENTITIES)) {
                 combined = CustomGlintRenderer.combine(list);
             }

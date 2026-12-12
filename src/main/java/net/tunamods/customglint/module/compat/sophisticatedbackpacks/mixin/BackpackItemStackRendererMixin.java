@@ -77,23 +77,12 @@ public class BackpackItemStackRendererMixin {
         if (model == null) return;
 
         CustomGlint.Data scaled = CG_SCALED.computeIfAbsent(glint, g -> cg_scaled(g));
-        CustomGlint.Layer[] layers = scaled.layers();
         List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            if (CustomGlint.isChromatic(layers[li])) {
-                // Chromatic has no PNG, so forGlint skipped it and the backpack showed no chromatic slick.
-                // Off-pack, draw the in-phase 3D-item chromatic slick at the special-item scale; under a pack
-                // that program is hijacked and ItemRendererMixin's special-item capture (the backpack is an
-                // isCustomRenderer BEWLR item) drains it post-pass, the same path that traces the glow ring.
-                if (!CustomGlintRenderer.irisOverridesShaders()) {
-                    RenderType rt = CustomGlintRenderer.forChromaticSpecialGlint(scaled, li, false);
-                    if (rt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, rt));
-                }
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, buffer, scaled, li,
-                    (l, c, i) -> CustomGlintRenderer.forGlint(scaled, l, c, false, i, false));
-        }
+        // Under a pack ItemRendererMixin's special-item capture (the backpack is an isCustomRenderer item) draws the
+        // chromatic layers after it, the same path that traces the glow ring.
+        CustomGlintRenderer.fanGlintBuffers(list, buffer, scaled,
+                (g, l) -> CustomGlintRenderer.forChromaticSpecialGlint(g, l, false),
+                (l, c, i) -> CustomGlintRenderer.forGlint(scaled, l, c, false, i, false));
         // TRIED (1.20.1) collecting the model's quads and writing them to each layer through GlintQuads instead of
         // renderModelLists: the GUI of 90 backpacks got faster, but 24 dropped backpacks in the world went from 0.45
         // to 1.30 ms. renderModelLists through combineForQuads takes putBulkData in GlintLink (or GlintLink.Single for

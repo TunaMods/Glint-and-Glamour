@@ -93,23 +93,12 @@ public final class ImmersiveArmorsGlint {
         // forWornTranslucentGlint.
         boolean translucent = CURRENT_TRANSLUCENT.get() && CustomGlintRenderer.irisOverridesShaders();
         MultiBufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-        CustomGlint.Layer[] layers = glint.layers();
         List<VertexConsumer> list = new ArrayList<>();
         list.add(base);
-        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            if (CustomGlint.isChromatic(layers[layerIdx])) {
-                // Under a pack chromatic is captured for the post-Iris overlay (see finish), not in-phase.
-                if (!CustomGlintRenderer.irisOverridesShaders()) {
-                    RenderType crt = noOffset
-                            ? CustomGlintRenderer.forChromaticEntityGlint(glint, layerIdx)
-                            : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.glintBuffer(bufferSource, crt));
-                }
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, bufferSource, glint, layerIdx,
-                    (l, c, i) -> glintRt(glint, l, c, i, noOffset, translucent));
-        }
+        // under a pack finish captures the chromatic layers for the overlay drawn after it
+        CustomGlintRenderer.fanGlintBuffers(list, bufferSource, glint, noOffset
+                ? CustomGlintRenderer::forChromaticEntityGlint : CustomGlintRenderer::forChromaticArmorGlint,
+                (l, c, i) -> glintRt(glint, l, c, i, noOffset, translucent));
         VertexConsumer combined = CustomGlintRenderer.combine(list);
         return combined != null ? combined : base;
     }

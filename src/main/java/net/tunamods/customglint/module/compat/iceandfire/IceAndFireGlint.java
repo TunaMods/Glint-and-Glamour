@@ -162,22 +162,10 @@ public final class IceAndFireGlint {
     private static void itemGlint(CustomGlint.Data glint, Model model, @Nullable ResourceLocation shownBy,
                                   PoseStack pose, MultiBufferSource buffer,
                                   int light, int overlay, float tx, float ty, float tz) {
-        CustomGlint.Layer[] layers = glint.layers();
         List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            if (CustomGlint.isChromatic(layers[li])) {
-                // Chromatic has no PNG, so forGlint skips it. Off-pack, draw the in-phase 3D-item chromatic slick;
-                // under a pack that program is hijacked and the special-item capture in ItemRendererMixin drains it
-                // post-pass (the same path that traces the glow ring).
-                if (!CustomGlintRenderer.irisOverridesShaders()) {
-                    RenderType rt = CustomGlintRenderer.forChromaticSpecialGlint(glint, li);
-                    if (rt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, rt));
-                }
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, li,
-                    (l, c, i) -> CustomGlintRenderer.forGlint(glint, l, c, false, i));
-        }
+        // under a pack the special-item capture in ItemRendererMixin draws the chromatic layers after it
+        CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, CustomGlintRenderer::forChromaticSpecialGlint,
+                (l, c, i) -> CustomGlintRenderer.forGlint(glint, l, c, false, i));
         VertexConsumer combined = CustomGlintRenderer.combine(list);
         if (combined == null) return;
         combined = CustomGlintRenderer.forVertexWrites(combined);

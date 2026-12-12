@@ -93,17 +93,8 @@ public class ElytraLayerMixin {
         // Under a shader pack chromatic can't draw in-phase; capture the elytra for the post-Iris overlay drain
         // instead (see EntityGlintRender.captureChromaticModel).
         boolean chromaPack = CustomGlintRenderer.irisOverridesShaders() && EntityGlintRender.hasChromaticLayer(glint);
-        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            if (CustomGlint.isChromatic(layers[layerIdx])) {
-                if (!CustomGlintRenderer.irisOverridesShaders()) {
-                    RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
-                }
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx,
-                    (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
-        }
+        CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, CustomGlintRenderer::forChromaticArmorGlint,
+                (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
         if (list.isEmpty() && !chromaPack) return;
         // Vanilla's render pops the pose before returning, so re-apply the elytra's (0, 0, 0.125) offset for
         // both the in-phase glint draw and the chromatic capture (so the captured verts match the drawn wings).

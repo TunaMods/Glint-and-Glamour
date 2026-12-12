@@ -154,22 +154,10 @@ public final class WornGlintTee {
         MultiBufferSource source = Minecraft.getInstance().renderBuffers().bufferSource();
         list.add(base);
         if (glint != null) {
-            boolean pack = CustomGlintRenderer.irisOverridesShaders();
-            CustomGlint.Layer[] layers = glint.layers();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    // Under a pack chromatic is captured for the post-Iris overlay (see flush), not in-phase.
-                    if (!pack) {
-                        RenderType crt = viewOffset ? CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx)
-                                : CustomGlintRenderer.forChromaticEntityGlint(glint, layerIdx);
-                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(source, crt));
-                    }
-                    continue;
-                }
-                CustomGlintRenderer.fanLayerBuffers(list, source, glint, layerIdx, viewOffset
-                        ? (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i)
-                        : (l, c, i) -> CustomGlintRenderer.forHorseArmorGlint(glint, l, c, i));
-            }
+            CustomGlintRenderer.fanGlintBuffers(list, source, glint, viewOffset
+                    ? CustomGlintRenderer::forChromaticArmorGlint : CustomGlintRenderer::forChromaticEntityGlint, viewOffset
+                    ? (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i)
+                    : (l, c, i) -> CustomGlintRenderer.forHorseArmorGlint(glint, l, c, i));
         }
         if (capture) {
             EntityGlintRender.CapturingModelConsumer cap = EntityGlintRender.frameCapture();

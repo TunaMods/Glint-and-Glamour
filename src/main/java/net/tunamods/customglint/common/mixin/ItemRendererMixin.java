@@ -451,17 +451,8 @@ public class ItemRendererMixin {
             cover.putBulkData(displayPose, quad, 1.0F, 1.0F, 1.0F, 1.0F, light, OverlayTexture.NO_OVERLAY);
         }
         List<VertexConsumer> list = new ArrayList<>();
-        boolean pack = CustomGlintRenderer.irisOverridesShaders();
-        CustomGlint.Layer[] layers = glint.layers();
-        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-            if (CustomGlint.isChromatic(layers[layerIdx])) {
-                RenderType crt = pack ? null : CustomGlintRenderer.forChromaticItemTrimGlint(glint, layerIdx);
-                if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx,
-                    (l, c, i) -> CustomGlintRenderer.forItemTrimGlint(glint, l, c, i));
-        }
+        CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, CustomGlintRenderer::forChromaticItemTrimGlint,
+                (l, c, i) -> CustomGlintRenderer.forItemTrimGlint(glint, l, c, i));
         CustomGlintRenderer.writeGlintQuads(list, trimQuads, displayPose, light);
     }
 

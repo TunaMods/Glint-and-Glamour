@@ -177,7 +177,11 @@ public final class EpicFightArmorGlint {
             // Acquire the glint (fixed) buffers BEFORE the base, matching GlintWrappingBufferSource: requesting
             // the base first could switch a non-fixed RT's lastState and end its batch prematurely.
             boolean pack = CustomGlintRenderer.irisOverridesShaders();
-            if (glint != null) buildGlintConsumers(list, pack);
+            if (glint != null) {
+                CustomGlintRenderer.fanGlintBuffers(list, delegate, glint,
+                        CustomGlintRenderer::forChromaticArmorGlintTriangles,
+                        (l, c, i) -> CustomGlintRenderer.forArmorGlintTriangles(glint, l, c, i));
+            }
 
             // Chromatic under a shader pack: capture the mesh once into a recorder and queue it per chromatic
             // layer at RETURN for the post-Iris overlay drain (the in-phase triangle chromatic RT is hijacked).
@@ -205,24 +209,6 @@ public final class EpicFightArmorGlint {
             list.add(base);
             VertexConsumer combined = CustomGlintRenderer.combine(list);
             return combined != null ? combined : base;
-        }
-
-        /** Append one TRIANGLES-mode glint VertexConsumer per layer/color, mirroring the core armor glint.
-         *  Chromatic layers under a shader pack are left to the post-Iris overlay (the in-phase chromatic program
-         *  is hijacked under a pack); getBuffer captures them. */
-        private void buildGlintConsumers(List<VertexConsumer> list, boolean pack) {
-            CustomGlint.Layer[] layers = glint.layers();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    if (!pack) {
-                        RenderType crt = CustomGlintRenderer.forChromaticArmorGlintTriangles(glint, layerIdx);
-                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(delegate, crt));
-                    }
-                    continue;
-                }
-                CustomGlintRenderer.fanLayerBuffers(list, delegate, glint, layerIdx,
-                        (l, c, i) -> CustomGlintRenderer.forArmorGlintTriangles(glint, l, c, i));
-            }
         }
     }
 }

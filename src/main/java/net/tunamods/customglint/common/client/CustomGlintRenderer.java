@@ -482,8 +482,8 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     /** Appends one TEXTURED (non-chromatic) layer's draw buffers to {@code out}: one buffer per colour when
      *  the layer shows all of them at once, else one for the current animated colour. Every worn/held render
-     *  path fans a layer the same way and differs only in which factory it calls, so they share this and keep
-     *  their own chromatic branch, which does differ per path. */
+     *  path fans a layer the same way and differs only in which factory it calls. {@link #fanGlintBuffers} is this for
+     *  every layer of a glint, chromatic ones included. */
     public static void fanLayerBuffers(List<VertexConsumer> out, MultiBufferSource source, Data glint,
                                        int layerIdx, LayerRenderType factory) {
         fanLayerBuffers(out, null, source, glint, layerIdx, factory);
@@ -511,6 +511,28 @@ public final class CustomGlintRenderer extends RenderStateShard {
         if (rt == null) return;
         if (types != null) types.add(rt);
         out.add(glintBuffer(source, rt));
+    }
+
+    // A chromatic layer's RenderType where it draws in phase.
+    @FunctionalInterface
+    public interface ChromaticRenderType {
+        @Nullable RenderType get(Data glint, int layerIdx);
+    }
+
+    /** Appends every layer's draw buffers to {@code out}: a textured layer's through {@link #fanLayerBuffers}, a
+     *  chromatic layer's from {@code chromatic}. Where a shader pack's programs draw, the chromatic one is the pack's
+     *  too, so those layers are left out and the caller captures them for the overlay drawn after the pack. */
+    public static void fanGlintBuffers(List<VertexConsumer> out, MultiBufferSource source, Data glint,
+                                       ChromaticRenderType chromatic, LayerRenderType textured) {
+        Layer[] layers = glint.layers();
+        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+            if (!CustomGlint.isChromatic(layers[layerIdx])) {
+                fanLayerBuffers(out, source, glint, layerIdx, textured);
+            } else if (!irisOverridesShaders()) {
+                RenderType rt = chromatic.get(glint, layerIdx);
+                if (rt != null) out.add(glintBuffer(source, rt));
+            }
+        }
     }
 
     // Deferred GUI glint batching
