@@ -168,46 +168,30 @@ public final class EntityGlintRender {
                                           boolean isLayer, boolean translucentShell) {
         CustomGlint.Layer[] gl = glint.layers();
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-            int[] colors = layerColors(gl[layerIdx]);
             // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
             // chromatic goes flat white and normal glint goes SOLID (opaque gbuffer program). Queue BOTH for
             // the post-Iris overlay drain instead. See queueGlintOverlayModel / drainChromaticOverlays.
             // A TRANSLUCENT shell (slime outer cube) takes the LOOSE overlay RT: its committed depth is
             // re-sorted every frame under Iris, so the tight per-part occlusion drops the glint out per-face.
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-            if (CustomGlintRenderer.isShaderPackActive()) {
-                if (chroma) {
+            boolean pack = CustomGlintRenderer.isShaderPackActive();
+            for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
+                if (!pack) {
+                    RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, pass)
+                                            : CustomGlintRenderer.forEntityGlint(glint, layerIdx, pass);
+                    if (rt != null) submitGlintNode(collector, model, state, pose, rt, light, passColor(glint, layerIdx, pass));
+                } else if (chroma) {
                     RenderType rt = translucentShell
                             ? CustomGlintRenderer.forEntityGlintOverlayLoose(glint, layerIdx, texture)
                             : CustomGlintRenderer.forEntityGlintOverlay(glint, layerIdx, texture);
                     if (rt != null) queueChromaticModel(model, state, pose.last(), rt, light, false);
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        RenderType rt = translucentShell
-                                ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, i, texture)
-                                : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, i, texture);
-                        if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), false);
-                    }
                 } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
                     RenderType rt = translucentShell
-                            ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, 0, texture)
-                            : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, 0, texture);
-                    if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light, color, false);
+                            ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, pass, texture)
+                            : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, pass, texture);
+                    if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light,
+                            passColor(glint, layerIdx, pass), false);
                 }
-            } else if (gl[layerIdx].simultaneous() && !chroma) {
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, i)
-                                            : CustomGlintRenderer.forEntityGlint(glint, layerIdx, i);
-                    if (rt != null) submitGlintNode(collector, model, state, pose, rt, light,
-                            CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, 0)
-                                        : CustomGlintRenderer.forEntityGlint(glint, layerIdx, 0);
-                if (rt != null) submitGlintNode(collector, model, state, pose, rt, light, color);
             }
         }
     }
@@ -221,6 +205,20 @@ public final class EntityGlintRender {
     public static int[] layerColors(CustomGlint.Layer layer) {
         int[] colors = layer.colors();
         return colors.length == 0 ? WHITE_ONLY : colors;
+    }
+
+    // The passes a layer draws: one per color when its colors show at once, else one. Chromatic is always one,
+    // its palette carries every color.
+    public static int passCount(CustomGlint.Layer layer) {
+        return layer.simultaneous() && !CustomGlint.isChromatic(layer) ? layerColors(layer).length : 1;
+    }
+
+    // The vertex color of one pass of a layer: that pass's color when its colors show at once, else its animated color.
+    public static int passColor(CustomGlint.Data glint, int layerIdx, int pass) {
+        CustomGlint.Layer layer = glint.layers()[layerIdx];
+        return layer.simultaneous() && !CustomGlint.isChromatic(layer)
+                ? CustomGlintRenderer.packAdjustedColor(glint, layerIdx, layerColors(layer)[pass])
+                : CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -260,26 +258,16 @@ public final class EntityGlintRender {
         boolean pack = CustomGlintRenderer.isShaderPackActive();
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-            if (gl[layerIdx].simultaneous() && !chroma) {
-                int[] colors = layerColors(gl[layerIdx]);
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = pack ? CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, i)
-                                         : CustomGlintRenderer.forGlint(glint, layerIdx, false, i);
-                    specialGlintPass(collector, model, state, part, pose, light, rt,
-                            CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), pack);
-                }
-            } else if (pack) {
-                RenderType rt = chroma ? CustomGlintRenderer.forSpecialItemGlintOverlay(glint, layerIdx)
-                                       : CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, 0);
-                specialGlintPass(collector, model, state, part, pose, light, rt,
-                        chroma ? 0xFFFFFFFF : CustomGlintRenderer.computeAnimatedColor(glint, layerIdx), true);
-            } else {
+            for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
                 // Chromatic takes the standardized special-item scale (matches the shader overlay on/off a
                 // pack); normal glint keeps the 3D scale (isItem=false → big, readable design).
-                RenderType rt = chroma ? CustomGlintRenderer.forChromaticSpecialGlint(glint, layerIdx)
-                                       : CustomGlintRenderer.forGlint(glint, layerIdx, false, 0);
+                RenderType rt = pack
+                        ? chroma ? CustomGlintRenderer.forSpecialItemGlintOverlay(glint, layerIdx)
+                                 : CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, pass)
+                        : chroma ? CustomGlintRenderer.forChromaticSpecialGlint(glint, layerIdx)
+                                 : CustomGlintRenderer.forGlint(glint, layerIdx, false, pass);
                 specialGlintPass(collector, model, state, part, pose, light, rt,
-                        CustomGlintRenderer.computeAnimatedColor(glint, layerIdx), false);
+                        pack && chroma ? 0xFFFFFFFF : passColor(glint, layerIdx, pass), pack);
             }
         }
     }
@@ -1458,31 +1446,15 @@ public final class EntityGlintRender {
                 setupAnim(job.model, job.state);
                 CustomGlint.Layer[] gl = job.glint.layers();
                 for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                    int[] colors = layerColors(gl[layerIdx]);
                     boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                    if (chroma) {
+                    for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
                         // Chromatic: one draw, palette carries every colour, occlude against the opaque snapshot.
-                        RenderType rt = CustomGlintRenderer.forEntityLayerChromaticSolid(job.glint, layerIdx);
-                        if (rt != null) {
-                            job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-                            used.add(rt);
-                        }
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++) {
-                            RenderType rt = CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, i);
-                            if (rt != null) {
-                                job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY,
-                                        CustomGlintRenderer.packAdjustedColor(job.glint, layerIdx, colors[i]));
-                                used.add(rt);
-                            }
-                        }
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(job.glint, layerIdx);
-                        RenderType rt = CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, 0);
-                        if (rt != null) {
-                            job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY, color);
-                            used.add(rt);
-                        }
+                        RenderType rt = chroma ? CustomGlintRenderer.forEntityLayerChromaticSolid(job.glint, layerIdx)
+                                : CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, pass);
+                        if (rt == null) continue;
+                        job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY,
+                                chroma ? 0xFFFFFFFF : passColor(job.glint, layerIdx, pass));
+                        used.add(rt);
                     }
                 }
             }
@@ -1693,32 +1665,16 @@ public final class EntityGlintRender {
 
         if (r.data != null) {
             CustomGlint.Layer[] gl = r.data.layers();
+            boolean pack = CustomGlintRenderer.isShaderPackActive();
             for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                int[] colors = layerColors(gl[layerIdx]);
                 boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                if (CustomGlintRenderer.isShaderPackActive()) {
+                for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
+                    int color = chroma ? 0xFFFFFFFF : passColor(r.data, layerIdx, pass);
                     // Under a pack, queue the block parts' quads for the post-Iris overlay drain (block atlas
                     // drives both the noise scale and the cutout, like flat items): chromatic (else → white)
                     // AND normal (else → SOLID). Block-model entity layers are always world (never first-person).
-                    if (chroma) {
-                        queueChromaticItem(quads, poseStack.last(), r.data, layerIdx, light, false);
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++)
-                            queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, i,
-                                    CustomGlintRenderer.packAdjustedColor(r.data, layerIdx, colors[i]), light, false);
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(r.data, layerIdx);
-                        queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, 0, color, light, false);
-                    }
-                } else if (chroma) {
-                    blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, 0, 0xFFFFFFFF);
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++)
-                        blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, i,
-                                CustomGlintRenderer.packAdjustedColor(r.data, layerIdx, colors[i]));
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(r.data, layerIdx);
-                    blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, 0, color);
+                    if (pack) queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, pass, color, light, false);
+                    else blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, pass, color);
                 }
             }
         }
