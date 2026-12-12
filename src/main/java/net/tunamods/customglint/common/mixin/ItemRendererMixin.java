@@ -57,8 +57,10 @@ public class ItemRendererMixin {
     private static void cg_onRenderHead(ItemStack stack, ItemDisplayContext ctx, boolean lh,
             PoseStack pose, MultiBufferSource buffer, int light, int overlay, BakedModel model) {
         GlintProfiler.count(GlintProfiler.Stat.ITEM_RENDER);
+        cgGlintAfterRender = false;
         CustomGlintRenderer.CURRENT_ITEM_STACK.set(stack);
         CustomGlintRenderer.CURRENT_CTX.set(ctx);
+
         CustomGlintRenderer.CURRENT_IS_SPECIAL.set(model != null && model.isCustomRenderer());
         if (ctx == ItemDisplayContext.GUI && (CustomGlint.readForRender(stack) != null || CustomGlint.isGlowing(stack)
                 || CustomGlint.hasTrim(stack))) {
@@ -74,7 +76,7 @@ public class ItemRendererMixin {
             boolean pLeftHand, PoseStack pPoseStack, MultiBufferSource pBuffer,
             int pCombinedLight, int pCombinedOverlay, BakedModel pModel, CallbackInfo ci) {
         cg_captureGlowOutline(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pCombinedLight, pModel);
-        cg_trimGlint(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pBuffer, pCombinedLight, pModel);
+        cg_glintAfterRender(pItemStack, pDisplayContext, pLeftHand, pPoseStack, pBuffer, pCombinedLight, pModel);
         CustomGlintRenderer.CURRENT_ITEM_STACK.set(null);
         CustomGlintRenderer.CURRENT_CTX.set(null);
         CustomGlintRenderer.CURRENT_IS_SPECIAL.set(Boolean.FALSE);
@@ -153,6 +155,16 @@ public class ItemRendererMixin {
         if (stack == null || CustomGlintRenderer.isInShadowPass()) return null;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         if (glint == null) return null;
+
+        // Under a shader pack a flat item's base draws alone and its glint goes in at render() RETURN
+        // (cg_drawGlintUnderPack), as on 1.20.1. A fast item writer (Flerovium's) takes a plain item's quads in bulk, but
+        // only into a bare builder: joined with the glint layers, the base went through putBulkData a quad at a time
+        // and the pack's hook filled its extra elements a vertex at a time, a quarter of the render thread in a world
+        // of glinted held items (JFR). Special / 3D items keep the joined path below, they never draw baked quads.
+        if (isItem && !CustomGlintRenderer.CURRENT_IS_SPECIAL.get() && CustomGlintRenderer.irisOverridesShaders()) {
+            cgGlintAfterRender = true;
+            return buffer.getBuffer(renderType);
+        }
 
         // Batch the glint into the private deferred source so many same-config icons draw in ONE endBatch
         // instead of one GuiGraphics.flush() apiece, the dominant GUI cost with the creative tab's many
@@ -369,14 +381,18 @@ public class ItemRendererMixin {
         }
     }
 
-    // A trim glint on a trimmed armor item's own trim layer. render() popped the display transform, so it is
-    // applied again on a copy, as cg_captureFor does.
-    private static void cg_trimGlint(ItemStack stack, ItemDisplayContext ctx, boolean leftHand, PoseStack pose,
+    // The glints drawn after the item itself: a flat item's own glint under a shader pack (see applyGlint), and a trim
+    // glint on a trimmed armor item's trim layer. render() popped the display transform, so it is applied again on a
+    // copy, as cg_captureFor does.
+    private static void cg_glintAfterRender(ItemStack stack, ItemDisplayContext ctx, boolean leftHand, PoseStack pose,
             MultiBufferSource buffer, int light, BakedModel model) {
         if (model == null || model.isCustomRenderer() || CustomGlintRenderer.IN_OUTLINE.get()) return;
         CustomGlint.Data trimGlint = CustomGlint.readTrim(stack);
-        if (trimGlint == null || CustomGlintRenderer.isInShadowPass()) return;
-        PoseStack tp = CG_TRIM_POSE;
+        CustomGlint.Data packGlint = cgGlintAfterRender ? CustomGlint.readForRender(stack) : null;
+        cgGlintAfterRender = false;
+        if (trimGlint == null && packGlint == null) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        PoseStack tp = CG_AFTER_POSE;
         tp.pushPose();
         try {
             tp.last().pose().set(pose.last().pose());
@@ -384,15 +400,42 @@ public class ItemRendererMixin {
             BakedModel rendered = model.applyTransform(ctx, tp, leftHand);
             tp.translate(-0.5F, -0.5F, -0.5F);
             if (rendered == null || rendered.isCustomRenderer()) return;
-            List<BakedQuad> trimQuads = CG_TRIM_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_trimQuads);
-            if (!trimQuads.isEmpty()) cg_drawTrimGlint(trimGlint, trimQuads, tp.last(), light, buffer);
+            if (packGlint != null) {
+                long started = GlintProfiler.begin();
+                cg_drawGlintUnderPack(packGlint, CG_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_collectQuads),
+                        tp.last(), light, buffer);
+                GlintProfiler.end(GlintProfiler.Stat.ITEM_GLINT, started);
+            }
+            if (trimGlint != null) {
+                List<BakedQuad> trimQuads = CG_TRIM_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_trimQuads);
+                if (!trimQuads.isEmpty()) cg_drawTrimGlint(trimGlint, trimQuads, tp.last(), light, buffer);
+            }
         } finally {
             tp.popPose();
         }
     }
 
-    // Only for the length of one cg_trimGlint call; nothing keeps its pose.
-    private static final PoseStack CG_TRIM_POSE = new PoseStack();
+    // Only for the length of one cg_glintAfterRender call; nothing keeps its pose.
+    private static final PoseStack CG_AFTER_POSE = new PoseStack();
+    // applyGlint left this render's glint for cg_glintAfterRender. Asked there again, a getFoilBuffer call that kept
+    // the joined path (another mod's, with isItem false) would be glinted twice.
+    private static boolean cgGlintAfterRender;
+
+    // The item's quads into each glint layer's own buffer on the source the base used, in phase: the layers applyGlint
+    // would have joined to the base. A chromatic layer is left out, cg_captureGlowOutline queues it for the post-pack
+    // overlay.
+    private static void cg_drawGlintUnderPack(CustomGlint.Data glint, List<BakedQuad> quads, PoseStack.Pose displayPose,
+            int light, MultiBufferSource buffer) {
+        if (quads.isEmpty()) return;
+        List<VertexConsumer> list = new ArrayList<>();
+        CustomGlint.Layer[] layers = glint.layers();
+        for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
+            if (CustomGlint.isChromatic(layers[layerIdx])) continue;
+            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx,
+                    (l, c, i) -> CustomGlintRenderer.forGlint(glint, l, c, true, i));
+        }
+        CustomGlintRenderer.writeGlintQuads(list, quads, displayPose, light);
+    }
 
     // The trim layer's quads go once more into the item trim cover, then into each trim glint layer, which
     // EQUAL-tests against the cover's depth (see CustomGlintRenderer.forItemTrimCover). White and NO_OVERLAY, as
