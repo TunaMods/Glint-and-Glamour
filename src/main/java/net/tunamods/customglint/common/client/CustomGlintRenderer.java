@@ -695,6 +695,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static void beginGlintFrame() {
         glintFrame++;
         shaderPackFrame = -1;
+        StartedFixedBuffers.beginFrame();
         GLINT_LAYER_BUFFERS.clear(); // a draw that threw between its glint buffers and its combine
         wornPieceDepth = 0; // a worn piece's render that threw never reached its RETURN
         renderingWorld = false; // likewise a renderLevel that threw
@@ -1521,6 +1522,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
 
     // Takes rt's builders out of every source this mod put one into, closing each. The next use puts them back.
     private static void releaseFixedBuffers(RenderType rt) {
+        StartedFixedBuffers.fixedChanged();
         for (Map.Entry<Map<RenderType, ByteBufferBuilder>, List<ByteBufferBuilder>> e : ADOPTED.entrySet()) {
             ByteBufferBuilder b = e.getKey().remove(rt);
             if (b != null) {
@@ -1647,6 +1649,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
         ByteBufferBuilder buf = new ByteBufferBuilder(rt.bufferSize());
         try {
             fixed.put(rt, buf);
+            StartedFixedBuffers.fixedChanged();
             GlintProfiler.count(Stat.FIXED_PUT);
             return buf;
         } catch (UnsupportedOperationException e) {

@@ -13,15 +13,19 @@ import net.minecraft.client.renderer.RenderType;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import org.spongepowered.asm.mixin.Final;
 import net.tunamods.customglint.common.client.NoShrinkMap;
+import net.tunamods.customglint.common.client.StartedFixedBuffers;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Map;
+import java.util.SequencedMap;
+import java.util.Set;
 
 /**
  * Draws the glint layers a source's items sent to the private GUI source (CustomGlintRenderer#glintBuffer, for a
@@ -50,6 +54,13 @@ public class BufferSourceMixin {
     @Inject(method = "<init>", at = @At("RETURN"))
     private void cg_openAddressedStarted(CallbackInfo ci) {
         startedBuilders = new NoShrinkMap<>();
+    }
+
+    // endBatch() walks the fixed types that have a batch to end, not every fixed type (StartedFixedBuffers).
+    @Redirect(method = "endBatch()V",
+            at = @At(value = "INVOKE", target = "Ljava/util/SequencedMap;keySet()Ljava/util/Set;"), require = 0)
+    private Set<RenderType> cg_startedFixed(SequencedMap<RenderType, ByteBufferBuilder> fixed) {
+        return StartedFixedBuffers.of(fixed, startedBuilders);
     }
 
     // keyed by the fixed ByteBufferBuilder, which belongs to one type in one source; weak, so an evicted type's goes
