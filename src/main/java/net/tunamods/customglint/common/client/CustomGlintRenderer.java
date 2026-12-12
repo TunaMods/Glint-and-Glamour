@@ -46,6 +46,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.ref.Cleaner;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -3104,6 +3105,45 @@ public final class CustomGlintRenderer extends RenderStateShard {
             try { SHADER_TT_SET.invoke(rt, Enum.valueOf(SHADER_TT_TYPE, bucket)); } catch (Throwable ignored) {}
         }
         SHADER_TT_TAGGED.add(rt);
+    }
+
+    // A BufferSource asks the shader mod whether to widen a builder it makes: 1.8.14's MixinBufferSource sets
+    // ImmediateState.skipExtension from isRenderingLevel around the constructor, and with a pack rendering the level
+    // every NEW_ENTITY builder gets the pack's entity format (a tangent, a mid-texture coordinate and an entity id a
+    // vertex), filled by a hook on each vertex. A builder of ours that no pack program draws has no use for them and
+    // can't take a block of plain vertices while it has them. Turning the field off for the builders made until
+    // endPlainBuilders keeps them plain; the same mixin then draws them without the extended format. Returns what to
+    // hand endPlainBuilders. Does nothing with no pack active.
+    @Nullable private static Field irisRenderingLevel;
+    private static boolean irisRenderingLevelLooked;
+
+    public static boolean beginPlainBuilders() {
+        if (!isShaderPackActive()) return false;
+        if (!irisRenderingLevelLooked) {
+            irisRenderingLevelLooked = true;
+            try {
+                irisRenderingLevel = Class.forName("net.irisshaders.iris.vertices.ImmediateState").getField("isRenderingLevel");
+            } catch (Throwable t) {
+                LOGGER.warn("[{}/CustomGlint] ImmediateState.isRenderingLevel not found, glow masks keep the pack's vertex format", MOD_ID, t);
+            }
+        }
+        if (irisRenderingLevel == null) return false;
+        try {
+            boolean was = irisRenderingLevel.getBoolean(null);
+            if (was) irisRenderingLevel.setBoolean(null, false);
+            return was;
+        } catch (IllegalAccessException e) {
+            return false;
+        }
+    }
+
+    public static void endPlainBuilders(boolean wasRenderingLevel) {
+        if (!wasRenderingLevel || irisRenderingLevel == null) return;
+        try {
+            irisRenderingLevel.setBoolean(null, true);
+        } catch (IllegalAccessException ignored) {
+            // read the same field a moment ago
+        }
     }
 
     // The shader mod's shadow pass re-invokes the full entity/item render pipeline to populate the

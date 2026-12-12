@@ -1602,6 +1602,18 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         if (uSilBiasScale != null) uSilBiasScale.set(CustomGlintRenderer.isShaderPackActive() ? 0.03f : 0.0f);
         outBoxes.clear();
 
+        // the mask is drawn by our own program, so its builders stay plain under a pack (push writes them in blocks)
+        boolean wasLevel = CustomGlintRenderer.beginPlainBuilders();
+        try {
+            accumulateJobs(jobs, models, main, outBoxes);
+        } finally {
+            CustomGlintRenderer.endPlainBuilders(wasLevel);
+        }
+        // Don't leave the (per-frame, resize-volatile) main depth texture bound to unit 1.
+        RenderSystem.setShaderTexture(1, 0);
+    }
+
+    private static void accumulateJobs(List<ItemJob> jobs, List<ModelJob> models, RenderTarget main, List<Box> outBoxes) {
         VertexConsumer base = MASK_BUFFERS.getBuffer(silhouetteRT());
         for (ItemJob job : jobs) {
             int key = emitItem(base, job);
@@ -1618,8 +1630,6 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             addWorldBox(outBoxes, main, job.category, job.key & 31, job.priority);
         }
         MASK_BUFFERS.endBatch();
-        // Don't leave the (per-frame, resize-volatile) main depth texture bound to unit 1.
-        RenderSystem.setShaderTexture(1, 0);
     }
 
     // Orders model jobs so the ones that draw through the same silhouette RenderType (mode, then texture) sit together.
@@ -2203,15 +2213,16 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // NO_OVERLAY as the overlay element's two shorts, and an up normal as the normal element's bytes
         private static final int OVERLAY_BITS = OverlayTexture.NO_OVERLAY, NORMAL_BITS = 127 << 8;
 
-        /** Writes {@code count} [x,y,z,u,v] vertices of {@code d} from {@code offset} in one go through Sodium's
-         *  bulk writer: each still grows the boxes, and takes the forced color and key. Returns how many went in, 0
-         *  without Sodium; the caller writes the rest a vertex at a time. The silhouette shader reads position, uv
-         *  and color only, so overlay, light and normal are the constants the per-vertex path writes too. */
+        /** Writes {@code count} [x,y,z,u,v] vertices of {@code d} from {@code offset} in blocks: through Sodium's
+         *  bulk writer, or without Sodium as a copy into a plain NEW_ENTITY builder (the mask builder). Each still
+         *  grows the boxes unless the job's bounds did, and takes the forced color and key. Returns how many went in;
+         *  the caller writes the rest a vertex at a time. The silhouette shader reads position, uv and color only, so
+         *  overlay, light and normal are the constants the per-vertex path writes too. */
         int push(float[] d, int offset, int count) {
             // the ints below are laid out as vanilla's byte writes land on a little-endian machine
             if (ByteOrder.nativeOrder() != ByteOrder.LITTLE_ENDIAN) return 0;
             Object writer = SodiumBridge.writer(delegate, DefaultVertexFormat.NEW_ENTITY);
-            if (writer == null) return 0;
+            if (writer == null && !GlintQuads.plainBuilder(delegate, DefaultVertexFormat.NEW_ENTITY)) return 0;
             int color = (key & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255);
             boolean measure = tracking;
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -2232,7 +2243,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                         MemoryUtil.memPutInt(p + 28, 0);
                         MemoryUtil.memPutInt(p + 32, NORMAL_BITS);
                     }
-                    if (!SodiumBridge.push(writer, stack, ptr, n, DefaultVertexFormat.NEW_ENTITY)) return first;
+                    if (writer == null) GlintQuads.copyIn((BufferBuilder) delegate, ptr, n, ENTITY_STRIDE);
+                    else if (!SodiumBridge.push(writer, stack, ptr, n, DefaultVertexFormat.NEW_ENTITY)) return first;
                 }
             }
             return count;
