@@ -132,9 +132,10 @@ public class EquipmentLayerRendererMixin {
         // OWN isolated ring so it doesn't fuse into the wearer's body outline.
         boolean isWings = layerType == EquipmentClientInfo.LayerType.WINGS;
 
-        // The piece's own glint never shows on its trim, and a trim glint goes on the trim alone. Both are masked
-        // against the trim sprite, see CustomGlintRenderer.forArmorGlint. No sprite, no trim, nothing to mask.
-        TextureAtlasSprite trim = glint != null || CustomGlint.hasTrim(itemStack) ? cg_trimSprite(cg_trimSprite) : null;
+        // A trim with a glint of its own keeps the piece's glint off it, and its glint goes on the trim alone. Both
+        // are masked against the trim sprite, see CustomGlintRenderer.forArmorGlint. A trim without one takes the
+        // piece's glint like the rest of the piece, as it does on the item.
+        TextureAtlasSprite trim = CustomGlint.hasTrim(itemStack) ? cg_trimSprite(cg_trimSprite) : null;
         if (glint != null) {
             cg_drawGlint(glint, trim == null ? GlintPipelines.TRIM_NONE : GlintPipelines.TRIM_EXCLUDE, trim, layers,
                     layerType, assetId, model, state, itemStack, poseStack, collector, lightCoords,
