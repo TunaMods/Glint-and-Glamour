@@ -50,8 +50,12 @@ public final class ImmersiveArmorsGlint {
     private static final ThreadLocal<Boolean> CURRENT_TRANSLUCENT = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     /** HEAD of {@code Piece.render}: record the piece being drawn so the {@code renderParts} wrap can fan
-     *  its glint, and RETURN can queue its glow ring. Only arms when the stack has glint or glow. */
+     *  its glint, and RETURN can queue its glow ring. Only arms when the stack has glint or glow. Every piece is
+     *  marked a worn piece until {@link #finish}: a translucent one (the slime set) draws through an entity_*
+     *  type on the wearer's buffer, and the body glint wrapper drew the wearer's glint again for each of its layers,
+     *  which under a pack lands on the body through the layers' empty texels. */
     public static void begin(Object piece, LivingEntity entity, ItemStack stack) {
+        CustomGlintRenderer.beginWornPiece();
         CURRENT_STACK.set(null);
         CURRENT_ENTITY.set(null);
         CURRENT_PIECE.set(null);
@@ -119,6 +123,7 @@ public final class ImmersiveArmorsGlint {
     /** RETURN of {@code Piece.render}: queue the glow ring (keyed on the wearer + CAT_ARMOR so every piece
      *  and the body fold into one ring) and disarm. */
     public static void finish(PoseStack pose, int light) {
+        CustomGlintRenderer.endWornPiece();
         ItemStack stack = CURRENT_STACK.get();
         LivingEntity entity = CURRENT_ENTITY.get();
         Object piece = CURRENT_PIECE.get();
