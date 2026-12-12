@@ -44,6 +44,8 @@ Fixed:
 - ImmediatelyFast: custom glints now show on hotbar items with its HUD batching on
 - Epic Knights: two glinted decorations that differ only in scroll direction, scroll offset or color timing no longer draw with the same scroll and timing
 - Give Item and Give Trim in the wand editor drop the item at your feet when your inventory is full, where it used to be lost
+- With more than 31 glowing things on screen, two that touch each keep their own glow outline
+- Immersive Armors: with a shader pack on, a glinted player wearing the slime armor no longer has a far too bright glint on their body
 
 [1.9.0]
 
