@@ -484,7 +484,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     // Armor pieces and entity bodies: a posed model re-rendered into a record-only buffer at draw time,
     // capturing camera-relative [x,y,z,u,v] per vertex (QUADS order) so the silhouette traces the real
     // shape against {@code tex}. Each job carries an explicit {@code key} from {@link #glowKeyFor} so a
-    // figure's body + all its armor share one id and compose as ONE ring.
+    // figure's body + all its armor share one id and compose as ONE ring. The vertices' bounds follow them in data
+    // (jobCopyWithBounds).
     private record ModelJob(float[] data, int len, ResourceLocation tex, int color, int key, int category,
                             int priority, float[] anchor, int[] scissor, boolean triangles) {}
 
@@ -607,7 +608,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         boolean world = CustomGlintRenderer.isRenderingWorld();
         if (!world && isFpHand()) return;
         GlintProfiler.count(GlintProfiler.Stat.GLOW_JOB);
-        (world ? modelWorldJobs : modelGuiJobs).add(new ModelJob(jobCopy(data, len), len, tex, color, key, category,
+        (world ? modelWorldJobs : modelGuiJobs).add(new ModelJob(jobCopyWithBounds(data, len), len, tex, color, key, category,
                 priority, null, world ? null : captureScissor(), triangles));
     }
 
@@ -867,14 +868,59 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     }
 
     private static float[] jobCopy(float[] data, int len) {
+        return jobCopy(data, len, len);
+    }
+
+    // room floats long at least, data's first len copied in
+    private static float[] jobCopy(float[] data, int len, int room) {
         float[] a = jobArraysUsed < JOB_ARRAYS.size() ? JOB_ARRAYS.get(jobArraysUsed) : null;
-        if (a == null || a.length < len) {
-            a = new float[Math.max(len, a == null ? 0 : a.length * 2)];
+        if (a == null || a.length < room) {
+            a = new float[Math.max(room, a == null ? 0 : a.length * 2)];
             if (jobArraysUsed < JOB_ARRAYS.size()) JOB_ARRAYS.set(jobArraysUsed, a); else JOB_ARRAYS.add(a);
         }
         jobArraysUsed++;
         System.arraycopy(data, 0, a, 0, len);
         return a;
+    }
+
+    // min x, y, z, then max
+    private static final int BOUNDS_FLOATS = 6;
+
+    // A model job's copy of its vertices, with their bounds in the BOUNDS_FLOATS after them (see trackBounds).
+    private static float[] jobCopyWithBounds(float[] data, int len) {
+        float[] a = jobCopy(data, len, len + BOUNDS_FLOATS);
+        float minX = Float.POSITIVE_INFINITY, minY = minX, minZ = minX;
+        float maxX = Float.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+        for (int i = 0; i + VERTEX_FLOATS <= len; i += VERTEX_FLOATS) {
+            float x = a[i], y = a[i + 1], z = a[i + 2];
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+        }
+        a[len] = minX; a[len + 1] = minY; a[len + 2] = minZ;
+        a[len + 3] = maxX; a[len + 4] = maxY; a[len + 5] = maxZ;
+        return a;
+    }
+
+    // The object's boxes from a model job's bounds (the six floats at `at` in d), for a drain under the matrices
+    // beginAccumulation set: true when all eight corners are in front of the camera, where the corners' screen box
+    // holds every vertex's (always, in the GUI). The drain then projects eight points a job where it projected every
+    // vertex: on 1.20.1 a screen of 90 glowing backpacks spent 131 of 208 drain samples doing that (JFR, 2026-12-10).
+    // False for a box that crosses the camera plane, whose corners say nothing about where its visible vertices land;
+    // that job is tracked per vertex.
+    private static boolean trackBounds(float[] d, int at) {
+        for (int c = 0; c < 8; c++) {
+            float x = d[at + ((c & 1) == 0 ? 0 : 3)], y = d[at + ((c & 2) == 0 ? 1 : 4)], z = d[at + ((c & 4) == 0 ? 2 : 5)];
+            if (MW0 * x + MW1 * y + MW2 * z + MW3 <= 1.0e-4f) return false;
+        }
+        for (int c = 0; c < 8; c++) {
+            SilhouetteConsumer.track(d[at + ((c & 1) == 0 ? 0 : 3)], d[at + ((c & 2) == 0 ? 1 : 4)],
+                    d[at + ((c & 4) == 0 ? 2 : 5)]);
+        }
+        return true;
     }
 
     // Set for the duration of the first-person hand pass (armed at the HEAD of
@@ -936,7 +982,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         boolean fp = !gui && isFpContext(ctx);
         // an item a figure in a screen holds: with the figure, in the GUI drain
         boolean figure = !gui && !fp && figureInGui();
-        ModelJob job = new ModelJob(jobCopy(data, len), len, tex, color, key, figure ? CAT_ENTITY : itemCategory(ctx),
+        ModelJob job = new ModelJob(jobCopyWithBounds(data, len), len, tex, color, key, figure ? CAT_ENTITY : itemCategory(ctx),
                 0, gui ? anchor : null, gui || figure ? captureScissor() : null, false);
         if (gui || figure) modelGuiJobs.add(job);
         else if (fp) { snapshotHeldFpMatrices(); modelFpJobs.add(job); }
@@ -2088,6 +2134,8 @@ public final class GlowOutlineRenderer extends RenderStateShard {
     private static final class SilhouetteConsumer implements VertexConsumer {
         private VertexConsumer delegate;
         private int r, g, b, key, argb;
+        // false for a job whose boxes come from its bounds (trackBounds)
+        private boolean tracking = true;
 
         /** {@code color} is the packed 0xRRGGBB glow colour; alpha carries the outline {@code key} instead. */
         SilhouetteConsumer set(VertexConsumer delegate, int color, int key) {
@@ -2097,11 +2145,17 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             this.b = color & 0xFF;
             this.key = key;
             this.argb = (key & 255) << 24 | r << 16 | g << 8 | b;
+            this.tracking = true;
+            return this;
+        }
+
+        SilhouetteConsumer tracking(boolean on) {
+            tracking = on;
             return this;
         }
 
         @Override public VertexConsumer addVertex(float x, float y, float z) {
-            track(x, y, z);
+            if (tracking) track(x, y, z);
             delegate.addVertex(x, y, z);
             return this;
         }
@@ -2111,13 +2165,13 @@ public final class GlowOutlineRenderer extends RenderStateShard {
         // (push writes nothing) 915 of the mod's 3995 render-thread samples over a no-perf-mods suite (JFR).
         @Override public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light,
                                         float nx, float ny, float nz) {
-            track(x, y, z);
+            if (tracking) track(x, y, z);
             delegate.addVertex(x, y, z, argb, u, v, overlay, light, nx, ny, nz);
         }
 
         // One replayed [x,y,z,u,v] vertex, with the overlay, light and normal the element calls wrote.
         void vertex(float x, float y, float z, float u, float v) {
-            track(x, y, z);
+            if (tracking) track(x, y, z);
             delegate.addVertex(x, y, z, argb, u, v, 0, 0, 0.0f, 1.0f, 0.0f);
         }
 
@@ -2159,6 +2213,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
             Object writer = SodiumBridge.writer(delegate, DefaultVertexFormat.NEW_ENTITY);
             if (writer == null) return 0;
             int color = (key & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255);
+            boolean measure = tracking;
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 long ptr = stack.nmalloc(PUSH_VERTICES * ENTITY_STRIDE);
                 for (int first = 0; first < count; first += PUSH_VERTICES) {
@@ -2166,7 +2221,7 @@ public final class GlowOutlineRenderer extends RenderStateShard {
                     for (int i = 0; i < n; i++) {
                         int k = offset + (first + i) * VERTEX_FLOATS;
                         long p = ptr + (long) i * ENTITY_STRIDE;
-                        track(d[k], d[k + 1], d[k + 2]);
+                        if (measure) track(d[k], d[k + 1], d[k + 2]);
                         MemoryUtil.memPutFloat(p, d[k]);
                         MemoryUtil.memPutFloat(p + 4, d[k + 1]);
                         MemoryUtil.memPutFloat(p + 8, d[k + 2]);
