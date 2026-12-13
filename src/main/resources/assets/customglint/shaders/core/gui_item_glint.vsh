@@ -5,7 +5,7 @@
 // scrolls. See GuiRendererMixin / GuiItemGlintRenderState. Pairs with core/gui_item_glint.fsh.
 //
 // Per-layer animation params ride the vertex attributes (the batched GUI path has no per-draw uniform
-// hook): UV1 = the two scroll scalars f,f1 (wall-clock, computed CPU-side so the GUI scroll matches the
+// hook): UV1 = the 2D scroll vector (wall-clock, computed CPU-side so the GUI scroll matches the
 // in-hand glint exactly), UV2 = packed (patternScale, guiScale). UV0 = the atlas slot coords (used both
 // to sample the silhouette mask and to reconstruct item-local coords). Color = the animated layer colour.
 

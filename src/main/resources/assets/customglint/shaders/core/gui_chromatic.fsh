@@ -40,7 +40,7 @@ in float vSpeed;
 out vec4 fragColor;
 
 const float EDGE = 0.1;
-const float DENSITY = 14.0; // global chromatic fineness knob — keep in sync with
+const float DENSITY = 14.0; // global chromatic fineness knob. Keep in sync with
                             // chromatic/chromatic_overlay/chromatic_block so armor/item/GUI match
 
 float hash(vec2 p) {

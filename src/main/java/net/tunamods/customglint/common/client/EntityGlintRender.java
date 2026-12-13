@@ -1764,5 +1764,4 @@ public final class EntityGlintRender {
         if (data != null) return CustomGlintRenderer.computeAnimatedColor(data, 0, CustomGlintRenderer.GLOW_RING_PHASE_OFFSET);
         return 0xFFFFFFFF;
     }
-
 }

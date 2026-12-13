@@ -109,7 +109,6 @@ public final class ItemGlintFoil {
         }
     }
 
-    /** Drops anything recorded but never flushed (a group that threw mid-build). */
     public static void clear() {
         PENDING.clear();
     }

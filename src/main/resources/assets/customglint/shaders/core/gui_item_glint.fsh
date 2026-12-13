@@ -41,7 +41,7 @@ in float vCellIndex; // atlas cell for this design when vAtlasMode == 1
 
 out vec4 fragColor;
 
-// Shared GUI design atlas layout — MUST match CustomGlintRenderer.GUI_ATLAS_* constants. Designs pack into a
+// Shared GUI design atlas layout. MUST match CustomGlintRenderer.GUI_ATLAS_* constants. Designs pack into a
 // square grid of 64px cells, each with a GUTTER-px wrapped border so fract() tiling stays seamless under
 // LINEAR (the bound sampler CLAMPs; the wrap is the gutter, not the hardware). The grid dimension is dynamic
 // (sized CPU-side to the design count so data-pack designs atlas too) and recovered here from the atlas

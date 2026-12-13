@@ -15,7 +15,6 @@ import org.jspecify.annotations.Nullable;
  * direct references to non-mixin classes within it.
  */
 public interface CgGlintHolder {
-    /** Null when the item carries no glint, which is the common case. */
     CustomGlint.@Nullable Data customglint$getGlint();
 
     void customglint$setGlint(CustomGlint.@Nullable Data glint);
