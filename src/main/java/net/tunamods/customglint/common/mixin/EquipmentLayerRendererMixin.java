@@ -116,10 +116,10 @@ public class EquipmentLayerRendererMixin {
         var glintState = CustomGlint.readStateForRender(itemStack);
         CustomGlint.Data glint = glintState.data();
         CustomGlint.Data trimGlint = CustomGlint.readTrim(itemStack);
-        // The piece's own glint never shows on its trim, and a trim glint shows on the trim alone. Vanilla's
-        // trim draws at the armor's own depth, so both glints mask against the trim's sprite instead.
-        TextureAtlasSprite trimSprite = glint != null || trimGlint != null
-                ? cg_trimSprite(itemStack, layerType, assetId) : null;
+        // A trim with a glint of its own keeps the piece's glint off it, and its glint shows on the trim alone.
+        // Vanilla's trim draws at the armor's own depth, so both glints mask against the trim's sprite instead.
+        // A trim without one takes the piece's glint like the rest of the piece.
+        TextureAtlasSprite trimSprite = trimGlint != null ? cg_trimSprite(itemStack, layerType, assetId) : null;
         GlintPipelines.TrimMask outside = trimSprite != null ? CustomGlintRenderer.trimMask(trimSprite, false) : null;
         // Elytra/capes (WINGS) are thin double-sided meshes AND the two folded wings overlap along the spine.
         // In phase the EQUAL depth test already keeps only the nearest surface, but the post-shader overlay
@@ -132,7 +132,7 @@ public class EquipmentLayerRendererMixin {
 
         if (glint != null) cg_drawGlint(glint, outside, layerType, model, state, itemStack, poseStack, collector,
                 lightCoords, playerTextureOverride, layers, isWings);
-        if (trimGlint != null && trimSprite != null) cg_drawGlint(trimGlint, CustomGlintRenderer.trimMask(trimSprite, true),
+        if (trimSprite != null) cg_drawGlint(trimGlint, CustomGlintRenderer.trimMask(trimSprite, true),
                 layerType, model, state, itemStack, poseStack, collector, lightCoords, playerTextureOverride, layers, false);
 
         // Glow outline, independent of the glint (a Glow-Trimmed armor piece with no glint still

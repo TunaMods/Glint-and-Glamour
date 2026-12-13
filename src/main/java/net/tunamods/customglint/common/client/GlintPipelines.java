@@ -495,6 +495,12 @@ public final class GlintPipelines {
                 modelTex, paletteTex, sceneDepth, animation, trim);
     }
 
+    public static RenderType itemChromaticOverlayType(String name, Identifier modelTex, Identifier paletteTex,
+                                                      Identifier sceneDepth, Supplier<Matrix4f> animation, TrimMask offTrim) {
+        return chromaticOverlayType(CHROMATIC_OVERLAY_WING_TRIM_OUT, name, modelTex, paletteTex, sceneDepth, animation,
+                offTrim);
+    }
+
     // LOOSE-occlusion counterpart of chromaticOverlayType on CHROMATIC_OVERLAY_LOOSE, for
     // translucent entity-layer shells (slime outer cube). Identical payload; only the fragment shader's bias
     // differs.
@@ -544,6 +550,11 @@ public final class GlintPipelines {
                                               Identifier sceneDepth, Supplier<Matrix4f> animation, TrimMask trim) {
         return glintOverlayType(trim.inside() ? GLINT_OVERLAY_TRIM_IN : GLINT_OVERLAY_TRIM_OUT, name, grayDesign,
                 cutoutTex, sceneDepth, animation, trim);
+    }
+
+    public static RenderType itemGlintOverlayType(String name, Identifier grayDesign, Identifier cutoutTex,
+                                                  Identifier sceneDepth, Supplier<Matrix4f> animation, TrimMask offTrim) {
+        return glintOverlayType(GLINT_OVERLAY_WING_TRIM_OUT, name, grayDesign, cutoutTex, sceneDepth, animation, offTrim);
     }
 
     // LOOSE-occlusion counterpart of glintOverlayType on GLINT_OVERLAY_LOOSE, for
@@ -676,6 +687,9 @@ public final class GlintPipelines {
     public static final RenderPipeline GLINT_OVERLAY_TRIM_OUT = variant(GLINT_OVERLAY, "glint_overlay_trim_out", "TRIM_OUTSIDE", TRIM_SAMPLER);
     public static final RenderPipeline CHROMATIC_OVERLAY_TRIM_IN = variant(CHROMATIC_OVERLAY, "chromatic_overlay_trim_in", "TRIM_INSIDE", TRIM_SAMPLER);
     public static final RenderPipeline CHROMATIC_OVERLAY_TRIM_OUT = variant(CHROMATIC_OVERLAY, "chromatic_overlay_trim_out", "TRIM_OUTSIDE", TRIM_SAMPLER);
+    // A flat item's overlays are on the wing pipelines, so the piece's glint kept off its trim is too.
+    public static final RenderPipeline GLINT_OVERLAY_WING_TRIM_OUT = variant(GLINT_OVERLAY_WING, "glint_overlay_wing_trim_out", "TRIM_OUTSIDE", TRIM_SAMPLER);
+    public static final RenderPipeline CHROMATIC_OVERLAY_WING_TRIM_OUT = variant(CHROMATIC_OVERLAY_WING, "chromatic_overlay_wing_trim_out", "TRIM_OUTSIDE", TRIM_SAMPLER);
 
     // A piece's trim sprite on the armor trim atlas, and which side of it a glint keeps.
     public record TrimMask(Identifier atlas, float u0, float v0, float u1, float v1, boolean inside) {}

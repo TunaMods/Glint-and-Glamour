@@ -20,6 +20,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
@@ -279,9 +280,11 @@ public final class EntityGlintRender {
         final PoseStack.Pose pose;
         final int light;
         final int color;
+        // The item this node belongs to, null for a node on its own. See CgGlintHolder.customglint$getGlowGroup.
+        @Nullable final Object group;
         ItemOutlineJob(List<BakedQuad> quads,
-                       PoseStack.Pose pose, int light, int color) {
-            this.quads = quads; this.pose = pose; this.light = light; this.color = color;
+                       PoseStack.Pose pose, int light, int color, @Nullable Object group) {
+            this.quads = quads; this.pose = pose; this.light = light; this.color = color; this.group = group;
         }
     }
 
@@ -436,6 +439,14 @@ public final class EntityGlintRender {
     public static void queueItemOutline(List<BakedQuad> quads, PoseStack.Pose pose, int light,
             @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp,
             boolean heldFirstPerson) {
+        queueItemOutline(quads, pose, light, glint, glowing, glowColors, glowSpeed, glowInterp, heldFirstPerson, null);
+    }
+
+    // group: the item the quads are one node of. Nodes of one item ring as one object, where an id each rang the
+    // inner node (a trim layer over its piece) against the outer one in specks all over the piece.
+    public static void queueItemOutline(List<BakedQuad> quads, PoseStack.Pose pose, int light,
+            @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp,
+            boolean heldFirstPerson, @Nullable Object group) {
         GlintProfiler.count(Stat.GLOW_JOB);
         if (pose == null || !pose.pose().isFinite()) return;
         if (quads == null || quads.isEmpty()) return;
@@ -443,7 +454,8 @@ public final class EntityGlintRender {
         if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
         int[] gc = glowColors == null ? NO_COLORS : glowColors;
         if (!glowing && gc.length == 0) return;
-        ItemOutlineJob job = new ItemOutlineJob(quads, keep(pose), light, resolveOutlineColor(glint, gc, glowSpeed, glowInterp));
+        ItemOutlineJob job = new ItemOutlineJob(quads, keep(pose), light,
+                resolveOutlineColor(glint, gc, glowSpeed, glowInterp), group);
         (heldFirstPerson ? HELD_FP_OUTLINES : ITEM_OUTLINES).add(job);
     }
 
@@ -551,10 +563,13 @@ public final class EntityGlintRender {
         final int layerIdx;
         final int colorIdx;
         final int color;
+        // The item's armor trim sprite when this glint is the piece's own: it stays off the trim. Null otherwise.
+        // A job with no glint writes the quads' depth alone (queueItemOverlayDepth).
+        @Nullable final TextureAtlasSprite trim;
         ChromaItemJob(List<BakedQuad> quads, PoseStack.Pose pose, int light, CustomGlint.Data glint,
-                      int layerIdx, int colorIdx, int color) {
+                      int layerIdx, int colorIdx, int color, @Nullable TextureAtlasSprite trim) {
             this.quads = quads; this.pose = pose; this.light = light; this.glint = glint; this.layerIdx = layerIdx;
-            this.colorIdx = colorIdx; this.color = color;
+            this.colorIdx = colorIdx; this.color = color; this.trim = trim;
         }
     }
 
@@ -630,11 +645,28 @@ public final class EntityGlintRender {
     // per quad and tints it with color.
     public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
                                              int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson) {
+        queueGlintOverlayItem(quads, pose, glint, layerIdx, colorIdx, color, light, heldFirstPerson, null);
+    }
+
+    // The depth of an item's quads with no glint drawn on them, for a piece whose trim has a glint and which has
+    // none of its own. The trim's glint tests against the item's own nearest faces (the wing pipelines, see the
+    // drain); with only the trim's quads in that depth, the trim on the far side of a held piece showed through it.
+    public static void queueItemOverlayDepth(List<BakedQuad> quads, PoseStack.Pose pose, boolean heldFirstPerson) {
+        if (pose == null || !pose.pose().isFinite() || quads == null || quads.isEmpty()) return;
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        (heldFirstPerson ? HELD_FP_CHROMA_ITEMS : CHROMA_ITEMS)
+                .add(new ChromaItemJob(quads, keep(pose), 0, null, 0, 0, 0, null));
+    }
+
+    // trim: the item's armor trim sprite, for the piece's own glint, which then skips the trim's quads and texels.
+    public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
+                                             int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson,
+                                             @Nullable TextureAtlasSprite trim) {
         if (pose == null || !pose.pose().isFinite()) return;
         if (quads == null || quads.isEmpty() || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
         GlintProfiler.count(Stat.CHROMA_JOB);
-        ChromaItemJob job = new ChromaItemJob(quads, keep(pose), light, glint, layerIdx, colorIdx, color);
+        ChromaItemJob job = new ChromaItemJob(quads, keep(pose), light, glint, layerIdx, colorIdx, color, trim);
         (heldFirstPerson ? HELD_FP_CHROMA_ITEMS : CHROMA_ITEMS).add(job);
     }
 
@@ -700,7 +732,8 @@ public final class EntityGlintRender {
             List<BakedQuad> prepassedQuads = null;
             PoseStack.Pose prepassedPose = null;
             for (ChromaItemJob job : itemJobs) {
-                boolean chroma = CustomGlint.isChromatic(job.glint.layers()[job.layerIdx]);
+                boolean depthOnly = job.glint == null;
+                boolean chroma = !depthOnly && CustomGlint.isChromatic(job.glint.layers()[job.layerIdx]);
                 qi.setLightCoords(job.light);
                 qi.setColor(chroma ? 0xFFFFFFFF : job.color);
                 boolean prepassed = job.quads == prepassedQuads && prepassedPose != null
@@ -711,27 +744,43 @@ public final class EntityGlintRender {
                 // a fixed atlas samples the wrong texels and the glint fills the whole quad or vanishes.
                 // An item's quads nearly always share one atlas, so its two buffers are looked up once per atlas
                 // change rather than per quad.
-                Identifier lastAtlas = null;
-                VertexConsumer depthVc = null, colorVc = null;
-                for (BakedQuad quad : job.quads) {
-                    Identifier atlas = quad.materialInfo().sprite().atlasLocation();
-                    if (atlas != lastAtlas) {
-                        lastAtlas = atlas;
-                        // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must hide
-                        // its own far faces. Iris draws the held item with a squashed hand depth, so the scene-depth
-                        // test can't, and the colour pass (wing pipeline, LEQUAL) keeps only the nearest face per pixel.
-                        if (!prepassed) {
-                            RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
-                            depthVc = bs.getBuffer(depthRt);
-                            prepass.add(depthRt);
+                // The depth pre-pass first and the colour after it, each over all the quads: a quad written to
+                // one and then the other switched the batch's writer per quad, and a type that is cut in on has
+                // the rest of its vertices copied (GlintBatch.joined).
+                for (int pass = prepassed ? 1 : 0; pass < 2; pass++) {
+                    boolean depthPass = pass == 0;
+                    if (!depthPass && depthOnly) break;
+                    Identifier lastAtlas = null;
+                    TextureAtlasSprite lastSprite = null;
+                    VertexConsumer vc = null;
+                    for (BakedQuad quad : job.quads) {
+                        TextureAtlasSprite sprite = quad.materialInfo().sprite();
+                        if (job.trim != null && CustomGlintRenderer.isItemTrimSprite(sprite)) continue;
+                        Identifier atlas = sprite.atlasLocation();
+                        // A glint kept off the trim is masked per sprite, see CustomGlintRenderer.itemTrimMask.
+                        if (atlas != lastAtlas || job.trim != null && sprite != lastSprite) {
+                            lastAtlas = atlas;
+                            lastSprite = sprite;
+                            if (depthPass) {
+                                // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must
+                                // hide its own far faces. Iris draws the held item with a squashed hand depth, so the
+                                // scene-depth test can't, and the colour pass (wing pipeline, LEQUAL) keeps only the
+                                // nearest face per pixel.
+                                RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
+                                vc = bs.getBuffer(depthRt);
+                                prepass.add(depthRt);
+                            } else {
+                                GlintPipelines.TrimMask offTrim = job.trim == null ? null
+                                        : CustomGlintRenderer.itemTrimMask(job.trim, sprite, false);
+                                RenderType rt = chroma
+                                        ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas, offTrim)
+                                        : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx,
+                                                job.colorIdx, atlas, offTrim);
+                                vc = rt == null ? null : bs.getBuffer(rt);
+                            }
                         }
-                        RenderType rt = chroma
-                                ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas)
-                                : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas);
-                        colorVc = rt == null ? null : bs.getBuffer(rt);
+                        if (vc != null) vc.putBakedQuad(job.pose, quad, qi);
                     }
-                    if (depthVc != null) depthVc.putBakedQuad(job.pose, quad, qi);
-                    if (colorVc != null) colorVc.putBakedQuad(job.pose, quad, qi);
                 }
             }
             // Depth first (writes the nearest wing or item face into the isolated depth), then colour (wing and
