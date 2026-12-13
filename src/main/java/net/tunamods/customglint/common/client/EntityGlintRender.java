@@ -38,6 +38,7 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -974,18 +975,23 @@ public final class EntityGlintRender {
                 CustomGlintRenderer.resetGlowMaskBox();
                 CustomGlintRenderer.accumulateGlowMask(scratch, job.model,
                         CustomGlintRenderer.glowMaskRT(job.texture), job.light, job.color, glowKey);
-                addObject(objects, CustomGlintRenderer.glowMaskBox(), cat);
+                addObject(objects, CustomGlintRenderer.glowMaskBox(), cat, glowKey >>> 8);
             }
             // Quad items: re-emit per sprite atlas; no setupAnim, item quads are self-contained.
             for (ItemOutlineJob job : g.items) {
+                int glowKey = job.group != null ? CustomGlintRenderer.glowKeyFor(job.group, itemCat)
+                        : CustomGlintRenderer.nextGlowKey(itemCat);
                 CustomGlintRenderer.resetGlowMaskBox();
-                CustomGlintRenderer.accumulateItemGlowMask(job.pose, job.quads, job.light, job.color, itemCat);
-                addObject(objects, CustomGlintRenderer.glowMaskBox(), itemCat);
+                CustomGlintRenderer.accumulateItemGlowMask(job.pose, job.quads, job.light, job.color, glowKey);
+                addObject(objects, CustomGlintRenderer.glowMaskBox(), itemCat, glowKey >>> 8);
             }
             boolean flushBodies = isEntityGroup && hasBodyGlow;
             if (flushBodies) {
-                for (float[] b : CustomGlintRenderer.bodyGlowBoxes()) {
-                    addObject(objects, b[0] <= b[3] ? b : null, CustomGlintRenderer.CAT_ENTITY);
+                List<float[]> boxes = CustomGlintRenderer.bodyGlowBoxes();
+                for (int i = 0; i < boxes.size(); i++) {
+                    float[] b = boxes.get(i);
+                    addObject(objects, b[0] <= b[3] ? b : null, CustomGlintRenderer.CAT_ENTITY,
+                            CustomGlintRenderer.bodyGlowObject(i));
                 }
             }
 
@@ -995,6 +1001,7 @@ public final class EntityGlintRender {
                 if (flushBodies) CustomGlintRenderer.discardBodyGlow();
                 continue;
             }
+            int[] movedIds = assignMaskIds();
 
             // Clear where this group's composites READ: each pass samples ±search texels past its rect, and a
             // leftover silhouette from an earlier group in that margin rings as an axis-aligned box. The group's
@@ -1013,7 +1020,7 @@ public final class EntityGlintRender {
                 // body + worn armor compose as one ring.
                 RenderSystem.outputColorTextureOverride = mask.getColorTextureView();
                 RenderSystem.outputDepthTextureOverride = mask.getDepthTextureView();
-                CustomGlintRenderer.flushGlowMask(mask, CLEAR, CLEAR_DEPTH, flushBodies);
+                CustomGlintRenderer.flushGlowMask(mask, CLEAR, CLEAR_DEPTH, flushBodies, movedIds);
             } finally {
                 RenderSystem.outputColorTextureOverride = null;
                 RenderSystem.outputDepthTextureOverride = null;
@@ -1054,7 +1061,7 @@ public final class EntityGlintRender {
     // the box here only widens the rect.
     private static final float NEAR_W = 0.01f;
 
-    private record OutlineObject(float[] box, int category) {}
+    private record OutlineObject(float[] box, int category, int object) {}
 
     // One group's objects at a time; planPasses reads the list before the next group fills it.
     private static final List<OutlineObject> GROUP_OBJECTS = new ArrayList<>();
@@ -1113,8 +1120,81 @@ public final class EntityGlintRender {
         return rowV;
     }
 
-    private static void addObject(List<OutlineObject> objects, @Nullable float[] box, int category) {
-        if (box != null) objects.add(new OutlineObject(box, category));
+    private static void addObject(List<OutlineObject> objects, @Nullable float[] box, int category, int object) {
+        if (box != null) objects.add(new OutlineObject(box, category, object));
+    }
+
+    // The padded rect of each object planPasses last sized, {x0, y0, x1, y1, object} each, for assignMaskIds.
+    private static int[] objectRects = new int[5 * 64];
+    private static int objectRectCount;
+    // By object number: the id an object moves to (0 keeps the one written), and the id it ends up with.
+    private static int[] movedMaskIds = new int[64], chosenMaskIds = new int[64];
+    private static final int[] MASK_ID_OWNER = new int[32];
+
+    /**
+     * The mask has 31 object ids and the running one wraps, so past 31 glowing things in a group two of them
+     * carry the same id, and the composite draws no ring between two shapes of one id: where they overlapped on
+     * screen they ringed as one merged shape. This gives every object an id none of the objects within ring
+     * reach of it has, keeping the written one wherever that already holds. As 1.21.1 and 1.20.1 do it.
+     *
+     * <p>Two objects can only ring against each other where their padded rects overlap: a ring pixel of one lies
+     * inside its own box and within the other's reach, and the pad is that reach.
+     *
+     * @return ids by object number for the objects that have to move, null when none does
+     */
+    @Nullable
+    private static int[] assignMaskIds() {
+        int count = objectRectCount;
+        int[] rects = objectRects;
+        int[] owner = MASK_ID_OWNER;
+        Arrays.fill(owner, 0);
+        boolean shared = false;
+        int highest = 0;
+        for (int i = 0; i < count; i++) {
+            int object = rects[i * 5 + 4];
+            if (object <= 0) return null;
+            highest = Math.max(highest, object);
+            int id = (object - 1) % 31 + 1;
+            if (owner[id] == 0) owner[id] = object;
+            else if (owner[id] != object) shared = true;
+        }
+        if (!shared) return null;
+        if (movedMaskIds.length <= highest) {
+            movedMaskIds = new int[highest * 2];
+            chosenMaskIds = new int[highest * 2];
+        }
+        int[] moved = movedMaskIds, chosen = chosenMaskIds;
+        Arrays.fill(moved, 0);
+        Arrays.fill(chosen, 0);
+        boolean any = false;
+        for (int i = 0; i < count; i++) {
+            int object = rects[i * 5 + 4];
+            if (chosen[object] != 0) continue;
+            int taken = 0;
+            for (int a = i; a < count; a++) {
+                int ra = a * 5;
+                if (rects[ra + 4] != object) continue;
+                for (int b = 0; b < count; b++) {
+                    int rb = b * 5;
+                    int id = chosen[rects[rb + 4]];
+                    if (id == 0 || rects[rb + 4] == object) continue;
+                    if (rects[ra] < rects[rb + 2] && rects[rb] < rects[ra + 2]
+                            && rects[ra + 1] < rects[rb + 3] && rects[rb + 1] < rects[ra + 3]) {
+                        taken |= 1 << id;
+                    }
+                }
+            }
+            int written = (object - 1) % 31 + 1;
+            int free = ~taken & 0xFFFFFFFE;
+            // Only an object in reach of 31 others finds none free; it keeps the one it has.
+            int id = (taken & 1 << written) == 0 || free == 0 ? written : Integer.numberOfTrailingZeros(free);
+            chosen[object] = id;
+            if (id != written) {
+                moved[object] = id;
+                any = true;
+            }
+        }
+        return any ? moved : null;
     }
 
     // Overlapping rects merge so the passes stay disjoint; each pass keeps the widest radius it took in.
@@ -1122,6 +1202,7 @@ public final class EntityGlintRender {
     private static List<OutlinePass> planPasses(List<OutlineObject> objects, @Nullable Matrix4f mvp,
                                                 boolean distanceThinning, int downscale, int mainW, int mainH) {
         List<OutlinePass> passes = new ArrayList<>();
+        objectRectCount = 0;
         if (objects.isEmpty()) return passes;
         if (mvp == null) {
             int search = 1;
@@ -1142,6 +1223,13 @@ public final class EntityGlintRender {
             int x1 = (int) Math.ceil(Math.clamp(s[2] + pad, 0.0f, mainW));
             int y1 = (int) Math.ceil(Math.clamp(s[3] + pad, 0.0f, mainH));
             if (x1 <= x0 || y1 <= y0) continue;
+            int at = objectRectCount++ * 5;
+            if (at == objectRects.length) objectRects = Arrays.copyOf(objectRects, at * 2);
+            objectRects[at] = x0;
+            objectRects[at + 1] = y0;
+            objectRects[at + 2] = x1;
+            objectRects[at + 3] = y1;
+            objectRects[at + 4] = o.object();
             addMerged(rects, new int[]{x0, y0, x1, y1, search});
         }
         if (rects.isEmpty()) return passes;
