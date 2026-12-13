@@ -1,9 +1,13 @@
 package net.tunamods.customglint.common.mixin;
 
 import net.minecraft.client.gui.render.pip.PictureInPictureRenderer;
+import net.minecraft.client.renderer.Projection;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
+import org.joml.Matrix4f;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -24,6 +28,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(PictureInPictureRenderer.class)
 public class PictureInPictureRendererMixin {
 
+    @Shadow @Final private Projection projection;
+
     @Inject(method = "prepare", at = @At("HEAD"), require = 0)
     private void cg_beginPicture(CallbackInfo ci) {
         CustomGlintRenderer.setGuiPicture(true);
@@ -35,7 +41,7 @@ public class PictureInPictureRendererMixin {
                     shift = At.Shift.AFTER),
             require = 0)
     private void cg_drainPicture(CallbackInfo ci) {
-        EntityGlintRender.drainGuiFigureOutlines();
+        EntityGlintRender.drainGuiFigureOutlines(projection.getMatrix(new Matrix4f()));
     }
 
     @Inject(method = "prepare", at = @At("RETURN"), require = 0)
