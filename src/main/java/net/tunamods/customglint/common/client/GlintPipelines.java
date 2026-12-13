@@ -29,8 +29,6 @@ import java.util.function.Supplier;
 
 import net.tunamods.customglint.common.CustomGlint;
 
-import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
-
 /**
  * The 26.1 render-pipeline foundation for the glint backend. Split out of
  * {@link CustomGlintRenderer} so the immutable GPU building blocks live in one place and can be reused
@@ -50,11 +48,6 @@ import static net.tunamods.customglint.CustomGlintMod.MOD_ID;
  */
 public final class GlintPipelines {
     private GlintPipelines() {}
-
-    // True for a pipeline of this mod's: every one is located under customglint:.
-    public static boolean isOwn(RenderPipeline pipeline) {
-        return MOD_ID.equals(pipeline.getLocation().getNamespace());
-    }
 
     // The scene-depth sampler bound by every pass that decides occlusion in-shader.
     private static final BindGroupLayout DEPTH_SAMPLER = BindGroupLayout.builder().withUniform("DepthSampler", UniformType.COMBINED_IMAGE_SAMPLER).build();
@@ -627,7 +620,7 @@ public final class GlintPipelines {
     // itself need not animate.
     public static Matrix4f chromaticMatrix(double speed, float patternScale, int colorCount, float seedPacked) {
         float s = Math.max(0.0001f, patternScale); // floor: a 0 scale collapses the UV transform to a point
-        Matrix4f m = new Matrix4f().translation(0.5f, 0.5f, 0.0f);
+        Matrix4f m = animationMatrix().translation(0.5f, 0.5f, 0.0f);
         m.scale(s, s, 1.0f);
         m.translate(-0.5f, -0.5f, 0.0f);
         m.m20((float) speed);
@@ -815,11 +808,11 @@ public final class GlintPipelines {
             // No animation, so each color of a simultaneous layer would otherwise sample the SAME UV and
             // stack exactly on top of one another. Spread them by their phase (same per-color offset the
             // animated path folds into f) so the colors fan out across the pattern instead of overlapping.
-            return new Matrix4f().translation(scrollOffset + phase, 0.0f, 0.0f);
+            return animationMatrix().translation(scrollOffset + phase, 0.0f, 0.0f);
         }
         float drift = scrollDrift(Util.getMillis(), speed, phase);
         float[] dir = scrollUnit(scrollDir);
-        return new Matrix4f().translation(drift * dir[0], drift * dir[1], 0.0f);
+        return animationMatrix().translation(drift * dir[0], drift * dir[1], 0.0f);
     }
 
     // How far a scrolling layer has drifted along its direction at millis, in UV. The GUI glint overlay packs
@@ -827,6 +820,17 @@ public final class GlintPipelines {
     public static float scrollDrift(long millis, double speed, float phase) {
         long t = (long) (millis * 8.0 * speed);
         return (float) (t % 110000L) / 110000.0F + phase + (float) (t % 30000L) / 30000.0F;
+    }
+
+    // On while GlintBatch.prepare reads its draws' texture matrices: it copies each into the draw's own before it
+    // asks for the next, so they share one. Off, a matrix goes to vanilla's
+    // RenderType.prepare, whose uniform storage keeps the last transform it wrote to skip an equal one; a shared
+    // matrix there would equal itself and the next glint type's write would be skipped.
+    static boolean sharedAnimationMatrix;
+    private static final Matrix4f ANIMATION_SCRATCH = new Matrix4f();
+
+    private static Matrix4f animationMatrix() {
+        return sharedAnimationMatrix ? ANIMATION_SCRATCH : new Matrix4f();
     }
 
     // Isolated glow-outline pipeline (parallel framegraph outline target)

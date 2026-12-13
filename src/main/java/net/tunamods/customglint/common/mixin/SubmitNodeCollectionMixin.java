@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.UvMapping;
 import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -138,15 +139,31 @@ public class SubmitNodeCollectionMixin {
      * {@code ItemRendererMixin} keeps vanilla from baking its own glint into those quads). Solid and translucent
      * quads go separately so each lands after the item quads it covers. Under an active shader pack nothing
      * draws in-phase (an in-phase glint goes SOLID); {@code ItemRendererMixin} queues the overlay drain instead.
+     *
+     * <p>A trimmed armor piece whose trim has a glint gets that glint on the trim's quads, foiled or not, and its
+     * own glint stays off the trim. An icon's are drawn by {@code GuiRendererMixin}.
      */
     @Inject(method = "submitItem", at = @At("HEAD"), require = 0)
     private void cg_itemGlint(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords, int overlayCoords,
             int outlineColor, int[] tintLayers, ItemQuads quads, ItemStackRenderState.FoilType foilType, CallbackInfo ci) {
-        CustomGlint.Data glint = GlintCarrier.SUBMIT_GLINT.get();
-        if (glint == null || foilType == ItemStackRenderState.FoilType.NONE || CustomGlintRenderer.isShaderPackActive()) return;
+        if (CustomGlintRenderer.isShaderPackActive()) return;
         OrderedSubmitNodeCollector self = (OrderedSubmitNodeCollector) (Object) this;
-        GlintFeatureRenderer.submitItemGlint(self, glint, poseStack.last(), quads.solid(), lightCoords, overlayCoords, false);
-        GlintFeatureRenderer.submitItemGlint(self, glint, poseStack.last(), quads.translucent(), lightCoords, overlayCoords, true);
+        PoseStack.Pose pose = poseStack.last();
+        CustomGlint.Data trimGlint = displayContext == ItemDisplayContext.GUI ? null : GlintCarrier.SUBMIT_TRIM_GLINT.get();
+        TextureAtlasSprite trim = trimGlint != null ? GlintCarrier.SUBMIT_TRIM_SPRITE.get() : null;
+        if (trim != null) {
+            GlintFeatureRenderer.submitItemTrimGlint(self, trimGlint, pose, quads.solid(), lightCoords, overlayCoords, false, trim);
+            GlintFeatureRenderer.submitItemTrimGlint(self, trimGlint, pose, quads.translucent(), lightCoords, overlayCoords, true, trim);
+        }
+        CustomGlint.Data glint = GlintCarrier.SUBMIT_GLINT.get();
+        if (glint == null || foilType == ItemStackRenderState.FoilType.NONE) return;
+        if (trim == null) {
+            GlintFeatureRenderer.submitItemGlint(self, glint, pose, quads.solid(), lightCoords, overlayCoords, false);
+            GlintFeatureRenderer.submitItemGlint(self, glint, pose, quads.translucent(), lightCoords, overlayCoords, true);
+        } else {
+            GlintFeatureRenderer.submitItemGlintOffTrim(self, glint, pose, quads.solid(), lightCoords, overlayCoords, false, trim);
+            GlintFeatureRenderer.submitItemGlintOffTrim(self, glint, pose, quads.translucent(), lightCoords, overlayCoords, true, trim);
+        }
     }
 
     // The quad-item twin of cg_muteVanillaModelGlow: dropped and 3rd-person held items whose
