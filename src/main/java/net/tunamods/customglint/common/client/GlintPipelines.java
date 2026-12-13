@@ -123,7 +123,7 @@ public final class GlintPipelines {
     // the custom vertex+fragment shader, the two-UV-payload vertex format, a second sampler (Sampler1
     // = the grayscale design; Sampler0 = the cached item slot), and BlendFunction.GLINT so
     // the overlay squares + adds onto the icon exactly like the world glint. GuiRendererMixin emits
-    // one GuiItemGlintRenderState per glint layer/colour as a glyph, so it draws on top of the icon.
+    // one GuiItemGlintRenderState per glint layer as a glyph, so it draws on top of the icon.
     public static final RenderPipeline GUI_ITEM_GLINT = derive(RenderPipelines.GUI_TEXTURED)
             .withLocation(CustomGlint.res("pipeline/gui_item_glint"))
             .withVertexShader(GUI_ITEM_GLINT_SHADER)
@@ -152,6 +152,31 @@ public final class GlintPipelines {
             .withBindGroupLayout(BindGroupLayouts.SAMPLER1)
             .withColorTargetState(new ColorTargetState(BlendFunction.GLINT))
             .build();
+
+    // The two GUI overlays on an icon whose armor trim has a glint, for both of its glints: the trim's, on the trim's
+    // texels alone, and the piece's own, kept off them. Sampler2 is the trim sprite's atlas. Where the sprite sits
+    // on it, and which of the two glints a glyph is, ride a normal and a line width added to the vertex format
+    // (GuiItemGlintRenderState.setTrimPlace), so every glyph of every such icon shares one pipeline and batches.
+    public static final VertexFormat GUI_GLINT_TRIM_FORMAT = VertexFormat.builder(0)
+            .addAttribute("Position", GpuFormat.RGB32_FLOAT)
+            .addAttribute("UV0", GpuFormat.RG32_FLOAT)
+            .addAttribute("UV1", GpuFormat.RG16_SINT)
+            .addAttribute("UV2", GpuFormat.RG16_SINT)
+            .addAttribute("Color", GpuFormat.RGBA8_UNORM)
+            .addAttribute("Normal", GpuFormat.RGBA8_SNORM)
+            .addAttribute("LineWidth", GpuFormat.R32_FLOAT)
+            .build();
+    public static final RenderPipeline GUI_ITEM_GLINT_TRIM = trimMasked(GUI_ITEM_GLINT);
+    public static final RenderPipeline GUI_ITEM_CHROMATIC_TRIM = trimMasked(GUI_ITEM_CHROMATIC);
+
+    private static RenderPipeline trimMasked(RenderPipeline base) {
+        return derive(base)
+                .withLocation(base.getLocation().withSuffix("_trim"))
+                .withShaderDefine("TRIM_MASK")
+                .withVertexBinding(0, GUI_GLINT_TRIM_FORMAT)
+                .withBindGroupLayout(BindGroupLayouts.SAMPLER2)
+                .build();
+    }
 
     // Silhouette shader for the isolated glow target: writes a per-fragment distance falloff into the
     // mask's alpha (read by the composite as a 0..1 thickness scale) so the ring thins with distance like
