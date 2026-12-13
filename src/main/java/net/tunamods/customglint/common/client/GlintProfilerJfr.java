@@ -44,6 +44,9 @@ final class GlintProfilerJfr {
             Recording r = new Recording(Configuration.getConfiguration("profile"));
             r.enable("jdk.ObjectAllocationSample").with("throttle", ALLOCATION_RATE).withStackTrace();
             r.enable("jdk.ExecutionSample").with("period", EXECUTION_PERIOD).withStackTrace();
+            // A thread inside a native call (a GL call into the driver) is only in these samples, and "profile" takes
+            // one every 20 ms, too few to show the time a draw or an upload spends in the driver.
+            r.enable("jdk.NativeMethodSample").with("period", EXECUTION_PERIOD).withStackTrace();
             r.setToDisk(toDisk);
             r.start();
             return r;
