@@ -194,8 +194,6 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // Procedural chromatic glint
-
     // Custom procedural-chromatic shader (vertex + fragment): synthesises an oil-slick from value-noise
     // instead of sampling a design texture; Sampler1 carries the up-to-8-colour palette. Files at
     // assets/customglint/shaders/core/chromatic.{vsh,fsh}.
@@ -374,8 +372,6 @@ public final class GlintPipelines {
             .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
             .build();
 
-    // Wing depth pre-pass (folded-elytra spine-seam fix, shader path only)
-
     // Depth-only wing pre-pass shader (vertex + fragment): writes depth on the wing cutout shape and nothing
     // to colour. Files at assets/customglint/shaders/core/overlay_depth.{vsh,fsh}.
     public static final Identifier OVERLAY_DEPTH_SHADER = CustomGlint.res("core/overlay_depth");
@@ -430,8 +426,6 @@ public final class GlintPipelines {
         return RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
     }
 
-    // CLAMP + NEAREST sampler for the palette strip, colours are read by exact texelFetch, so no
-    // wrap or interpolation is wanted.
     public static GpuSampler paletteSampler() {
         return clampNearest();
     }
@@ -736,8 +730,6 @@ public final class GlintPipelines {
         return animated(name, b, layering, animation);
     }
 
-    // Item-glint animation (forGlint variant)
-
     /** Unit UV-drift vector for a {@link CustomGlint} {@code SCROLL_*} direction. The pattern *appears* to
      *  move opposite to the UV drift, so these are negated from the screen direction: e.g. East (pattern
      *  moves right) drifts UV left (-U). Texture-V runs DOWN, so North (pattern up) drifts +V.
@@ -752,7 +744,7 @@ public final class GlintPipelines {
             case CustomGlint.SCROLL_SW -> SU_SW;
             case CustomGlint.SCROLL_S  -> SU_S;
             case CustomGlint.SCROLL_SE -> SU_SE;
-            default -> SU_STATIC; // SCROLL_STATIC
+            default -> SU_STATIC;
         };
     }
 

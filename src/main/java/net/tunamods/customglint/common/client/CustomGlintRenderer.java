@@ -1215,8 +1215,6 @@ public final class CustomGlintRenderer {
         return colors.length == 0 ? CHROMATIC_EMPTY_PALETTE : colors;
     }
 
-    // Public accessor for the GUI overlay path: the cached palette-strip texture for colors
-    // (same texture the world chromatic RenderType binds to Sampler1).
     public static Identifier paletteTexture(int[] colors) {
         return getPaletteTexture(colors);
     }
