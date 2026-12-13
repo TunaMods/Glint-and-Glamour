@@ -484,7 +484,7 @@ public final class CustomGlintRenderer {
             RenderType maskRT, int packedLight, int color, int glowKey) {
         if (model == null || maskRT == null) return;
         int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
-        VertexConsumer c = GLOW_MASK.mask(maskRT, ARGB.color(glowKey, r, g, b), glowMaskBox);
+        VertexConsumer c = GLOW_MASK.mask(maskRT, ARGB.color(glowKey & 0x7F, r, g, b), glowMaskBox, glowKey >>> 8);
         model.renderToBuffer(pose, c, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
     }
     //endregion
@@ -502,9 +502,12 @@ public final class CustomGlintRenderer {
     // One camera-relative silhouette AABB per body and per layer, filled while the model draws. The drain
     // scissors the composite passes to them.
     private static final List<float[]> bgTightBoxes = new ArrayList<>();
+    // The object number of each box in bgTightBoxes.
+    private static int[] bgBoxObjects = new int[64];
     // Per-frame per-object mask key stamped into the vertex-colour alpha so the id-aware composite
     // (post/glow_outline_id) keeps each silhouette's outline separate AND picks a per-category thickness.
     // key = (category << 5) | id : top 2 bits = category, low 5 = a running 1..31 id. Reset in resetBodyGlow.
+    // Above those 7 bits a key carries its object's number in the drain (1, 2, ...), which never wraps.
     private static int glowIdCounter = 0;
     // Outline category, top 2 bits of the mask key, indexes THICKNESS[] in post/glow_outline_id.
     // CAT_ITEM = 3rd-person held + dropped; CAT_HELD_FP = first-person held.
@@ -517,9 +520,12 @@ public final class CustomGlintRenderer {
     }
     // Ids handed out since the last drain. At exactly one, the mask being composited holds a single object.
     private static int glowIdsAllocated;
-    // Mask key = (category << 5) | id (1..127). The composite separates objects by key and reads the
-    // per-category outline thickness from the category bits.
-    public static int nextGlowKey(int category) { return (category << 5) | nextGlowId(); }
+    // A new object's key: its number above the 7 mask bits, (category << 5) | id. The composite separates
+    // objects by those bits and reads the per-category outline thickness from the category.
+    public static int nextGlowKey(int category) {
+        int id = nextGlowId();
+        return (glowIdsAllocated << 8) | (category << 5) | id;
+    }
 
     // One id per outline IDENTITY, shared by every silhouette that belongs to it, an entity's body and
     // ALL its worn armor (identity = the entity render-state instance), or a special item's sub-models
@@ -531,8 +537,7 @@ public final class CustomGlintRenderer {
     // Mask key for a silhouette belonging to identity: that identity's shared id (allocated on
     // first use this frame) combined with category for per-category thickness.
     public static int glowKeyFor(Object identity, int category) {
-        int id = GLOW_ID_BY_IDENTITY.computeIfAbsent(identity, k -> nextGlowId());
-        return (category << 5) | id;
+        return GLOW_ID_BY_IDENTITY.computeIfAbsent(identity, k -> nextGlowKey(0)) | (category << 5);
     }
 
     // Wraps a glowing entity body's draw buffer so its SINGLE model walk fans into both the normal body
@@ -582,7 +587,10 @@ public final class CustomGlintRenderer {
         // Added now, filled as the model draws through the returned consumer, complete by drain time.
         float[] tight = {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
                 Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY};
-        VertexConsumer mask = GLOW_BODY.mask(rt, ARGB.color(glowKeyFor(entityState, CAT_ENTITY), r, g, b), tight);
+        int glowKey = glowKeyFor(entityState, CAT_ENTITY);
+        VertexConsumer mask = GLOW_BODY.mask(rt, ARGB.color(glowKey & 0x7F, r, g, b), tight, glowKey >>> 8);
+        if (bgTightBoxes.size() == bgBoxObjects.length) bgBoxObjects = Arrays.copyOf(bgBoxObjects, bgBoxObjects.length * 2);
+        bgBoxObjects[bgTightBoxes.size()] = glowKey >>> 8;
         bgTightBoxes.add(tight);
         // A layer fanning before its body (rare) still needs the entity group to be processed.
         bodyGlowPresent = true;
@@ -593,6 +601,8 @@ public final class CustomGlintRenderer {
 
     // Live list, valid only during the drain. A model that never drew leaves its empty sentinel (min > max).
     public static List<float[]> bodyGlowBoxes() { return bgTightBoxes; }
+
+    public static int bodyGlowObject(int box) { return bgBoxObjects[box]; }
 
     public static void resetBodyGlow() {
         bodyGlowPresent = false;
@@ -649,15 +659,16 @@ public final class CustomGlintRenderer {
     private static final Map<Identifier, VertexConsumer> ITEM_MASK_BY_ATLAS = new HashMap<>();
     private static final QuadInstance ITEM_MASK_QUAD = new QuadInstance();
 
+    // glowKey: nextGlowKey for an item on its own, glowKeyFor for a node of an item that has several.
     public static void accumulateItemGlowMask(PoseStack.Pose pose, List<BakedQuad> quads, int packedLight,
-            int color, int category) {
+            int color, int glowKey) {
         if (quads == null || quads.isEmpty()) return;
         int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
         QuadInstance qi = ITEM_MASK_QUAD;
         qi.setLightCoords(packedLight);
         qi.setOverlayCoords(OverlayTexture.NO_OVERLAY);
         qi.setColor(0xFFFFFFFF); // white base; the mask consumer gives every vertex the glow colour
-        int gid = nextGlowKey(category); // one key (category + id) for the item so its quads share an outline
+        int gid = glowKey; // one key (category + id) for the item so its quads share an outline
         // The consumers are quad-invariant (same r/g/b/gid + shared glowMaskBox); only the underlying buffer
         // changes per atlas. Build one consumer per distinct atlas instead of one per quad, a modeled item
         // (crossbow, banner) has dozens of quads but usually a single atlas, so this drops the per-frame
@@ -668,7 +679,7 @@ public final class CustomGlintRenderer {
             Identifier tex = quad.materialInfo().sprite().atlasLocation();
             VertexConsumer c = byAtlas.get(tex);
             if (c == null) {
-                c = GLOW_MASK.mask(glowMaskRT(tex), ARGB.color(gid, r, g, b), glowMaskBox);
+                c = GLOW_MASK.mask(glowMaskRT(tex), ARGB.color(gid & 0x7F, r, g, b), glowMaskBox, gid >>> 8);
                 byAtlas.put(tex, c);
             }
             c.putBakedQuad(pose, quad, qi);
@@ -678,8 +689,15 @@ public final class CustomGlintRenderer {
     // Clears the mask, then draws every silhouette accumulated for the current group into it (one draw per
     // texture), and with bodies the entity bodies captured in phase, so body and worn armor compose as one ring.
     // One render pass on the mask. The flush consumes the staged vertices.
-    public static void flushGlowMask(RenderTarget mask, Vector4fc clearColor, double clearDepth, boolean bodies) {
-        GlintBatch.flushClearing(mask, clearColor, clearDepth, GLOW_MASK, bodies ? GLOW_BODY : null);
+    // movedIds: EntityGlintRender.assignMaskIds' answer for the group, null when no object changes id.
+    public static void flushGlowMask(RenderTarget mask, Vector4fc clearColor, double clearDepth, boolean bodies,
+                                     @Nullable int[] movedIds) {
+        GlintBatch.remapMaskIds(movedIds);
+        try {
+            GlintBatch.flushClearing(mask, clearColor, clearDepth, GLOW_MASK, bodies ? GLOW_BODY : null);
+        } finally {
+            GlintBatch.remapMaskIds(null);
+        }
     }
 
     // Re-points the scene-depth holder at the live main-target depth view (registering it with
