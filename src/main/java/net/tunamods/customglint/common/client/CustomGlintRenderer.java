@@ -302,6 +302,8 @@ public final class CustomGlintRenderer {
         BY_GLOW_MASK.clear();
         BY_WING_DEPTH.clear();
         TRIM_MASKS.clear(); // the paletted trim textures are rebuilt on reload, moving every slot
+        ITEM_TRIM_MASKS.clear();
+        ITEM_TRIM_SPRITES.clear();
         // Anything staged against the RenderTypes the caches just dropped would draw with stale types.
         GLOW_BODY.discard();
         GLOW_MASK.discard();
@@ -1239,7 +1241,8 @@ public final class CustomGlintRenderer {
         return chromaticOverlayRT(layer, tag, uvScale, texture, depthId, loose, wing, null);
     }
 
-    // trim: worn armor with a trim, see chromaticRT. Never with loose or wing.
+    // trim: worn armor with a trim, see chromaticRT, or with wing a flat item's glint kept off its trim (see
+    // itemTrimMask). Never with loose.
     private static RenderType chromaticOverlayRT(Layer layer, String tag, float uvScale, @Nullable Identifier texture,
                                                  Identifier depthId, boolean loose, boolean wing,
                                                  @Nullable GlintPipelines.TrimMask trim) {
@@ -1259,7 +1262,8 @@ public final class CustomGlintRenderer {
         String name = rtName(":custom_chromatic_overlay|");
         Supplier<Matrix4f> anim = chromaticAnimation(layer, uvScale, colors.length, trim);
         RenderType rt = trim != null
-                ? GlintPipelines.chromaticOverlayType(name, sampler0, palette, depthId, anim, trim)
+                ? wing ? GlintPipelines.itemChromaticOverlayType(name, sampler0, palette, depthId, anim, trim)
+                        : GlintPipelines.chromaticOverlayType(name, sampler0, palette, depthId, anim, trim)
                 : loose
                 ? GlintPipelines.chromaticOverlayLooseType(name, sampler0, palette, depthId, anim)
                 : GlintPipelines.chromaticOverlayType(name, sampler0, palette, depthId, anim, wing);
@@ -1336,11 +1340,17 @@ public final class CustomGlintRenderer {
     // whole quad or vanishes). Sampler0 = that atlas drives the cutout; the noise scale stays
     // atlasW/16, matching forGlint's flat-item calibration.
     public static RenderType forItemGlintOverlay(Data glint, int layerIdx, Identifier atlas) {
+        return forItemGlintOverlay(glint, layerIdx, atlas, null);
+    }
+
+    // offTrim keeps the slick off the item's armor trim (see itemTrimMask).
+    public static RenderType forItemGlintOverlay(Data glint, int layerIdx, Identifier atlas,
+                                                 @Nullable GlintPipelines.TrimMask offTrim) {
         ensureAtlasDims();
         // wing=true: LEQUAL against the item depth pre-pass, see drainChromaticOverlays.
         // The atlas is the cutout texture, which the key already holds.
         return chromaticOverlayRT(glint.layers()[layerIdx], "item_ov",
-                cachedAtlasW / 16.0f * CHROMATIC_FLAT_ITEM_MATCH, atlas, SCENE_DEPTH_ID, true);
+                cachedAtlasW / 16.0f * CHROMATIC_FLAT_ITEM_MATCH, atlas, SCENE_DEPTH_ID, false, true, offTrim);
     }
     //endregion
 
@@ -1438,15 +1448,24 @@ public final class CustomGlintRenderer {
      *  uses the same atlas-calibrated {@code scaleU/scaleV} as {@link #forGlint}'s flat-item path, so the
      *  overlay density matches the in-phase look. */
     public static RenderType forItemGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, Identifier atlas) {
+        return forItemGlintOverlayNormal(glint, layerIdx, colorIdx, atlas, null);
+    }
+
+    // offTrim keeps the glint off the item's armor trim (see itemTrimMask).
+    public static RenderType forItemGlintOverlayNormal(Data glint, int layerIdx, int colorIdx, Identifier atlas,
+                                                       @Nullable GlintPipelines.TrimMask offTrim) {
         Layer layer = glint.layers()[layerIdx];
-        GlintKey key = GlintKey.of(K_ITEM_OVN, layer, colorIdx, -1, atlas, null);
+        GlintKey key = GlintKey.of(K_ITEM_OVN, layer, colorIdx, -1, atlas, offTrim);
         RenderType cached = hit(BY_GLINT_OVERLAY, key);
         if (cached != null) return cached;
         Identifier gray = getTexture(layer.design());
         if (gray == null) return null;
-        return keep(BY_GLINT_OVERLAY, key, GlintPipelines.glintOverlayType(rtName(":custom_glint_overlay|"),
-                gray, atlas, SCENE_DEPTH_ID, itemScroll(layer, atlasScaleU(), atlasScaleV(), colorIdx),
-                true));   // wing pipeline: LEQUAL against the item depth pre-pass, see drainChromaticOverlays
+        Supplier<Matrix4f> scroll = itemScroll(layer, atlasScaleU(), atlasScaleV(), colorIdx);
+        // The wing pipelines: LEQUAL against the item depth pre-pass, see drainChromaticOverlays.
+        return keep(BY_GLINT_OVERLAY, key, offTrim == null
+                ? GlintPipelines.glintOverlayType(rtName(":custom_glint_overlay|"), gray, atlas, SCENE_DEPTH_ID, scroll, true)
+                : GlintPipelines.itemGlintOverlayType(rtName(":custom_glint_overlay|"), gray, atlas, SCENE_DEPTH_ID,
+                        glintAnimation(scroll, layer, colorIdx, offTrim), offTrim));
     }
 
     // Composites the isolated chromatic-overlay target (inView) onto the main target
@@ -1665,6 +1684,16 @@ public final class CustomGlintRenderer {
     }
 
     public static RenderType forGlint(Data glint, int layerIdx, boolean isItem, int colorIdx) {
+        return itemGlint(glint, layerIdx, isItem, colorIdx, null);
+    }
+
+    // A flat item's glint masked to its armor trim or off it (see itemTrimMask).
+    public static RenderType forItemGlint(Data glint, int layerIdx, int colorIdx, @Nullable GlintPipelines.TrimMask trim) {
+        return itemGlint(glint, layerIdx, true, colorIdx, trim);
+    }
+
+    private static RenderType itemGlint(Data glint, int layerIdx, boolean isItem, int colorIdx,
+                                        @Nullable GlintPipelines.TrimMask trim) {
         // isItem=true → flat item model → atlas-calibrated 8× scale (matches vanilla glint()).
         // isItem=false → 3D entity model (trident, etc.) → 1.0 for visible pattern detail.
         // 26.1: ModelManager.getAtlas is gone (atlas lives on the private AtlasManager). The block
@@ -1685,10 +1714,11 @@ public final class CustomGlintRenderer {
             // density, then × CHROMATIC_FLAT_ITEM_MATCH to land on worn-armor's cell scale; 3D items (trident)
             // sample their own 0..1 model UV → scale 1.
             float uvScale = isItem ? (atlasW / 16.0f) * CHROMATIC_FLAT_ITEM_MATCH : 1.0f;
-            return chromaticRT(layer, LayeringTransform.NO_LAYERING, isItem ? "item|true" : "item|false", uvScale);
+            return chromaticRT(layer, LayeringTransform.NO_LAYERING, isItem ? "item|true" : "item|false", uvScale,
+                    false, trim);
         }
         return designGlint(BY_GLINT, isItem ? K_ITEM : K_ITEM_3D, ":custom_glint|", layer, colorIdx, layerIdx, false,
-                LayeringTransform.NO_LAYERING, null, isItem ? atlasScaleU() : 1.0f, isItem ? atlasScaleV() : 1.0f);
+                LayeringTransform.NO_LAYERING, trim, isItem ? atlasScaleU() : 1.0f, isItem ? atlasScaleV() : 1.0f);
     }
 
     // Trim masks, one pair per trim texture handle. Vanilla memoizes the handle per trim, layer type and equipment,
@@ -1708,6 +1738,50 @@ public final class CustomGlintRenderer {
             TRIM_MASKS.put(handle, pair);
         }
         return pair[inside ? 1 : 0];
+    }
+
+    // A trimmed armor piece's item model draws the trim as a layer of its own on the piece's plane, from a
+    // trims/items/ sprite, so depth
+    // can't tell the trim from the piece, as on the worn piece (see forArmorGlint). An item quad carries atlas UVs
+    // where armor carries the model's 0 to 1, so the mask's rect is the one that takes a quad's UV onto the trim's
+    // sprite: from is the sprite of the quads the glint is written on, the trim's own for the trim's glint and
+    // the piece's for the piece's. Both maps are cleared on reload with the atlas.
+    private static final Map<TextureAtlasSprite, Map<TextureAtlasSprite, GlintPipelines.TrimMask[]>> ITEM_TRIM_MASKS =
+            new IdentityHashMap<>();
+    private static final Map<TextureAtlasSprite, Boolean> ITEM_TRIM_SPRITES = new IdentityHashMap<>();
+
+    public static GlintPipelines.TrimMask itemTrimMask(TextureAtlasSprite trim, TextureAtlasSprite from, boolean inside) {
+        GlintPipelines.TrimMask[] pair = ITEM_TRIM_MASKS.computeIfAbsent(trim, t -> new IdentityHashMap<>()).get(from);
+        if (pair == null) {
+            float scaleU = (trim.getU1() - trim.getU0()) / (from.getU1() - from.getU0());
+            float scaleV = (trim.getV1() - trim.getV0()) / (from.getV1() - from.getV0());
+            float u0 = trim.getU0() - from.getU0() * scaleU, v0 = trim.getV0() - from.getV0() * scaleV;
+            pair = new GlintPipelines.TrimMask[]{
+                    new GlintPipelines.TrimMask(trim.atlasLocation(), u0, v0, u0 + scaleU, v0 + scaleV, false),
+                    new GlintPipelines.TrimMask(trim.atlasLocation(), u0, v0, u0 + scaleU, v0 + scaleV, true)};
+            ITEM_TRIM_MASKS.get(trim).put(from, pair);
+        }
+        return pair[inside ? 1 : 0];
+    }
+
+    // The item overlay a vanilla armor trim adds to its piece's item model comes from a trims/items/ sprite (and
+    // any mod's that follows it).
+    public static boolean isItemTrimSprite(TextureAtlasSprite sprite) {
+        Boolean trim = ITEM_TRIM_SPRITES.get(sprite);
+        if (trim == null) {
+            trim = sprite.contents().name().getPath().startsWith("trims/items/");
+            ITEM_TRIM_SPRITES.put(sprite, trim);
+        }
+        return trim;
+    }
+
+    @Nullable
+    public static TextureAtlasSprite itemTrimSprite(List<BakedQuad> quads) {
+        for (BakedQuad quad : quads) {
+            TextureAtlasSprite sprite = quad.materialInfo().sprite();
+            if (isItemTrimSprite(sprite)) return sprite;
+        }
+        return null;
     }
 
     public static int computeAnimatedColor(Data glint, int layerIdx) {

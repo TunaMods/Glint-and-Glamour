@@ -4,6 +4,8 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
@@ -12,9 +14,14 @@ import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlintCarrier;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The vanilla side of the per-item glint in the 26.3 deferred item pipeline. Our glint itself is submitted as
@@ -59,8 +66,11 @@ public class ItemRendererMixin {
         if (submit.displayContext() == ItemDisplayContext.GUI) return;
         CustomGlint.Data glint = holder.customglint$getGlint();
         boolean glows = glowing || (glowColors != null && glowColors.length > 0);
-        boolean overlays = glint != null && CustomGlintRenderer.isShaderPackActive();
-        if (!glows && !overlays) return;
+        boolean pack = CustomGlintRenderer.isShaderPackActive();
+        boolean overlays = glint != null && pack;
+        TextureAtlasSprite trim = pack ? cg_trim(holder) : null;
+        boolean trimOverlays = trim != null && CustomGlintRenderer.itemTrimSprite(submit.quads()) != null;
+        if (!glows && !overlays && trim == null) return;
         // First-person hand items go to a separate queue drained only at the hand point (view-space
         // pose; the world drain would project it against the world matrix and the ring would float
         // off the item, most visible under Iris, which renders the hand inside the level framegraph).
@@ -71,25 +81,54 @@ public class ItemRendererMixin {
         if (glows) {
             EntityGlintRender.queueItemOutline(submit.quads(), submit.pose(), submit.lightCoords(),
                     glint, glowing, glowColors,
-                    holder.customglint$getGlowSpeed(), holder.customglint$getGlowInterp(), heldFp);
+                    holder.customglint$getGlowSpeed(), holder.customglint$getGlowInterp(), heldFp,
+                    holder.customglint$getGlowGroup());
         }
         // Under an active shader pack NO glint layer can draw in-phase correctly: Iris replaces our program,
         // so chromatic goes flat white and normal glint goes SOLID (every gbuffer entity program it can pick
         // is opaque, it replaces the item surface instead of adding onto it). Queue EVERY layer for the
         // post-Iris overlay drain (world drain for 3rd-person/dropped, hand drain for first-person); the
         // in-phase glint is not submitted under a pack. Off the pack it draws normally.
-        if (overlays) {
-            CustomGlint.Layer[] gl = glint.layers();
-            for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                int passes = EntityGlintRender.passCount(gl[layerIdx]);
-                for (int i = 0; i < passes; i++) {
-                    // A chromatic layer's color is unused at the drain, which draws its palette on white.
-                    EntityGlintRender.queueGlintOverlayItem(submit.quads(), submit.pose(), glint, layerIdx, i,
-                            chroma ? 0xFFFFFFFF : EntityGlintRender.passColor(glint, layerIdx, i),
-                            submit.lightCoords(), heldFp);
-                }
+        if (overlays) cg_queueOverlay(submit.quads(), submit, glint, heldFp, trim);
+        else if (trim != null) EntityGlintRender.queueItemOverlayDepth(submit.quads(), submit.pose(), heldFp);
+        // The overlay cuts each quad to its own sprite's texels, so the trim's quads are all its glint takes.
+        if (trimOverlays) {
+            cg_queueOverlay(cg_trimQuads(submit.quads()), submit, holder.customglint$getTrimGlint(), heldFp, null);
+        }
+    }
+
+    // The item's armor trim sprite when the trim has a glint. The sprite rides every node of the item
+    // (ItemModelResolverMixin), the one that holds the trim's quads and any that does not.
+    @Unique
+    @Nullable
+    private static TextureAtlasSprite cg_trim(CgGlintHolder holder) {
+        return holder.customglint$getTrimGlint() == null ? null : holder.customglint$getTrimSprite();
+    }
+
+    // trim: the item's trim sprite for the piece's own glint, which the drain then keeps off it.
+    @Unique
+    private static void cg_queueOverlay(List<BakedQuad> quads, ItemFeatureRenderer.Submit submit, CustomGlint.Data glint,
+            boolean heldFp, @Nullable TextureAtlasSprite trim) {
+        CustomGlint.Layer[] gl = glint.layers();
+        for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
+            boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
+            int passes = EntityGlintRender.passCount(gl[layerIdx]);
+            for (int i = 0; i < passes; i++) {
+                // A chromatic layer's color is unused at the drain, which draws its palette on white.
+                EntityGlintRender.queueGlintOverlayItem(quads, submit.pose(), glint, layerIdx, i,
+                        chroma ? 0xFFFFFFFF : EntityGlintRender.passColor(glint, layerIdx, i),
+                        submit.lightCoords(), heldFp, trim);
             }
         }
+    }
+
+    // A list of its own: a queued job keeps it until the drain.
+    @Unique
+    private static List<BakedQuad> cg_trimQuads(List<BakedQuad> quads) {
+        List<BakedQuad> trimQuads = new ArrayList<>();
+        for (BakedQuad quad : quads) {
+            if (CustomGlintRenderer.isItemTrimSprite(quad.materialInfo().sprite())) trimQuads.add(quad);
+        }
+        return trimQuads;
     }
 }

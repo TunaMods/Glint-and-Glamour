@@ -2,17 +2,18 @@ package net.tunamods.customglint.common.mixin;
 
 import net.minecraft.client.renderer.item.ItemModelResolver;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.world.entity.ItemOwner;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CgGlintHolder;
+import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
 
 /**
  * Attaches the top item's glint {@link CustomGlint.Data} to its {@link ItemStackRenderState} when the
@@ -34,6 +35,9 @@ public class ItemModelResolverMixin {
         int[] glowColors = state.glowColors(); // never null; consumers null/empty-check either way
         CgGlintHolder holder = (CgGlintHolder) (Object) output;
         holder.customglint$setGlint(glint);
+        CustomGlint.Data trimGlint = CustomGlint.readTrim(item);
+        holder.customglint$setTrimGlint(trimGlint);
+        holder.customglint$setTrimSprite(trimGlint != null ? cg_trimSprite(output) : null);
         // Glow rides the carrier independently of the glint: a Glow-Trimmed item with no glint still
         // outlines. The deferred item draw reads these back off the item Submit node to queue the ring.
         holder.customglint$setGlowing(glowing);
@@ -61,5 +65,13 @@ public class ItemModelResolverMixin {
             // The state itself: an immutable record with value equality, so equal looks share a slot.
             output.appendModelIdentityElement(state);
         }
+    }
+
+    private static TextureAtlasSprite cg_trimSprite(ItemStackRenderState output) {
+        for (int i = 0; i < output.activeLayerCount; i++) {
+            TextureAtlasSprite sprite = CustomGlintRenderer.itemTrimSprite(output.layers[i].quads.all());
+            if (sprite != null) return sprite;
+        }
+        return null;
     }
 }
