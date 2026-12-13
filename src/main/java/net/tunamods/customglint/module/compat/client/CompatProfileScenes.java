@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -96,18 +97,21 @@ public final class CompatProfileScenes {
         });
     }
 
-    // Elytra Slot 2.0.0 keeps its elytra on the player itself (IElytraSlotPlayer, mixed into Player), not in a
-    // Curios slot. Players that exist only on this client, each with an elytra in that slot.
+    // Elytra Slot 3 keeps its elytra wherever its host for the side puts it (ElytraHosts.forSide): the player's
+    // body slot, or a Curios slot with Curios installed. Players that exist only on this client, each with an
+    // elytra there, set without the equip sound.
     private static void elytraSlot() {
         GlintProfilerScreen.addCompatWorld("elytraslot", MOBS + " players with an elytra in Elytra Slot's slot", false,
                 (level, variant) -> {
                     List<Entity> out = new ArrayList<>(MOBS);
                     try {
-                        Method setElytra = Class.forName("com.warwa.elytraslot.IElytraSlotPlayer")
-                                .getMethod("elytraslot_setElytraStackSilent", ItemStack.class);
+                        Method hostFor = Class.forName("com.warwa.elytraslot.host.ElytraHosts")
+                                .getMethod("forSide", Entity.class);
+                        Method setElytra = Class.forName("com.warwa.elytraslot.host.ElytraHost")
+                                .getMethod("set", Player.class, ItemStack.class, boolean.class);
                         for (int i = 0; i < MOBS; i++) {
                             RemotePlayer player = new RemotePlayer(level, new GameProfile(UUID.randomUUID(), ""));
-                            setElytra.invoke(player, variant.item(Items.ELYTRA, i));
+                            setElytra.invoke(hostFor.invoke(null, player), player, variant.item(Items.ELYTRA, i), true);
                             out.add(player);
                         }
                     } catch (ReflectiveOperationException | ClassCastException | IllegalArgumentException e) {
