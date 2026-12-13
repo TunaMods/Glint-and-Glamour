@@ -127,10 +127,10 @@ public class EquipmentLayerRendererMixin {
         var glintState = CustomGlint.readStateForRender(itemStack);
         CustomGlint.Data glint = glintState.data();
         CustomGlint.Data trimGlint = trimHandle != null ? CustomGlint.readTrim(itemStack) : null;
-        // The piece's own glint never shows on its trim, and a trim glint shows on the trim alone. Vanilla's
-        // trim draws at the armor's own depth, so both glints mask against the trim's texture instead.
-        GlintPipelines.TrimMask outside = trimHandle != null && glint != null
-                ? CustomGlintRenderer.trimMask(trimHandle, false) : null;
+        // A trim with a glint of its own keeps the piece's glint off it, and its glint shows on the trim alone.
+        // Vanilla's trim draws at the armor's own depth, so both glints mask against the trim's texture instead.
+        // A trim without one takes the piece's glint like the rest of the piece.
+        GlintPipelines.TrimMask outside = trimGlint != null ? CustomGlintRenderer.trimMask(trimHandle, false) : null;
         // Elytra/capes (WINGS) are thin double-sided meshes AND the two folded wings overlap along the spine.
         // In phase the EQUAL depth test already keeps only the nearest surface, but the post-shader overlay
         // has no such test, so it gets a depth pre-pass (forWingDepthPrepass) + a LEQUAL wing pass, which
