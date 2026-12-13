@@ -24,7 +24,6 @@
     "LivingEntityRendererMixin",
     "ModelFeatureRendererMixin",
     "PictureInPictureRendererMixin",
-    "RenderTypeFeatureRendererGroupMixin",
     "RenderTypeFeatureRendererMixin",
     "SpecialModelWrapperMixin",
     "SubmitNodeCollectionMixin"

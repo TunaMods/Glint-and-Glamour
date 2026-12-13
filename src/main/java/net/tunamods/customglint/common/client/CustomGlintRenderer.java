@@ -54,6 +54,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.Collections;
@@ -197,8 +198,10 @@ public final class CustomGlintRenderer {
         return e.rt;
     }
 
+    @SuppressWarnings("unchecked")
     private static <K> RenderType keep(Map<K, RtEntry> cache, K key, RenderType rt) {
-        cache.put(key, new RtEntry(rt));
+        K stored = key instanceof GlintKey probe ? (K) probe.copy() : key instanceof ChromaKey probe ? (K) probe.copy() : key;
+        cache.put(stored, new RtEntry(rt));
         GlintProfiler.count(Stat.RT_BUILD);
         return rt;
     }
@@ -206,12 +209,60 @@ public final class CustomGlintRenderer {
     // A value key, so a lookup hashes a few fields instead of building a String every frame. kind names the
     // factory and its switches (see the K_ constants); extra and extra2 carry anything else that picks the
     // RenderType (an atlas or cutout texture, a trim mask, the layer itself for a one-pass layer).
-    private record GlintKey(int kind, Identifier design, float speed, float patternScale, int colorIdx, int layerIdx,
-                            int colorCount, int scrollDir, float scrollOffset, @Nullable Object extra,
-                            @Nullable Object extra2) {
+    // of() fills and returns the one PROBE, good until the next of(): a key built per lookup was an object per
+    // glint layer per object per frame. keep() stores a copy of it.
+    private static final class GlintKey {
+        private static final GlintKey PROBE = new GlintKey();
+
+        int kind, colorIdx, layerIdx, colorCount, scrollDir;
+        float speed, patternScale, scrollOffset;
+        Identifier design;
+        @Nullable Object extra, extra2;
+
         static GlintKey of(int kind, Layer layer, int colorIdx, int layerIdx, @Nullable Object extra, @Nullable Object extra2) {
-            return new GlintKey(kind, layer.design(), layer.speed(), layer.patternScale(), colorIdx, layerIdx,
-                    layer.colors().length, layer.scrollDir(), layer.scrollOffset(), extra, extra2);
+            GlintKey k = PROBE;
+            k.kind = kind;
+            k.design = layer.design();
+            k.speed = layer.speed();
+            k.patternScale = layer.patternScale();
+            k.colorIdx = colorIdx;
+            k.layerIdx = layerIdx;
+            k.colorCount = layer.colors().length;
+            k.scrollDir = layer.scrollDir();
+            k.scrollOffset = layer.scrollOffset();
+            k.extra = extra;
+            k.extra2 = extra2;
+            return k;
+        }
+
+        GlintKey copy() {
+            GlintKey k = new GlintKey();
+            k.kind = kind; k.design = design; k.speed = speed; k.patternScale = patternScale;
+            k.colorIdx = colorIdx; k.layerIdx = layerIdx; k.colorCount = colorCount;
+            k.scrollDir = scrollDir; k.scrollOffset = scrollOffset; k.extra = extra; k.extra2 = extra2;
+            return k;
+        }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof GlintKey k && kind == k.kind && colorIdx == k.colorIdx && layerIdx == k.layerIdx
+                    && colorCount == k.colorCount && scrollDir == k.scrollDir
+                    && Float.compare(speed, k.speed) == 0 && Float.compare(patternScale, k.patternScale) == 0
+                    && Float.compare(scrollOffset, k.scrollOffset) == 0 && Objects.equals(design, k.design)
+                    && Objects.equals(extra, k.extra) && Objects.equals(extra2, k.extra2);
+        }
+
+        @Override public int hashCode() {
+            int h = kind;
+            h = 31 * h + Objects.hashCode(design);
+            h = 31 * h + Float.floatToIntBits(speed);
+            h = 31 * h + Float.floatToIntBits(patternScale);
+            h = 31 * h + colorIdx;
+            h = 31 * h + layerIdx;
+            h = 31 * h + colorCount;
+            h = 31 * h + scrollDir;
+            h = 31 * h + Float.floatToIntBits(scrollOffset);
+            h = 31 * h + Objects.hashCode(extra);
+            return 31 * h + Objects.hashCode(extra2);
         }
     }
 
@@ -221,8 +272,44 @@ public final class CustomGlintRenderer {
 
     // The chromatic counterpart. The layer carries the colors, speed, pattern scale and seed the slick is built
     // from; tag names the surface (a String constant, compared by reference first).
-    private record ChromaKey(String tag, Layer layer, float uvScale, int flags, @Nullable Object extra,
-                             @Nullable Object extra2) {}
+    // A probe like GlintKey: of() fills the one PROBE, keep() stores a copy.
+    private static final class ChromaKey {
+        private static final ChromaKey PROBE = new ChromaKey();
+
+        String tag;
+        Layer layer;
+        float uvScale;
+        int flags;
+        @Nullable Object extra, extra2;
+
+        static ChromaKey of(String tag, Layer layer, float uvScale, int flags, @Nullable Object extra,
+                            @Nullable Object extra2) {
+            ChromaKey k = PROBE;
+            k.tag = tag; k.layer = layer; k.uvScale = uvScale; k.flags = flags; k.extra = extra; k.extra2 = extra2;
+            return k;
+        }
+
+        ChromaKey copy() {
+            ChromaKey k = new ChromaKey();
+            k.tag = tag; k.layer = layer; k.uvScale = uvScale; k.flags = flags; k.extra = extra; k.extra2 = extra2;
+            return k;
+        }
+
+        @Override public boolean equals(Object o) {
+            return o instanceof ChromaKey k && flags == k.flags && Float.compare(uvScale, k.uvScale) == 0
+                    && Objects.equals(tag, k.tag) && Objects.equals(layer, k.layer)
+                    && Objects.equals(extra, k.extra) && Objects.equals(extra2, k.extra2);
+        }
+
+        @Override public int hashCode() {
+            int h = Objects.hashCode(tag);
+            h = 31 * h + Objects.hashCode(layer);
+            h = 31 * h + Float.floatToIntBits(uvScale);
+            h = 31 * h + flags;
+            h = 31 * h + Objects.hashCode(extra);
+            return 31 * h + Objects.hashCode(extra2);
+        }
+    }
 
     // One-pass color layers
     // Off a shader pack, every color of a simultaneous layer draws in one pass (GlintPipelines.GLINT_MULTI),
@@ -265,6 +352,7 @@ public final class CustomGlintRenderer {
 
     public static void clearTextures() {
         Minecraft mc = Minecraft.getInstance();
+        GlintBatch.dropResolvedTextures();
         cachedAtlasW = cachedAtlasH = 0; // atlas may resize on reload, re-resolve lazily in forGlint
         for (Identifier loc : textureCache.values())
             if (loc != null) mc.getTextureManager().release(loc);
@@ -353,6 +441,7 @@ public final class CustomGlintRenderer {
         GLOW_BODY.endFrame();
         GLOW_MASK.endFrame();
         OVERLAY.endFrame();
+        GlintBatch.endFramePhase();
         GuiItemGlintRenderState.trimPool();
         EntityGlintRender.trimPosePool();
     }
@@ -1180,7 +1269,7 @@ public final class CustomGlintRenderer {
     private static RenderType chromaticRT(Layer layer, LayeringTransform layering, String tag, float uvScale,
                                           boolean overlay, @Nullable GlintPipelines.TrimMask trim) {
         int[] colors = chromaticColors(layer.colors());
-        ChromaKey key = new ChromaKey(tag, layer, uvScale, overlay ? 1 : 0, trim, null);
+        ChromaKey key = ChromaKey.of(tag, layer, uvScale, overlay ? 1 : 0, trim, null);
         RenderType cached = hit(BY_CHROMATIC, key);
         if (cached != null) {
             touchPalette(colors, false);
@@ -1246,7 +1335,7 @@ public final class CustomGlintRenderer {
         // elytra/armor mesh would otherwise fill its whole bounding quad). Fall back to the opaque white
         // dummy (alpha 1 → no discard, full mesh) when the caller has no texture (e.g. an opaque body).
         final Identifier sampler0 = texture != null ? texture : getWhiteTexture();
-        ChromaKey key = new ChromaKey(tag, layer, uvScale, (wing ? 1 : 0) | (loose ? 2 : 0), sampler0,
+        ChromaKey key = ChromaKey.of(tag, layer, uvScale, (wing ? 1 : 0) | (loose ? 2 : 0), sampler0,
                 trim != null ? trim : depthId);
         RenderType cached = hit(BY_CHROMATIC_OVERLAY, key);
         if (cached != null) {
