@@ -6,7 +6,7 @@
 // scrolls. See GuiRendererMixin / GuiItemGlintRenderState. Pairs with core/gui_item_glint.fsh.
 //
 // Per-layer animation params ride the vertex attributes (the batched GUI path has no per-draw uniform
-// hook): UV1 = the two scroll scalars f,f1 (wall-clock, computed CPU-side so the GUI scroll matches the
+// hook): UV1 = the 2D scroll vector (wall-clock, computed CPU-side so the GUI scroll matches the
 // in-hand glint exactly), UV2 = packed (patternScale, guiScale). UV0 = the atlas slot coords (used both
 // to sample the silhouette mask and to reconstruct item-local coords). Color = the animated layer colour.
 
@@ -18,6 +18,14 @@ layout(location = 1) in vec2 UV0;
 layout(location = 2) in ivec2 UV1;
 layout(location = 3) in ivec2 UV2;
 layout(location = 4) in vec4 Color;
+#ifdef TRIM_MASK
+// Where the icon's armor trim sprite sits on its atlas, in texels (GuiItemGlintRenderState.setTrimPlace): the line
+// width is x plus 16384 times the sprite's width, and the normal's bytes, offset by 127, are y in base 255 and
+// then 1 for the trim's own glint or 0 for the piece's.
+layout(location = 5) in vec3 Normal;
+layout(location = 6) in float LineWidth;
+layout(location = 7) flat out vec4 vTrim;   // x, y, width, and that 1 or 0
+#endif
 
 layout(location = 0) out vec2 texCoord0;
 layout(location = 1) out vec4 vertexColor;
@@ -31,6 +39,12 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
 
     texCoord0 = UV0;
+#ifdef TRIM_MASK
+    vec3 trimBytes = floor(Normal * 127.0 + 127.5);
+    float trimXW = floor(LineWidth + 0.5);
+    float trimWidth = floor(trimXW / 16384.0);
+    vTrim = vec4(trimXW - trimWidth * 16384.0, trimBytes.x + trimBytes.y * 255.0, trimWidth, trimBytes.z);
+#endif
     vertexColor = Color;
     // UV1 = the 2D scroll vector (design-UV, wrapped to 0..1, direction + speed already resolved CPU-side
     // in GuiRendererMixin so the GUI drift matches the in-hand glint exactly).

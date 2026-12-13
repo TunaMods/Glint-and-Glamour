@@ -905,7 +905,7 @@ public final class CustomGlintRenderer {
 
     //region GUI design atlas (inventory glint-overlay batching)
     // Each glinted inventory icon draws its scrolling glint as a live overlay GLYPH (GuiRendererMixin),
-    // one per layer/colour. Those glyphs are NOT sorted by the GUI renderer (only blits are), and the GUI
+    // one per layer. Those glyphs are NOT sorted by the GUI renderer (only blits are), and the GUI
     // mesher flushes a new draw on every texture change, so with a per-design Sampler1 each distinct design
     // forced its own draw call (an inventory full of trims = dozens of draws/frame). Stitching every design
     // into ONE shared atlas makes every glint glyph carry the SAME TextureSetup, so they batch into a single
