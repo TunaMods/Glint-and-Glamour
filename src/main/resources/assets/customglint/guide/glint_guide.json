@@ -716,14 +716,8 @@
       "description": "Mod support and server admin tools.",
       "icon": [
         { "item": "minecraft:command_block", "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
-        { "item": "mekanism:mekasuit_helmet", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
-        { "item": "iceandfire:dragonarmor_gold_head", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
-        { "item": "magistuarmory:armet", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] } },
-        { "item": "immersive_armors:divine_helmet", "optional": true, "glint": { "design": "halo", "colors": ["white", "yellow"] } },
-        { "item": "irons_spellbooks:cryomancer_helmet", "optional": true, "glint": { "design": "frost", "colors": ["light_blue"] } },
         { "item": "artifacts:cowboy_hat", "optional": true, "glint": { "design": "stars", "colors": ["orange"] } },
-        { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } },
-        { "item": "epicfight:iron_tachi", "optional": true, "glint": { "design": "lightning", "colors": ["purple"] } }
+        { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } }
       ],
       "entries": [
         {
@@ -763,48 +757,11 @@
         {
           "name": "Armor and curios",
           "icon": [
-            { "item": "mekanism:jetpack", "optional": true, "glint": { "design": "plasma", "colors": ["cyan"] } },
-            { "item": "immersive_armors:divine_chestplate", "optional": true, "glint": { "design": "halo", "colors": ["yellow"] } },
-            { "item": "irons_spellbooks:electromancer_chestplate", "optional": true, "glint": { "design": "lightning", "colors": ["light_blue"] } },
             { "item": "artifacts:cowboy_hat", "optional": true, "glint": { "design": "stars", "colors": ["orange"] } },
-            { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } },
-            { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] } }
+            { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } }
           ],
-          "requires": ["mekanism", "immersive_armors", "irons_spellbooks", "artifacts", "elytraslot", "sophisticatedbackpacks"],
+          "requires": ["artifacts", "sophisticatedbackpacks"],
           "pages": [
-            {
-              "requires": "mekanism",
-              "type": "spotlight",
-              "items": [
-                { "item": "mekanism:mekasuit_helmet", "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
-                { "item": "mekanism:mekasuit_bodyarmor", "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
-                { "item": "mekanism:jetpack", "glint": { "design": "pulse", "colors": ["orange"] } },
-                { "item": "mekanism:free_runners", "glint": { "design": "wave", "colors": ["lime"] } },
-                { "item": "mekanism:scuba_mask", "glint": { "design": "tide", "colors": ["blue"] } }
-              ],
-              "text": "The MekaSuit, Jetpack, Free Runners, Scuba Tank and Scuba Mask show their glint and glow when worn. The Hazmat suit works like any vanilla armor."
-            },
-            {
-              "requires": "immersive_armors",
-              "type": "spotlight",
-              "items": [
-                { "item": "immersive_armors:divine_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
-                { "item": "immersive_armors:steampunk_helmet", "glint": { "design": "ember", "colors": ["orange"] } },
-                { "item": "immersive_armors:wither_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
-                { "item": "immersive_armors:prismarine_chestplate", "glint": { "design": "tide", "colors": ["cyan"] } }
-              ],
-              "text": "Immersive Armors sets show their glint and glow when worn. Capes and gear attached to the armor don't get the glint."
-            },
-            {
-              "requires": "irons_spellbooks",
-              "type": "spotlight",
-              "items": [
-                { "item": "irons_spellbooks:cryomancer_chestplate", "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["white"] },
-                { "item": "irons_spellbooks:electromancer_chestplate", "glint": { "design": "lightning", "colors": ["yellow", "light_blue"] } },
-                { "item": "irons_spellbooks:archevoker_chestplate", "glint": { "design": "mosaic", "colors": ["purple"] } }
-              ],
-              "text": "Armor from mods that use GeckoLib, like the Iron's Spells 'n Spellbooks robes, shows its glint and glow when worn."
-            },
             {
               "requires": "artifacts",
               "type": "spotlight",
@@ -817,14 +774,6 @@
               "text": "Artifacts in your Curios slots show their glint and glow on your character, from hats down to boots."
             },
             {
-              "requires": "elytraslot",
-              "type": "spotlight",
-              "items": [
-                { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] }, "glow": ["magenta"] }
-              ],
-              "text": "An elytra worn through Elytra Slot keeps its glint and glow."
-            },
-            {
               "requires": "sophisticatedbackpacks",
               "type": "spotlight",
               "items": [
@@ -835,166 +784,6 @@
                 { "item": "sophisticatedbackpacks:netherite_backpack", "glint": { "design": "smoke", "colors": ["purple"] } }
               ],
               "text": "Backpacks glint as items anywhere, dropped on the ground included."
-            }
-          ]
-        },
-        {
-          "name": "Ice and Fire",
-          "icon": { "item": "iceandfire:dragonarmor_gold_head", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
-          "requires": "iceandfire",
-          "pages": [
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "iceandfire:dragonarmor_iron_head", "glint": { "design": "fire", "colors": ["red", "orange"] }, "glow": ["orange"] },
-                { "item": "iceandfire:dragonarmor_gold_body", "glint": { "design": "sparkle", "colors": ["yellow"] } },
-                { "item": "iceandfire:dragonarmor_diamond_tail", "glint": { "design": "frost", "colors": ["light_blue"] } },
-                { "item": "iceandfire:gold_hippogryph_armor", "glint": { "design": "feather", "colors": ["yellow"] } },
-                { "item": "iceandfire:deathworm_gauntlet_red", "glint": { "design": "dunes", "colors": ["red"] } }
-              ],
-              "text": "Dragon, hippogryph and hippocampus armor can be glinted. On a dragon or mount it glows as part of the mob's outline, so glint it before you put it on."
-            },
-            {
-              "title": "Dragon armor",
-              "type": "entity",
-              "entity": "iceandfire:fire_dragon",
-              "equipment": {
-                "head": { "item": "iceandfire:dragonarmor_gold_head", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "chest": { "item": "iceandfire:dragonarmor_gold_neck", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "legs": { "item": "iceandfire:dragonarmor_gold_body", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "feet": { "item": "iceandfire:dragonarmor_gold_tail", "glint": { "design": "fire", "colors": ["red", "orange"] } }
-              },
-              "text": "A dragon's armor is drawn as one set with one glint. It comes from the first glinted piece, in the order head, neck, body, tail."
-            },
-            {
-              "title": "Dragons",
-              "type": "entity",
-              "entity": "iceandfire:ice_dragon",
-              "glint": { "design": "frost", "colors": ["light_blue", "white"] },
-              "text": "Dragons take a glint like any other mob. Use a Mob Tear or the Glint Wand on one."
-            },
-            {
-              "title": "Hippogryphs",
-              "type": "entity",
-              "entity": "iceandfire:hippogryph",
-              "glint": { "design": "feather", "colors": ["yellow", "white"] },
-              "text": "Hippogryphs, hippocampi and the other Ice and Fire creatures work the same way."
-            },
-            {
-              "title": "Weapons",
-              "type": "spotlight",
-              "items": [
-                { "item": "iceandfire:dragonbone_sword_fire", "glint": { "design": "fire", "colors": ["orange"] } },
-                { "item": "iceandfire:dragonsteel_ice_sword", "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["light_blue"] },
-                { "item": "iceandfire:dragonsteel_lightning_axe", "glint": { "design": "lightning", "colors": ["purple"] } },
-                { "item": "iceandfire:dragonbone_bow", "glint": { "design": "ember", "colors": ["red"] } },
-                { "item": "iceandfire:troll_weapon_hammer", "glint": { "design": "smoke", "colors": ["gray"] } },
-                { "item": "iceandfire:deathworm_gauntlet_yellow", "glint": { "design": "dunes", "colors": ["yellow"] } }
-              ],
-              "text": "Dragonbone and dragonsteel weapons, troll weapons and death worm gauntlets all take a glint and glow."
-            },
-            {
-              "title": "Armor",
-              "type": "entity",
-              "entity": "minecraft:armor_stand",
-              "equipment": {
-                "head": { "item": "iceandfire:dragonsteel_ice_helmet", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
-                "chest": { "item": "iceandfire:dragonsteel_ice_chestplate", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
-                "legs": { "item": "iceandfire:dragonsteel_ice_leggings", "glint": { "design": "frost", "colors": ["light_blue", "white"] } },
-                "feet": { "item": "iceandfire:dragonsteel_ice_boots", "glint": { "design": "frost", "colors": ["light_blue", "white"] } }
-              },
-              "text": "Dragonsteel, dragon scale, tide and death worm armor show their glint when worn."
-            },
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "iceandfire:armor_red_helmet", "glint": { "design": "fire", "colors": ["red"] } },
-                { "item": "iceandfire:tide_blue_chestplate", "glint": { "design": "tide", "colors": ["cyan"] } },
-                { "item": "iceandfire:deathworm_red_helmet", "glint": { "design": "dunes", "colors": ["red", "orange"] } },
-                { "item": "iceandfire:myrmex_desert_chestplate", "glint": { "design": "mosaic", "colors": ["yellow"] } },
-                { "item": "iceandfire:dragonsteel_fire_helmet", "glint": { "design": "ember", "colors": ["orange"] }, "glow": ["orange"] }
-              ],
-              "text": "Any of these takes a glint from a Glint Trim, like vanilla armor does."
-            }
-          ]
-        },
-        {
-          "name": "Epic Knights",
-          "icon": { "item": "magistuarmory:armet", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] } },
-          "requires": "magistuarmory",
-          "pages": [
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "magistuarmory:armet", "glint": { "design": "plate", "colors": ["white"] }, "glow": ["white"] },
-                { "item": "magistuarmory:crown_decoration", "glint": { "design": "sparkle", "colors": ["yellow"] } },
-                { "item": "magistuarmory:big_plume_decoration", "glint": { "design": "feather", "colors": ["red"] } }
-              ],
-              "text": "Plumes, surcoats, crowns and other decorations use the armor's glint. A decoration glinted before you attach it keeps its own glint, even after you take it off."
-            },
-            {
-              "title": "Worn by mobs",
-              "type": "entity",
-              "entity": "minecraft:zombie",
-              "equipment": {
-                "head": { "item": "magistuarmory:maximilian_helmet", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
-                "chest": { "item": "magistuarmory:maximilian_chestplate", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
-                "legs": { "item": "magistuarmory:maximilian_leggings", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
-                "feet": { "item": "magistuarmory:maximilian_boots", "glint": { "design": "plate", "colors": ["white", "light_blue"] } },
-                "mainhand": { "item": "magistuarmory:steel_zweihander", "glint": { "design": "slash", "colors": ["red"] } }
-              },
-              "text": "Mobs and players wearing Epic Knights armor show its glint, and their weapons keep theirs."
-            },
-            {
-              "title": "Weapons",
-              "type": "spotlight",
-              "items": [
-                { "item": "magistuarmory:steel_zweihander", "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] },
-                { "item": "magistuarmory:steel_flamebladedsword", "glint": { "design": "fire", "colors": ["orange", "yellow"] } },
-                { "item": "magistuarmory:noble_sword", "glint": { "design": "sparkle", "colors": ["yellow"] } },
-                { "item": "magistuarmory:steel_heavymace", "glint": { "design": "lightning", "colors": ["light_blue"] } },
-                { "item": "magistuarmory:steel_lochaberaxe", "glint": { "design": "smoke", "colors": ["purple"] } }
-              ],
-              "text": "Swords, maces, axes and polearms take a glint and glow like vanilla weapons."
-            },
-            {
-              "title": "Armor",
-              "type": "entity",
-              "entity": "minecraft:armor_stand",
-              "equipment": {
-                "head": { "item": "magistuarmory:armet", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "chest": { "item": "magistuarmory:knight_chestplate", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "legs": { "item": "magistuarmory:knight_leggings", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "feet": { "item": "magistuarmory:knight_boots", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } }
-              },
-              "text": "Every Epic Knights armor set can be glinted with a Glint Trim."
-            },
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "magistuarmory:greathelm", "glint": { "design": "crystal", "colors": ["cyan"] } },
-                { "item": "magistuarmory:crusader_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
-                { "item": "magistuarmory:gothic_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
-                { "item": "magistuarmory:stechhelm", "glint": { "design": "plate", "colors": ["white"] } },
-                { "item": "magistuarmory:kastenbrust_chestplate", "glint": { "design": "ember", "colors": ["orange"] } }
-              ],
-              "text": "Helmets, breastplates and the rest each keep their own glint, so one set can mix several."
-            }
-          ]
-        },
-        {
-          "name": "Epic Fight",
-          "icon": { "item": "epicfight:iron_tachi", "optional": true, "glint": { "design": "lightning", "colors": ["purple"] } },
-          "requires": "epicfight",
-          "pages": [
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "epicfight:iron_longsword", "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] },
-                { "item": "epicfight:iron_tachi", "glint": { "design": "lightning", "colors": ["purple"] } },
-                { "item": "epicfight:diamond_greatsword", "glint": { "design": "crystal", "colors": ["cyan"] } }
-              ],
-              "text": "Epic Fight weapons can be glinted, and glinted players and mobs keep their glint and glow during Epic Fight animations. Its compute shader option hides both, so keep it off."
             }
           ]
         },
