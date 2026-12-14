@@ -1,6 +1,7 @@
 package net.tunamods.customglint.common.mixin;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
@@ -157,7 +158,9 @@ public class ItemRendererMixin {
                 cg_drawGlintUnderPack(packGlint, quads, tp.last(), light, buffer);
                 GlintProfiler.end(GlintProfiler.Stat.ITEM_PACK_GLINT, started);
             }
-            if (trimGlint != null) cg_drawTrimGlint(trimGlint, cg_trimQuads(rendered, quads), tp.last(), light, buffer);
+            if (trimGlint != null) {
+                cg_drawTrimGlint(stack, trimGlint, cg_trimQuads(rendered, quads), tp.last(), light, buffer);
+            }
         } finally {
             if (!glowing) tp.popPose();
         }
@@ -219,19 +222,19 @@ public class ItemRendererMixin {
     // The trim layer's quads go once more into the item trim cover, then into each trim glint layer, which EQUAL-tests
     // against the cover's depth (see CustomGlintRenderer.forItemTrimCover). White and NO_OVERLAY, as vanilla draws the
     // trim layer: it has no tint, and an icon shows no hurt or white flash.
-    private static void cg_drawTrimGlint(CustomGlint.Data glint, List<BakedQuad> trimQuads, PoseStack.Pose displayPose,
-            int light, MultiBufferSource buffer) {
+    private static void cg_drawTrimGlint(ItemStack stack, CustomGlint.Data glint, List<BakedQuad> trimQuads,
+            PoseStack.Pose displayPose, int light, MultiBufferSource buffer) {
         if (trimQuads.isEmpty()) return;
         // The cover first: its fixed buffer has to exist before any trim glint type's, or the first trimmed item
         // flushes its glint ahead of the cover and the EQUAL test finds no lifted depth to land on.
-        RenderType coverType = CustomGlintRenderer.forItemTrimCover();
+        RenderType coverType = CustomGlintRenderer.forItemTrimCover(buffer,
+                CustomGlint.readCached(stack) != null || stack.hasFoil());
         List<RenderType> types = CustomGlintRenderer.glintTypes(glint, CustomGlintRenderer.ITEM_TRIM);
         if (types.isEmpty()) return;
         VertexConsumer cover = CustomGlintRenderer.glintBuffer(buffer, coverType);
-        for (BakedQuad quad : trimQuads) {
-            cover.putBulkData(displayPose, quad, 1.0F, 1.0F, 1.0F, light, OverlayTexture.NO_OVERLAY);
-        }
         int end = GlintQuads.transform(trimQuads, displayPose);
+        if (coverType.format() == DefaultVertexFormat.POSITION_TEX) GlintQuads.write(cover, end, light);
+        else GlintQuads.drawQuads(trimQuads, displayPose, cover, light);
         for (int i = 0; i < types.size(); i++) GlintQuads.write(CustomGlintRenderer.glintBuffer(buffer, types.get(i)), end, light);
     }
 

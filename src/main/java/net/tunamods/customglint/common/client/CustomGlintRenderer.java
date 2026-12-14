@@ -1962,13 +1962,36 @@ public final class CustomGlintRenderer extends RenderStateShard {
                         RenderSystem.polygonOffset(0.0f, 0.0f);
                         RenderSystem.disablePolygonOffset();
                     });
-    private static RenderType itemTrimCover;
+    private static RenderType itemTrimCover, itemTrimDepthCover;
     private static final Map<GlintKey, GlintRT> BY_ITEM_TRIM_GLINT = boundedGlintCache();
 
     // entityCutout on the block atlas, where the item trim sprites live, with ITEM_TRIM_LIFT_LAYERING. Permanent, so
     // it flushes after the item's own glint (which then can't show on the trim) and before the trim glint.
-    public static RenderType forItemTrimCover() {
+    //
+    // A piece with no glint or foil of its own (overGlint false) has nothing on its trim to paint over, so its cover
+    // only leaves the lifted depth: position_tex with the colour mask off, which takes the block GlintQuads staged
+    // for the trim glint layers. Vanilla's putBulkData into the entity cover was 26 of 150 render-thread samples and
+    // 304 KB a frame for 90 such icons (JFR, 2026-12-13). The depth cover is only for where our own program draws, so
+    // a pack's level pass gets the entity cover. position_tex drops a texel at alpha 0 where entityCutout drops it
+    // under 0.1.
+    //
+    // Both types are made, registered and adopted into src together, whichever one is asked for. One that got its
+    // builder after the first trim glint type would flush behind it.
+    public static RenderType forItemTrimCover(MultiBufferSource src, boolean overGlint) {
         if (itemTrimCover == null) {
+            itemTrimDepthCover = RenderType.create(
+                    MOD_ID + ":item_trim_depth_cover",
+                    DefaultVertexFormat.POSITION_TEX,
+                    VertexFormat.Mode.QUADS,
+                    256, false, false,
+                    RenderType.CompositeState.builder()
+                            .setShaderState(POSITION_TEX_SHADER)
+                            .setTextureState(new TextureStateShard(TextureAtlas.LOCATION_BLOCKS, false, false))
+                            .setCullState(NO_CULL)
+                            .setWriteMaskState(DEPTH_WRITE)
+                            .setLayeringState(ITEM_TRIM_LIFT_LAYERING)
+                            .createCompositeState(false));
+            IrisBridge.tagAfterDecals(itemTrimDepthCover);
             itemTrimCover = RenderType.create(
                     MOD_ID + ":item_trim_cover",
                     DefaultVertexFormat.NEW_ENTITY,
@@ -1986,7 +2009,10 @@ public final class CustomGlintRenderer extends RenderStateShard {
             IrisBridge.tagAfterDecals(itemTrimCover);
         }
         registerFixedBuffer(itemTrimCover);
-        return itemTrimCover;
+        registerFixedBuffer(itemTrimDepthCover);
+        adopt(src, itemTrimCover);
+        adopt(src, itemTrimDepthCover);
+        return overGlint || irisShouldOverrideShaders() ? itemTrimCover : itemTrimDepthCover;
     }
 
     // forGlint's flat item glint with ITEM_TRIM_LIFT_LAYERING, so EQUAL lands on the item trim cover's depth.
