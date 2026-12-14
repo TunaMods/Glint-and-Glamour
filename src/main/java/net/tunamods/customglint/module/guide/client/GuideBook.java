@@ -53,7 +53,6 @@ public final class GuideBook {
     public record Category(String name, String description, List<ItemStack> icon, List<Entry> entries) {}
     public record Entry(String name, List<ItemStack> icon, List<Page> pages) {}
 
-    // Every page has an optional title and text; the rest is what each kind draws above the text.
     public sealed interface Page permits TextPage, SpotlightPage, CraftingPage, SmithingPage, SmeltingPage,
             BlockPage, EntityPage, ImagePage, AdvancementsPage, CollectionPage {
         @Nullable String title();
@@ -61,7 +60,7 @@ public final class GuideBook {
     }
     public record TextPage(@Nullable String title, String text) implements Page {}
     public record SpotlightPage(@Nullable String title, String text, List<ItemStack> items) implements Page {}
-    // grid holds 9 cells, row by row; an empty list is an empty slot.
+    // grid holds 9 cells, row by row. An empty list is an empty slot.
     public record CraftingPage(@Nullable String title, String text, List<List<ItemStack>> grid, List<ItemStack> result,
                                boolean shapeless) implements Page {}
     public record SmithingPage(@Nullable String title, String text, List<ItemStack> template, List<ItemStack> base,
@@ -79,10 +78,7 @@ public final class GuideBook {
     // only does once the player is close to it in the tree.
     public record AdvancementsPage(@Nullable String title, String text, List<AdvancementRow> rows) implements Page {}
     public record AdvancementRow(ResourceLocation id, List<ItemStack> icon, FrameType frame) {}
-    // A grid of trims to collect, each as found (its glint and glow) and as a ghost (neither), the screen picking one
-    // by whether the player has it: the treasure trims they've found (FoundTreasures), or the base designs in their
-    // Glint Table collection. cells is this page's share when the grid runs over pages; all is the whole set, for
-    // the count under it.
+    // cells is this page's share when the grid runs over pages. all is the whole set, for the count under it.
     public enum Collection { TREASURES, DESIGNS }
     public record CollectionPage(@Nullable String title, String text, Collection collection, List<CollectionCell> cells,
                                  List<CollectionCell> all) implements Page {}
@@ -99,7 +95,7 @@ public final class GuideBook {
 
     @Nullable
     public static Book load() {
-        if (cached == null) cached = read(); // a failed read stays null and is tried again on the next open
+        if (cached == null) cached = read();
         return cached;
     }
 
@@ -121,8 +117,7 @@ public final class GuideBook {
     }
 
     //region Book structure
-    // A category, entry or page with "requires" (a mod id, or a list of them) shows only when one of those mods is
-    // loaded. One left with nothing in it is dropped too.
+    // "requires" is a mod id or a list of them, any one of which shows the category, entry or page.
     private static boolean wanted(JsonObject o) {
         if (!o.has("requires")) return true;
         JsonElement r = o.get("requires");
@@ -194,7 +189,6 @@ public final class GuideBook {
         };
     }
 
-    // Built-in trim names, or with none given every treasure trim (FoundTreasures.treasures).
     private static List<CollectionCell> treasures(@Nullable JsonArray names) {
         List<String> wanted = new ArrayList<>();
         if (names != null) for (JsonElement n : names) wanted.add(n.getAsString());
@@ -214,7 +208,7 @@ public final class GuideBook {
     // yellow, lime, pink, cyan, purple, blue, green, red (DyeColor ids; the grays, white, black and brown read poorly).
     private static final int[] DESIGN_DYES = { 1, 2, 3, 4, 5, 6, 9, 10, 11, 13, 14 };
 
-    // Every base design (CustomGlint.PATTERNS), the set the collection advancements count, as a trim of that design.
+    // CustomGlint.PATTERNS, the set the collection advancements count.
     private static List<CollectionCell> designs() {
         List<CollectionCell> out = new ArrayList<>();
         for (int i = 0; i < CustomGlint.PATTERNS.length; i++) {
@@ -226,14 +220,12 @@ public final class GuideBook {
         return List.copyOf(out);
     }
 
-    // The ghost keeps the trim's icon and tint but drops its glint and glow.
     private static CollectionCell cell(String key, ItemStack found) {
         ItemStack ghost = found.copy();
         CustomGlint.remove(ghost);
         return new CollectionCell(key, found, ghost);
     }
 
-    // Each row: {id, icon (a stack spec), frame (task, goal or challenge)}.
     private static List<AdvancementRow> advancementRows(JsonArray a) {
         List<AdvancementRow> out = new ArrayList<>();
         for (JsonElement e : a) {
@@ -244,7 +236,6 @@ public final class GuideBook {
         return List.copyOf(out);
     }
 
-    // "pattern" is three rows of up to three keys, each key a stack or list of stacks in "key"; a space is empty.
     private static CraftingPage crafting(JsonObject o, @Nullable String title, String text) {
         JsonArray rows = o.getAsJsonArray("pattern");
         JsonObject key = o.getAsJsonObject("key");
@@ -262,9 +253,8 @@ public final class GuideBook {
     //endregion
 
     //region Item stacks
-    // A stack spec is an item id, an object (below) or an array of either, which the page cycles through. In an array,
-    // "" or "minecraft:air" is an empty step, so a crafting slot can fill and empty in time with the others (one to
-    // eight Redstone Dust in turn).
+    // An array is cycled through by the page. "" or "minecraft:air" in one is an empty step, so a crafting slot can
+    // fill and empty in time with the others (one to eight Redstone Dust in turn).
     public static List<ItemStack> stacks(@Nullable JsonElement e) {
         List<ItemStack> out = new ArrayList<>();
         if (e == null || e.isJsonNull()) return out;
@@ -286,15 +276,11 @@ public final class GuideBook {
         return id.isEmpty() || id.equals("minecraft:air");
     }
 
-    // Object fields: item, count, nbt (SNBT), trim {design, colors, glowing, speed, scale, opacity}, builtin (a
-    // built-in trim's name), glint (one layer, as in layer()), layers (an array of those), glow (outline colors),
-    // armorTrim {pattern, material} (a vanilla armor trim, as registry ids) and trimGlint (that trim's own glint: one
-    // layer, or an array of them). optional: true drops the stack, rather than showing a barrier, when its item isn't
-    // registered (another mod's item, in a slot that cycles through whatever is installed).
     private static ItemStack stack(JsonElement e) {
         if (e.isJsonPrimitive()) return new ItemStack(item(e.getAsString()));
         JsonObject o = e.getAsJsonObject();
         Item item = item(str(o, "item", "minecraft:air"));
+        // "optional" drops a missing mod's item from a slot that cycles through whatever is installed
         if (item == Items.BARRIER && o.has("optional") && o.get("optional").getAsBoolean()) return ItemStack.EMPTY;
         ItemStack s = new ItemStack(item, o.has("count") ? o.get("count").getAsInt() : 1);
         try {
@@ -352,7 +338,6 @@ public final class GuideBook {
         if (t.has("glowing") && t.get("glowing").getAsBoolean()) GlintTrimItem.setGlowing(s, true);
     }
 
-    // "equipment": slot name (head, chest, legs, feet, mainhand, offhand) to a stack spec.
     private static Map<EquipmentSlot, List<ItemStack>> equipment(JsonObject o) {
         Map<EquipmentSlot, List<ItemStack>> out = new EnumMap<>(EquipmentSlot.class);
         if (!o.has("equipment")) return out;
@@ -390,14 +375,12 @@ public final class GuideBook {
         return out;
     }
 
-    // {design, colors, speed, scale, simultaneous}
     private static CustomGlint.Layer layer(JsonObject g) {
         return new CustomGlint.Layer(CustomGlint.designFromName(str(g, "design", "vanilla")), colors(g.get("colors")),
                 num(g, "speed", 1.0f), true, num(g, "scale", 1.0f),
                 !g.has("simultaneous") || g.get("simultaneous").getAsBoolean());
     }
 
-    // A dye name (the colors dyeing a trim gives) or #RRGGBB.
     private static int[] colors(@Nullable JsonElement e) {
         if (e == null) return new int[0];
         JsonArray a = e.getAsJsonArray();
