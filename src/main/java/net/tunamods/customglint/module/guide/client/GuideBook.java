@@ -79,9 +79,10 @@ public final class GuideBook {
     public record SmeltingPage(@Nullable String title, String text, List<ItemStack> input, List<ItemStack> result)
             implements Page {}
     public record BlockPage(@Nullable String title, String text, BlockState block) implements Page {}
-    // equipment: what the mob wears and holds, by slot.
+    // A glints or equipment list longer than one steps on the slots' clock, every list on the page together.
     public record EntityPage(@Nullable String title, String text, EntityType<?> entity,
-                             @Nullable CustomGlint.Layer[] glint, Map<EquipmentSlot, ItemStack> equipment) implements Page {}
+                             List<CustomGlint.Layer[]> glints, Map<EquipmentSlot, List<ItemStack>> equipment)
+            implements Page {}
     public record ImagePage(@Nullable String title, String text, ResourceLocation image, int width, int height)
             implements Page {}
     // One row per advancement. icon and frame stand in until the server has sent the advancement itself, which it
@@ -193,7 +194,7 @@ public final class GuideBook {
                 yield new BlockPage(title, text, block.defaultBlockState());
             }
             case "entity" -> new EntityPage(title, text,
-                    EntityType.byString(o.get("entity").getAsString()).orElse(EntityType.PIG), layers(o), equipment(o));
+                    EntityType.byString(o.get("entity").getAsString()).orElse(EntityType.PIG), glints(o), equipment(o));
             case "image" -> new ImagePage(title, text, ResourceLocation.parse(o.get("image").getAsString()),
                     o.get("width").getAsInt(), o.get("height").getAsInt());
             case "advancements" -> new AdvancementsPage(title, text, advancementRows(o.getAsJsonArray("advancements")));
@@ -403,12 +404,14 @@ public final class GuideBook {
     }
 
     // "equipment": slot name (head, chest, legs, feet, mainhand, offhand) to a stack spec.
-    private static Map<EquipmentSlot, ItemStack> equipment(JsonObject o) {
-        Map<EquipmentSlot, ItemStack> out = new EnumMap<>(EquipmentSlot.class);
+    private static Map<EquipmentSlot, List<ItemStack>> equipment(JsonObject o) {
+        Map<EquipmentSlot, List<ItemStack>> out = new EnumMap<>(EquipmentSlot.class);
         if (!o.has("equipment")) return out;
         for (Map.Entry<String, JsonElement> e : o.getAsJsonObject("equipment").entrySet()) {
             try {
-                out.put(EquipmentSlot.byName(e.getKey()), stack(e.getValue()));
+                EquipmentSlot slot = EquipmentSlot.byName(e.getKey());
+                List<ItemStack> stacks = stacks(e.getValue());
+                if (!stacks.isEmpty()) out.put(slot, stacks);
             } catch (IllegalArgumentException ex) {
                 LOGGER.warn("Unknown equipment slot in the Glint Guide: {}", e.getKey());
             }
@@ -416,13 +419,26 @@ public final class GuideBook {
         return out;
     }
 
-    @Nullable
-    private static CustomGlint.Layer[] layers(JsonObject o) {
+    // An entity page's "glint" array is its steps, each one layer or an array of them.
+    private static List<CustomGlint.Layer[]> glints(JsonObject o) {
         if (o.has("builtin")) {
             BuiltinTrims.Entry entry = BuiltinTrims.get(o.get("builtin").getAsString());
-            return entry == null ? null : entry.trim().layers();
+            return entry == null ? List.of() : List.<CustomGlint.Layer[]>of(entry.trim().layers());
         }
-        return o.has("glint") ? new CustomGlint.Layer[]{ layer(o.getAsJsonObject("glint")) } : null;
+        if (!o.has("glint")) return List.of();
+        JsonElement g = o.get("glint");
+        if (!g.isJsonArray()) return List.<CustomGlint.Layer[]>of(layers(g));
+        List<CustomGlint.Layer[]> out = new ArrayList<>();
+        for (JsonElement step : g.getAsJsonArray()) out.add(layers(step));
+        return List.copyOf(out);
+    }
+
+    private static CustomGlint.Layer[] layers(JsonElement g) {
+        if (!g.isJsonArray()) return new CustomGlint.Layer[]{ layer(g.getAsJsonObject()) };
+        JsonArray a = g.getAsJsonArray();
+        CustomGlint.Layer[] out = new CustomGlint.Layer[a.size()];
+        for (int i = 0; i < out.length; i++) out[i] = layer(a.get(i).getAsJsonObject());
+        return out;
     }
 
     // {design, colors, speed, scale, simultaneous}

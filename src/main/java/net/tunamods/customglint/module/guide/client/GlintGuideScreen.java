@@ -28,6 +28,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.RenderShape;
@@ -105,6 +106,7 @@ public class GlintGuideScreen extends Screen {
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
     private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<EntityPage, Integer> dressedSteps = new IdentityHashMap<>();
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -148,6 +150,7 @@ public class GlintGuideScreen extends Screen {
     @Override
     public void removed() {
         entities.clear();
+        dressedSteps.clear();
         bounds.clear();
     }
 
@@ -624,17 +627,33 @@ public class GlintGuideScreen extends Screen {
 
     @Nullable
     private LivingEntity entity(EntityPage p) {
-        LivingEntity cached = entities.get(p);
-        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
-        Entity e = p.entity().create(Minecraft.getInstance().level);
-        if (!(e instanceof LivingEntity living)) {
-            notLiving.add(p); // or the page would make a new entity every frame
-            return null;
+        LivingEntity living = entities.get(p);
+        if (living == null) {
+            if (notLiving.contains(p) || Minecraft.getInstance().level == null) return null;
+            Entity e = p.entity().create(Minecraft.getInstance().level);
+            if (!(e instanceof LivingEntity created)) {
+                notLiving.add(p); // or the page would make a new entity every frame
+                return null;
+            }
+            living = created;
+            entities.put(p, living);
         }
-        if (p.glint() != null) CustomGlint.writeEntity(living, p.glint());
-        p.equipment().forEach((slot, stack) -> living.setItemSlot(slot, stack.copy()));
-        entities.put(p, living);
+        dress(living, p);
         return living;
+    }
+
+    private void dress(LivingEntity living, EntityPage p) {
+        int step = cycleTicks / TICKS_PER_STACK;
+        Integer last = dressedSteps.put(p, step);
+        if (last != null && last == step) return;
+        List<CustomGlint.Layer[]> glints = p.glints();
+        if (!glints.isEmpty() && (last == null || glints.size() > 1)) {
+            CustomGlint.writeEntity(living, glints.get(step % glints.size()));
+        }
+        for (Map.Entry<EquipmentSlot, List<ItemStack>> e : p.equipment().entrySet()) {
+            List<ItemStack> stacks = e.getValue();
+            if (last == null || stacks.size() > 1) living.setItemSlot(e.getKey(), stacks.get(step % stacks.size()).copy());
+        }
     }
 
     // Turning slowly inside the frame at (x, y, w, h), as large as fits and centred in it.
