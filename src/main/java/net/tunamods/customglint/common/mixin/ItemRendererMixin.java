@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.mixin;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
@@ -23,6 +24,7 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.GlintQuads;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 import net.tunamods.customglint.common.client.GnetumHudCompat;
 import org.joml.Matrix4f;
@@ -408,7 +410,7 @@ public class ItemRendererMixin {
             }
             if (trimGlint != null) {
                 List<BakedQuad> trimQuads = CG_TRIM_QUADS.computeIfAbsent(rendered, ItemRendererMixin::cg_trimQuads);
-                if (!trimQuads.isEmpty()) cg_drawTrimGlint(trimGlint, trimQuads, tp.last(), light, buffer);
+                if (!trimQuads.isEmpty()) cg_drawTrimGlint(stack, trimGlint, trimQuads, tp.last(), light, buffer);
             }
         } finally {
             tp.popPose();
@@ -441,19 +443,21 @@ public class ItemRendererMixin {
     // EQUAL-tests against the cover's depth (see CustomGlintRenderer.forItemTrimCover). White and NO_OVERLAY, as
     // vanilla draws the trim layer: it has no tint, and an icon shows no hurt or white flash. A chromatic layer is
     // left out under a shader pack, where the in-phase chromatic program is hijacked, as on the worn trim.
-    private static void cg_drawTrimGlint(CustomGlint.Data glint, List<BakedQuad> trimQuads, PoseStack.Pose displayPose,
-            int light, MultiBufferSource buffer) {
+    private static void cg_drawTrimGlint(ItemStack stack, CustomGlint.Data glint, List<BakedQuad> trimQuads,
+            PoseStack.Pose displayPose, int light, MultiBufferSource buffer) {
         // The cover first: its fixed buffer has to exist before any trim glint type's, or the first trimmed item
         // flushes its glint ahead of the cover and the EQUAL test finds no lifted depth to land on. Written before
         // any glint buffer is asked for, so a source that shares one builder can't end it under the cover.
-        VertexConsumer cover = CustomGlintRenderer.glintBuffer(buffer, CustomGlintRenderer.forItemTrimCover());
-        for (BakedQuad quad : trimQuads) {
-            cover.putBulkData(displayPose, quad, 1.0F, 1.0F, 1.0F, 1.0F, light, OverlayTexture.NO_OVERLAY);
-        }
+        RenderType coverType = CustomGlintRenderer.forItemTrimCover(buffer,
+                CustomGlint.readForRender(stack) != null || stack.hasFoil());
+        VertexConsumer cover = CustomGlintRenderer.glintBuffer(buffer, coverType);
+        int end = GlintQuads.transform(trimQuads, displayPose);
+        if (coverType.format() == DefaultVertexFormat.POSITION_TEX) GlintQuads.write(cover, end, light);
+        else GlintQuads.drawQuads(trimQuads, displayPose, cover, light);
         List<VertexConsumer> list = new ArrayList<>();
         CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, CustomGlintRenderer::forChromaticItemTrimGlint,
                 (l, c, i) -> CustomGlintRenderer.forItemTrimGlint(glint, l, c, i));
-        CustomGlintRenderer.writeGlintQuads(list, trimQuads, displayPose, light);
+        CustomGlintRenderer.writeGlintQuads(list, end, light);
     }
 
     // A model's trim layer: the quads drawn from a trims/items/ sprite, the atlas a vanilla armor trim's item

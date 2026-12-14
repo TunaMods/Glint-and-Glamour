@@ -129,7 +129,11 @@ public final class CustomGlintRenderer extends RenderStateShard {
             cache.clear();
         }
         if (trimCover != null) { evictRt(trimCover); trimCover = null; }
-        if (itemTrimCover != null) { evictRt(itemTrimCover); itemTrimCover = null; }
+        if (itemTrimCover != null) {
+            evictRt(itemTrimCover);
+            evictRt(itemTrimDepthCover);
+            itemTrimCover = itemTrimDepthCover = null;
+        }
         for (ResourceLocation loc : PALETTE_CACHE.values())
             if (loc != null) mc.getTextureManager().release(loc);
         PALETTE_CACHE.clear();
@@ -562,10 +566,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
      *  normal GUI source. */
     public static VertexConsumer guiGlintBuffer(RenderType rt) {
         GlintProfiler.count(Stat.GUI_DEFERRED);
-        if (!GUI_GLINT_FIXED.containsKey(rt)) {
-            GlintProfiler.count(Stat.BUILDER_ALLOC);
-            GUI_GLINT_FIXED.put(rt, new ByteBufferBuilder(rt.bufferSize()));
-        }
+        guiGlintBuilder(rt);
         if (guiGlintSource == null) {
             GlintProfiler.count(Stat.BUILDER_ALLOC);
             guiGlintSpare = new ByteBufferBuilder(256);
@@ -575,6 +576,12 @@ public final class CustomGlintRenderer extends RenderStateShard {
             guiGlintSource = new MultiBufferSource.BufferSource(guiGlintSpare, GUI_GLINT_FIXED) {};
         }
         return guiGlintSource.getBuffer(rt);
+    }
+
+    private static void guiGlintBuilder(RenderType rt) {
+        if (GUI_GLINT_FIXED.containsKey(rt)) return;
+        GlintProfiler.count(Stat.BUILDER_ALLOC);
+        GUI_GLINT_FIXED.put(rt, new ByteBufferBuilder(rt.bufferSize()));
     }
 
     /** Draws all deferred GUI glint accumulated this frame in one batch per RenderType. Called right after a
@@ -1747,7 +1754,7 @@ public final class CustomGlintRenderer extends RenderStateShard {
     public static VertexConsumer glintBuffer(MultiBufferSource src, RenderType rt) {
         // Every glint layer of every fan-out comes through here (or guiAtlasGlintBuffer, or ItemRendererMixin's
         // deferred GUI path), so glint.layerBuffers counts them in one place. The item trim cover isn't a layer.
-        boolean layer = rt != itemTrimCover;
+        boolean layer = rt != itemTrimCover && rt != itemTrimDepthCover;
         if (layer) GlintProfiler.count(Stat.FANOUT_LAYERS);
         adopt(src, rt);
         VertexConsumer vc;
@@ -1755,6 +1762,11 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 && !bs.fixedBuffers.containsKey(rt) && SHARED_HANDOFF.get(bs.getClass())) {
             GlintProfiler.count(Stat.OVERFLOW);
             OVERFLOWED.add(bs);
+            if (!layer) {
+                // both covers ahead of every trim glint type there too (see forItemTrimCover)
+                guiGlintBuilder(itemTrimCover);
+                guiGlintBuilder(itemTrimDepthCover);
+            }
             vc = guiGlintBuffer(rt);
         } else {
             vc = src.getBuffer(rt);
@@ -1884,6 +1896,12 @@ public final class CustomGlintRenderer extends RenderStateShard {
         prune(glints);
         if (glints.isEmpty() || quads.isEmpty()) return;
         int end = GlintQuads.transform(quads, pose);
+        for (int i = 0; i < glints.size(); i++) GlintQuads.write(glints.get(i), end, light);
+    }
+
+    // end is what GlintQuads.transform returned for the quads still in its scratch.
+    public static void writeGlintQuads(List<VertexConsumer> glints, int end, int light) {
+        prune(glints);
         for (int i = 0; i < glints.size(); i++) GlintQuads.write(glints.get(i), end, light);
     }
 
@@ -2645,13 +2663,36 @@ public final class CustomGlintRenderer extends RenderStateShard {
                 RenderSystem.polygonOffset(0.0f, 0.0f);
                 RenderSystem.disablePolygonOffset();
             });
-    private static RenderType itemTrimCover;
+    private static RenderType itemTrimCover, itemTrimDepthCover;
 
     // entityCutout on the block atlas, where the item trim sprites live, with ITEM_TRIM_LIFT_LAYERING. Permanent, so
     // it flushes after the item's own glint (which then can't show on the trim) and before the trim glint.
-    public static RenderType forItemTrimCover() {
+    //
+    // A piece with no glint or foil of its own (overGlint false) has nothing on its trim to paint over, so its cover
+    // only leaves the lifted depth: position_tex with the colour mask off, which takes the block GlintQuads staged
+    // for the trim glint layers. Vanilla's putBulkData into the entity cover put the unglinted piece's icon at
+    // +1.53 ms and +262 KB a frame for 90 icons (suite 153143, 2026-12-13; 1.20.1 went from +1.51 and +304 KB to
+    // +1.22 and +49 KB with this). The depth cover is only for where our own program draws, so a pack's level pass
+    // gets the entity cover. position_tex drops a texel at alpha 0 where entityCutout drops it under 0.1.
+    //
+    // Both types are made, registered and adopted into src together, whichever one is asked for. One that got its
+    // builder after the first trim glint type would flush behind it.
+    public static RenderType forItemTrimCover(MultiBufferSource src, boolean overGlint) {
         if (itemTrimCover == null) {
             GlintProfiler.count(Stat.RT_BUILD);
+            GlintProfiler.count(Stat.RT_BUILD);
+            itemTrimDepthCover = RenderType.create(
+                    MOD_ID + ":item_trim_depth_cover",
+                    DefaultVertexFormat.POSITION_TEX,
+                    VertexFormat.Mode.QUADS,
+                    256, false, false,
+                    RenderType.CompositeState.builder()
+                            .setShaderState(POSITION_TEX_SHADER)
+                            .setTextureState(new TextureStateShard(TextureAtlas.LOCATION_BLOCKS, false, false))
+                            .setCullState(NO_CULL)
+                            .setWriteMaskState(DEPTH_WRITE)
+                            .setLayeringState(ITEM_TRIM_LIFT_LAYERING)
+                            .createCompositeState(false));
             itemTrimCover = RenderType.create(
                     MOD_ID + ":item_trim_cover",
                     DefaultVertexFormat.NEW_ENTITY,
@@ -2669,9 +2710,15 @@ public final class CustomGlintRenderer extends RenderStateShard {
             putCapturedFixedBuffer(itemTrimCover);
             keepFixedBuffer(itemTrimCover);
             tagAfterDecalsForShaders(itemTrimCover);
+            putCapturedFixedBuffer(itemTrimDepthCover);
+            keepFixedBuffer(itemTrimDepthCover);
+            tagAfterDecalsForShaders(itemTrimDepthCover);
         }
         registerLiveFixedBuffer(itemTrimCover);
-        return itemTrimCover;
+        registerLiveFixedBuffer(itemTrimDepthCover);
+        adopt(src, itemTrimCover);
+        adopt(src, itemTrimDepthCover);
+        return overGlint || irisOverridesShaders() ? itemTrimCover : itemTrimDepthCover;
     }
 
     // forGlint's flat item glint with ITEM_TRIM_LIFT_LAYERING, so EQUAL lands on the item trim cover's depth.

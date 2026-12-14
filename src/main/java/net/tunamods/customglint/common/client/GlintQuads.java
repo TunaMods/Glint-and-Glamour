@@ -107,9 +107,15 @@ public final class GlintQuads {
         drawQuads(model.getQuads(null, null, MODEL_RANDOM), pose, layers, light);
     }
 
-    private static void drawQuads(List<BakedQuad> quads, PoseStack.Pose pose, VertexConsumer layers, int light) {
+    public static void drawQuads(List<BakedQuad> quads, PoseStack.Pose pose, VertexConsumer vc, int light) {
+        boolean base = canWriteBase(vc);
         for (int q = 0; q < quads.size(); q++) {
-            layers.putBulkData(pose, quads.get(q), 1.0f, 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
+            if (base) {
+                writeBase(vc, pose, quads.get(q), null, 1.0f, 1.0f, 1.0f, 1.0f, null, light,
+                        OverlayTexture.NO_OVERLAY, false);
+            } else {
+                vc.putBulkData(pose, quads.get(q), 1.0f, 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
+            }
         }
     }
 
