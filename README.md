@@ -30,9 +30,9 @@ Forge (1.20.1):
 ```gradle
 repositories { maven { url = "https://raw.githubusercontent.com/TunaMods/Glint-and-Glamour/1.20.1/mcmodsrepo" } }
 dependencies {
-    compileOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:1.9.0")
-    runtimeOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:1.9.0")
-    jarJar(group: 'net.tunamods.customglint', name: 'glint-and-glamour-api', version: '[1.9.0,2.0)')
+    compileOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:2.0.0")
+    runtimeOnly fg.deobf("net.tunamods.customglint:glint-and-glamour-api:2.0.0")
+    jarJar(group: 'net.tunamods.customglint', name: 'glint-and-glamour-api', version: '[2.0.0,3.0)')
 }
 ```
 
@@ -43,14 +43,16 @@ repositories { maven { url = "https://raw.githubusercontent.com/TunaMods/Glint-a
 dependencies {
     jarJar(implementation("net.tunamods.customglint:glint-and-glamour-api")) {
         version {
-            strictly "[<api>,2.0)"
+            strictly "[<api>,3.0)"
             prefer "<api>"
         }
     }
 }
 ```
 
-Pin embedders to the latest version. Per-mod compat mixins (Ice and Fire, Epic Knights, Sophisticated Backpacks, ElytraSlot, Epic Fight, GeckoLib, Immersive Armors, Mekanism, Artifacts, First-person Model) ship only in the full jar, not the api.
+Pin embedders to the latest version. A mod still pinned to `[1.9.0,2.0)` can't load next to Glint & Glamour 2.0 or another mod bundling the 2.0 api, so move it to `[2.0.0,3.0)`.
+
+Per-mod compat mixins ship only in the full jar, not the api. 1.20.1 and 1.21.1 cover Ice and Fire, Epic Knights, Epic Fight, Mekanism, Immersive Armors, GeckoLib armor, Artifacts, Sophisticated Backpacks, Elytra Slot and JEI. The 26.x lines cover Artifacts, Sophisticated Backpacks and JEI. Each branch's `README.txt` has the details.
 
 Full dev docs (API surface, render hooks, auto-apply registries) are in each branch's `README.txt`.
 
