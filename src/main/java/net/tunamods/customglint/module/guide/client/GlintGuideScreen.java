@@ -29,6 +29,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.RenderShape;
@@ -122,6 +123,7 @@ public class GlintGuideScreen extends Screen {
     private final Map<FitKey, Fit> fits = new HashMap<>();
     private final Map<EntityPage, LivingEntity> entities = new IdentityHashMap<>();
     private final Set<EntityPage> notLiving = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<EntityPage, Integer> dressedSteps = new IdentityHashMap<>();
     private View view = new Landing(0);
     private float scale = 1.0f, bookX, bookY;
     // Advances only while shift is up, so a reader can hold shift to stop a cycling slot.
@@ -165,6 +167,7 @@ public class GlintGuideScreen extends Screen {
     public void removed() {
         for (LivingEntity e : entities.values()) EntityGlintCache.remove(e.getUUID());
         entities.clear();
+        dressedSteps.clear();
         bounds.clear();
     }
 
@@ -646,17 +649,34 @@ public class GlintGuideScreen extends Screen {
 
     @Nullable
     private LivingEntity entity(EntityPage p) {
-        LivingEntity cached = entities.get(p);
-        if (cached != null || notLiving.contains(p) || Minecraft.getInstance().level == null) return cached;
-        Entity e = p.entity().create(Minecraft.getInstance().level);
-        if (!(e instanceof LivingEntity living)) {
-            notLiving.add(p); // a pack's page naming an arrow, say: asked once, not built again every frame
-            return null;
+        LivingEntity living = entities.get(p);
+        if (living == null) {
+            if (notLiving.contains(p) || Minecraft.getInstance().level == null) return null;
+            Entity e = p.entity().create(Minecraft.getInstance().level);
+            if (!(e instanceof LivingEntity created)) {
+                notLiving.add(p); // a pack's page naming an arrow, say: asked once, not built again every frame
+                return null;
+            }
+            living = created;
+            entities.put(p, living);
         }
-        if (p.glint() != null) CustomGlint.writeEntity(living, p.glint());
-        p.equipment().forEach((slot, stack) -> living.setItemSlot(slot, stack.copy()));
-        entities.put(p, living);
+        dress(living, p);
         return living;
+    }
+
+    private void dress(LivingEntity living, EntityPage p) {
+        int step = cycleTicks / TICKS_PER_STACK;
+        Integer last = dressedSteps.put(p, step);
+        if (last != null && last == step) return;
+        List<CustomGlint.Layer[]> glints = p.glints();
+        if (!glints.isEmpty() && (last == null || glints.size() > 1)) {
+            CustomGlint.writeEntity(living, glints.get(step % glints.size()));
+            EntityGlintRender.refreshClientCache(living);
+        }
+        for (Map.Entry<EquipmentSlot, List<ItemStack>> e : p.equipment().entrySet()) {
+            List<ItemStack> stacks = e.getValue();
+            if (last == null || stacks.size() > 1) living.setItemSlot(e.getKey(), stacks.get(step % stacks.size()).copy());
+        }
     }
 
     // Turning slowly inside the frame at (x, y, w, h), as large as fits and centred in it.
@@ -894,9 +914,15 @@ public class GlintGuideScreen extends Screen {
             }
         }
 
+        // A mob that also cycles turns once over whole rounds of its cycle, so the loop joins up on both.
         private static int loopFrames(Page page) {
-            if (page instanceof EntityPage || page instanceof BlockPage) return SPIN_LOOP_FRAMES;
-            return Math.max(MIN_LOOP_FRAMES, cycleSteps(page) * FRAMES_PER_STACK);
+            if (page instanceof BlockPage) return SPIN_LOOP_FRAMES;
+            int cycle = cycleSteps(page) * FRAMES_PER_STACK;
+            if (page instanceof EntityPage) {
+                return cycle <= FRAMES_PER_STACK ? SPIN_LOOP_FRAMES
+                        : cycle * Math.max(1, (SPIN_LOOP_FRAMES + cycle - 1) / cycle);
+            }
+            return Math.max(MIN_LOOP_FRAMES, cycle);
         }
 
         private static boolean recorded(Page page) {
@@ -912,13 +938,14 @@ public class GlintGuideScreen extends Screen {
             else if (page instanceof CraftingPage p) { lists.addAll(p.grid()); lists.add(p.result()); }
             else if (page instanceof SmithingPage p) lists.addAll(List.of(p.template(), p.base(), p.addition(), p.result()));
             else if (page instanceof SmeltingPage p) lists.addAll(List.of(p.input(), p.result()));
+            else if (page instanceof EntityPage p) lists.addAll(p.equipment().values());
             else if (page instanceof AdvancementsPage p) {
                 for (AdvancementRow row : p.rows()) {
                     Advancement adv = advancementOf(row);
                     lists.add(icons(row, adv == null ? null : adv.getDisplay()));
                 }
             }
-            int steps = 1;
+            int steps = page instanceof EntityPage p ? Math.max(1, p.glints().size()) : 1;
             for (List<ItemStack> l : lists) steps = Math.max(steps, l.size());
             return steps;
         }
