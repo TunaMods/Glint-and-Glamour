@@ -753,19 +753,19 @@
               "text": "Gear from other mods can be glinted and glow like vanilla gear. The items shown are from mods you have installed."
             },
             {
-              "title": "Supported mods",
+              "title": "1.21.1 mod compats",
               "type": "text",
-              "text": "- Mekanism\n- Ice and Fire\n- Epic Knights\n- Epic Fight\n- Immersive Armors\n- Artifacts\n- Sophisticated Backpacks\n- Elytra Slot\n- GeckoLib armor, like Iron's Spells 'n Spellbooks and Ars Nouveau\n- JEI\n- EMI\n- Oculus"
+              "text": "- Mekanism\n- Ice and Fire\n- Epic Knights\n- Epic Fight\n- Immersive Armors\n- Artifacts\n- Sophisticated Backpacks\n- Elytra Slot\n- Simply Swords\n- GeckoLib armor, like Iron's Spells 'n Spellbooks\n- JEI\n- Iris"
             },
             {
               "title": "Also compatible",
               "type": "text",
-              "text": "- Embeddium\n- ImmediatelyFast\n- Gnetum\n- Enhanced Visuals\n- Punchy\n- First Person Model"
+              "text": "- Sodium\n- ImmediatelyFast\n- Gnetum\n- Enhanced Visuals\n- Punchy\n- First Person Model"
             },
             {
-              "title": "Recipe viewers",
+              "title": "JEI",
               "type": "text",
-              "text": "JEI lists every trim and tear recipe with examples, and has info pages for the wand, trims, tears and dyes.\n\nEMI shows glints moving in its item list, the same as in your inventory."
+              "text": "JEI lists every trim and tear recipe with examples, and has info pages for the wand, trims, tears and dyes."
             }
           ]
         },
