@@ -17,6 +17,7 @@ import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.ModItems;
 
 /**
@@ -42,6 +43,7 @@ public class GlowTrimSmithingRecipe implements SmithingRecipe {
         return !stack.isEmpty()
                 && !stack.is(Items.GLOWSTONE_DUST)
                 && !(stack.getItem() instanceof GlowTrimItem)
+                && !ModItemGlints.keepsOwnLook(stack)
                 && !(stack.getItem() instanceof GlintTrimItem);
     }
 
@@ -75,7 +77,7 @@ public class GlowTrimSmithingRecipe implements SmithingRecipe {
     @Override
     public NonNullList<Ingredient> getIngredients() {
         NonNullList<Ingredient> list = NonNullList.create();
-        list.add(Ingredient.of(TrimRecipes.exampleGlowTrim(0xFFFF0000)));
+        list.add(Ingredient.of(GlowTrimItem.example(0xFFFF0000)));
         list.add(Ingredient.of(Items.DIAMOND_SWORD, Items.DIAMOND_CHESTPLATE, Items.BOW, Items.BOOK, Items.ELYTRA));
         list.add(Ingredient.of(Items.GLOWSTONE_DUST));
         return list;

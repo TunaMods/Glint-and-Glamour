@@ -16,11 +16,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.phys.BlockHitResult;
 
-/**
- * The Glint Table, a workbench for building Glint Trims. Opens the Glint Table menu on use. The table's
- * contents are stored per player (see {@link GlintTableBlockEntity}), so every table shows the same
- * materials. Horizontally facing, so the front panel always faces the player who placed it.
- */
 public class GlintTableBlock extends HorizontalDirectionalBlock implements EntityBlock {
 
     public static final MapCodec<GlintTableBlock> CODEC = simpleCodec(GlintTableBlock::new);
@@ -42,7 +37,6 @@ public class GlintTableBlock extends HorizontalDirectionalBlock implements Entit
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        // Front faces the player: the opposite of the direction they are looking when placing.
         return defaultBlockState().setValue(FACING, context.getHorizontalDirection().getOpposite());
     }
 

@@ -11,9 +11,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
+import net.tunamods.customglint.common.client.SodiumBridge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
@@ -53,15 +55,8 @@ public class ElytraSlotLayerMixin {
 
     private static volatile Method CG_STACK_M;
     private static volatile Method CG_TEXTURE_M;
-
-    // Is Sodium's entity render path on the classpath this run? Gates the per-buffer glint draw below.
-    private static final boolean SODIUM_PRESENT =
-            cg_classPresent("net.caffeinemc.mods.sodium.client.render.immediate.model.EntityRenderer");
-
-    private static boolean cg_classPresent(String fqn) {
-        try { Class.forName(fqn, false, ElytraSlotLayerMixin.class.getClassLoader()); return true; }
-        catch (Throwable t) { return false; }
-    }
+    // Method.invoke builds an empty varargs array on every bare call, per elytra per frame
+    private static final Object[] CG_NO_ARGS = new Object[0];
 
     @Inject(method = "lambda$render$0", at = @At("TAIL"), require = 0, remap = false)
     private void cg_elytraSlotGlint(LivingEntity entity, PoseStack poseStack,
@@ -70,19 +65,29 @@ public class ElytraSlotLayerMixin {
             MultiBufferSource buffer, int packedLight,
             @Coerce Object result, CallbackInfo ci) {
         if (result == null) return;
+        long started = GlintProfiler.begin();
+        try {
+            cg_glint(entity, poseStack, buffer, packedLight, result);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_ELYTRASLOT, started);
+        }
+    }
+
+    private void cg_glint(LivingEntity entity, PoseStack poseStack, MultiBufferSource buffer, int packedLight,
+            Object result) {
         ItemStack stack;
         ResourceLocation tex;
         try {
             Method sm = CG_STACK_M;
             if (sm == null) { sm = result.getClass().getMethod("stack"); CG_STACK_M = sm; }
-            stack = (ItemStack) sm.invoke(result);
+            stack = (ItemStack) sm.invoke(result, CG_NO_ARGS);
             Method tm = CG_TEXTURE_M;
             if (tm == null) { tm = result.getClass().getMethod("texture"); CG_TEXTURE_M = tm; }
-            tex = (ResourceLocation) tm.invoke(result);
+            tex = (ResourceLocation) tm.invoke(result, CG_NO_ARGS);
         } catch (Throwable t) {
             return;
         }
-        if (stack == null || stack.isEmpty()) return;
+        if (stack == null || stack.isEmpty() || CustomGlintRenderer.isInShadowPass()) return;
 
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         boolean glowing = CustomGlint.hasGlowEffect(stack);
@@ -94,35 +99,19 @@ public class ElytraSlotLayerMixin {
         // base elytra's own cutout depth (no camera-ward bias), so where the closed wings overlap at the center
         // only the nearest wing's glint matches and the far one fails: no additive seam. Under a shader pack that
         // program is hijacked, so keep forArmorGlint in-phase there (the chromatic layers defer to the overlay drain).
-        boolean pack = CustomGlintRenderer.isShaderPackActive();
+        boolean pack = CustomGlintRenderer.irisOverridesShaders();
         boolean cutout = !pack && tex != null;
 
         VertexConsumer combined = null;
         List<VertexConsumer> list = new ArrayList<>();
-        List<Integer> chromaPackLayers = new ArrayList<>();
         if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    // Under a shader pack chromatic can't draw in-phase; capture the elytra for the post-Iris
-                    // overlay drain instead (see EntityGlintRender.captureChromaticModel).
-                    if (pack) {
-                        chromaPackLayers.add(layerIdx);
-                    } else {
-                        RenderType crt = cutout
-                                ? CustomGlintRenderer.forElytraChromaticGlint(glint, layerIdx)
-                                : CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                        if (crt != null) list.add(buffer.getBuffer(crt));
-                    }
-                    continue;
-                }
-                CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, layerIdx, (l, c, i) -> cutout
-                        ? CustomGlintRenderer.forElytraGlint(glint, l, c, i)
-                        : CustomGlintRenderer.forArmorGlint(glint, l, c, i));
-            }
-            if (!list.isEmpty() && !(cutout && SODIUM_PRESENT)) {
-                combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+            CustomGlintRenderer.fanGlintBuffers(list, buffer, glint, cutout
+                    ? CustomGlintRenderer::forElytraChromaticGlint : CustomGlintRenderer::forChromaticArmorGlint,
+                    (l, c, i) -> cutout
+                            ? CustomGlintRenderer.forElytraGlint(glint, l, c, i)
+                            : CustomGlintRenderer.forArmorGlint(glint, l, c, i));
+            if (!list.isEmpty() && !(cutout && SodiumBridge.RENDERS_ENTITIES)) {
+                combined = CustomGlintRenderer.combine(list);
             }
         }
         // Lambda popped the pose before returning, so re-apply ElytraSlot's (0, 0, 0.125) offset for both
@@ -130,11 +119,12 @@ public class ElytraSlotLayerMixin {
         // preserved (model state, not pose), so the re-rendered silhouette matches the drawn wings.
         poseStack.pushPose();
         poseStack.translate(0.0f, 0.0f, 0.125f);
-        if (cutout && SODIUM_PRESENT && !list.isEmpty()) {
+        if (cutout && SodiumBridge.RENDERS_ENTITIES && !list.isEmpty()) {
             // Sodium coplanar z-fight (mirrors HorseArmorLayerMixin): a combined VertexMultiConsumer breaks
             // Sodium's renderCuboid fast-path ("does not support optimized vertex writing"), so the glint would
             // fall to the vanilla per-vertex path while the elytra stays on renderCuboid and the two coplanar
             // meshes z-fight. Per-buffer walks keep every layer on renderCuboid alongside the elytra.
+            CustomGlintRenderer.prune(list);
             for (VertexConsumer vc : list) {
                 elytraModel.renderToBuffer(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
@@ -143,9 +133,11 @@ public class ElytraSlotLayerMixin {
         }
         // Under a shader pack the in-phase chromatic program is hijacked, so capture the elytra per chromatic
         // layer for the post-Iris overlay drain (matches the vanilla ElytraLayerMixin path).
-        if (!chromaPackLayers.isEmpty() && tex != null) {
-            for (int li : chromaPackLayers) {
-                EntityGlintRender.captureChromaticModel(entity, elytraModel, tex, poseStack, packedLight, glint, li);
+        if (pack && glint != null && tex != null) {
+            CustomGlint.Layer[] layers = glint.layers();
+            for (int li = 0; li < layers.length; li++) {
+                if (CustomGlint.isChromatic(layers[li]))
+                    EntityGlintRender.captureChromaticModel(entity, elytraModel, tex, poseStack, packedLight, glint, li);
             }
         }
         // Vanilla's ElytraLayer captures the glow outline via an in-phase tee; ElytraSlot's own layer never

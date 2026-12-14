@@ -41,8 +41,8 @@ In build.gradle:
     dependencies {
         jarJar(implementation("net.tunamods.customglint:glint-and-glamour-api")) {
             version {
-                strictly "[1.9.0,2.0)"
-                prefer "1.9.0"
+                strictly "[2.0.0,3.0)"
+                prefer "2.0.0"
             }
         }
     }
@@ -54,6 +54,9 @@ the normal build/libs/yourmod-<version>.jar (no -all classifier).
 
 Pin the version to the latest released api when you update. If multiple mods
 bundle the api, NeoForge dedupes to a single shared copy.
+
+Every mod's range has to include that one copy. A mod still pinned to [1.9.0,2.0) can't load next to Glint & Glamour 2.0 or
+another mod bundling the 2.0 api. Move the range to [2.0.0,3.0).
 
 NeoForge runs on official Mojang mappings, so there is no SRG/refmap remapping
 step to configure for mixins in dev.

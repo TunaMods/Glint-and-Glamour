@@ -1,0 +1,76 @@
+{
+  "name": "Demonic",
+  "glowing": true,
+  "displayName": "Demonic",
+  "nameColor": "0xFFFFFF",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xE6E0E0FF",
+        "0xC8E0E0FF",
+        "0xA0E0E0FF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF010602",
+        "0xFF1A0206"
+      ],
+      "speed": 0.1,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/vein.png",
+      "colors": [
+        "0xFFFF0A1E",
+        "0xE6B4000E"
+      ],
+      "speed": 0.22,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x14FFFFFF",
+        "0x3CFFFFFF",
+        "0x78FFFFFF",
+        "0xC8FFFFFF"
+      ],
+      "speed": 0.8,
+      "interpolate": true,
+      "patternScale": 2.0,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0.0
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xFF880602",
+        "0xFFFF0602"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0.0
+    }
+  ]
+}

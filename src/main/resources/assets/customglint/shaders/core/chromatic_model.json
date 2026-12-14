@@ -2,7 +2,6 @@
     "vertex": "customglint:chromatic_model",
     "fragment": "customglint:chromatic_model",
     "samplers": [
-        { "name": "Sampler0" },
         { "name": "Sampler1" }
     ],
     "uniforms": [

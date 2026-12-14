@@ -2,12 +2,15 @@
   "required": true,
   "minVersion": "0.8",
   "package": "net.tunamods.customglint.common.mixin",
-  "compatibilityLevel": "JAVA_17",
+  "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "CraftingMenuMixin"
+    "CraftingMenuMixin",
+    "SmithingTrimRecipeMixin"
   ],
   "client": [
     "AbstractContainerScreenMixin",
+    "BufferBuilderAccessor",
+    "BufferSourceMixin",
     "ElytraLayerMixin",
     "GameRendererMixin",
     "GuiGraphicsMixin",
@@ -18,9 +21,11 @@
     "ItemStackFoilMixin",
     "LevelRendererMixin",
     "LivingEntityRendererMixin",
+    "LlamaDecorLayerMixin",
     "MushroomCowMushroomLayerMixin",
     "RenderBuffersMixin",
     "RenderLayerMixin",
+    "ShaderInstanceMixin",
     "SlimeOuterLayerMixin"
   ],
   "injectors": {

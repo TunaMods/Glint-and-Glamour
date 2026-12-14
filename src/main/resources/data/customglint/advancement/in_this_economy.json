@@ -7,14 +7,14 @@
         "customglint:glint": {
           "glint": {
             "layers": [
-              { "design": "customglint:textures/glint/sparkle.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/swirl.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/stars.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/hexagon.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/aurora.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/prism.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/oil.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
-              { "design": "customglint:textures/glint/ripple.png", "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] }
+              { "design": "customglint:textures/glint/sparkle.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/swirl.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/stars.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/hexagon.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/aurora.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/prism.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/oil.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] },
+              { "design": "customglint:textures/glint/ripple.png", "simultaneous": false, "colors": [ -65536, -32768, -256, -16711936, -16711681, -16776961, -8388353, -65281 ] }
             ]
           }
         }

@@ -10,10 +10,8 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.Optional;
 
 /**
- * Base for the trim-milestone triggers that carry no data beyond the player predicate. Their condition
- * (color count, layer count) can't be expressed in a data-only item predicate, so the trim-producing paths
- * call {@link #trigger(ServerPlayer)} directly when the milestone is hit. Each subclass is a distinct
- * registered trigger; they share this instance record because the fired predicate is identical.
+ * Base for the trim-milestone triggers (colors, layers, 8x8). Their condition can't be expressed in a data-only
+ * item predicate, so the Glint Table print and the trim crafts call {@link #trigger(ServerPlayer)} directly.
  */
 public abstract class PlayerOnlyTrigger extends SimpleCriterionTrigger<PlayerOnlyTrigger.TriggerInstance> {
 

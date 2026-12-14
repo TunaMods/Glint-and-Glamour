@@ -35,7 +35,7 @@ public record GlintWandDeleteBlueprintPacket(String name) implements CustomPacke
             // every server blueprint.
             if (!ModNetworking.holdsWand(sp)) return;
             ServerBlueprints.delete(pkt.name());
-            ServerBlueprints.syncTo(sp);
+            ServerBlueprints.syncToOffThread(sp);
         });
     }
 }

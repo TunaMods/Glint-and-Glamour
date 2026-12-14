@@ -45,9 +45,14 @@ base {
 // Mojang ships Java 21 to end users in 1.21.1, so mods should target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+sourceSets {
+    sodiumApi
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
+    addModdingDependenciesTo(sourceSets.sodiumApi)
 
     parchment {
         mappingsVersion = project.parchment_mappings_version
@@ -130,6 +135,9 @@ dependencies {
     compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
     compileOnly "mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}"
     localRuntime "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+    // The signatures of Sodium's VertexBufferWriter (src/sodiumApi), for the glow recorders Sodium would otherwise
+    // refuse (common/sodium/mixin). Compile only: those mixins apply only with Sodium installed (SodiumMixinPlugin).
+    compileOnly sourceSets.sodiumApi.output
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -147,6 +155,8 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             mod_version            : mod_version,
             mod_authors            : mod_authors,
             mod_description        : mod_description,
+            // the api up to the next major version, so a x.0.0 release still accepts its own api
+            api_next_major         : (mod_version.tokenize(".")[0] as int) + 1,
     ]
     inputs.properties replaceProperties
     expand replaceProperties
@@ -192,6 +202,7 @@ def apiJarTask = tasks.register('apiJar', Jar) {
         include 'net/tunamods/customglint/common/**'
         include 'META-INF/accesstransformer.cfg'
         include 'custom_glint.mixins.json'
+        include 'custom_glint.sodium.mixins.json'
         include 'assets/customglint/textures/glint/**'
         // Core shaders pair with the common/client rendering backend (glow outline + chromatic glint);
         // bundle them so an api-only embedder gets a self-sufficient renderer.
@@ -228,7 +239,7 @@ def generateApiJarJarMetadata = tasks.register('generateApiJarJarMetadata') {
         f.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
                 jars: [[
                         identifier  : [group: groupStr, artifact: 'glint-and-glamour-api'],
-                        version     : [range: "[${versionStr},2.0)".toString(), artifactVersion: versionStr],
+                        version     : [range: "[${versionStr},${(versionStr.tokenize(".")[0] as int) + 1}.0)".toString(), artifactVersion: versionStr],
                         path        : "META-INF/jarjar/${nestedName}".toString(),
                         isObfuscated: false
                 ]]
@@ -250,6 +261,7 @@ tasks.named('jar', Jar).configure {
     exclude 'net/tunamods/customglint/common/**'
     exclude 'META-INF/accesstransformer.cfg'
     exclude 'custom_glint.mixins.json'
+    exclude 'custom_glint.sodium.mixins.json'
     exclude 'assets/customglint/textures/glint/**'
     // The dev neoforge.mods.toml declares both mods + all mixins; the full jar uses its own.
     exclude 'META-INF/neoforge.mods.toml'

@@ -7,13 +7,16 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import net.tunamods.customglint.common.client.GlowOutlineRenderer;
 
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Client-only helper for the Epic Fight entity compat. Epic Fight cancels vanilla
@@ -54,8 +57,8 @@ public final class EpicFightEntityGlow {
         // Strip the core QUADS glint wrapper and re-install a TRIANGLES-mode glint fan-out.
         MultiBufferSource glintLayer = EntityGlintRender.rewrapTriangles(entity, original);
         EntityGlintRender.Resolution r = entity.isInvisible()
-                ? null : EntityGlintRender.instanceResolver.resolve(entity);
-        boolean glow = r != null && (r.glowing || r.glowColors.length > 0);
+                ? null : EntityGlintRender.resolve(entity);
+        boolean glow = r != null && r.glows();
         if (!glow) { STACK.get().push(NONE); return glintLayer; }
         CaptureSource src = new CaptureSource(glintLayer, EntityGlintRender.outlineColorFor(r),
                 GlowOutlineRenderer.glowKeyFor(entity, GlowOutlineRenderer.CAT_ENTITY));
@@ -63,12 +66,19 @@ public final class EpicFightEntityGlow {
         return src;
     }
 
-    /** RETURN hook: pop this render's frame and queue whatever it captured. */
+    // Leaving a world: a frame whose RETURN never ran would otherwise keep its entity's buffers and glint.
+    public static void clear() {
+        STACK.remove();
+    }
+
     public static void flush() {
         Deque<CaptureSource> stack = STACK.get();
         if (stack.isEmpty()) return;
         CaptureSource src = stack.pop();
-        if (src != NONE) src.emit();
+        if (src == NONE) return;
+        long started = GlintProfiler.begin();
+        src.emit();
+        GlintProfiler.end(GlintProfiler.Stat.COMPAT_EPICFIGHT, started);
     }
 
     /**
@@ -96,9 +106,8 @@ public final class EpicFightEntityGlow {
             // glow via ItemRendererMixin; don't fold it into the entity's body ring.
             if (CustomGlintRenderer.CURRENT_ITEM_STACK.get() != null) return base;
             if (!isTriangleEntityRt(rt)) return base;
-            if (GlowOutlineRenderer.resolveRenderTypeTexture(rt) == null) return base;
             EntityGlintRender.CapturingModelConsumer cap =
-                    captures.computeIfAbsent(rt, k -> new EntityGlintRender.CapturingModelConsumer());
+                    captures.computeIfAbsent(rt, k -> EntityGlintRender.frameCapture());
             cap.delegate = base;
             return cap;
         }
@@ -112,9 +121,8 @@ public final class EpicFightEntityGlow {
                 EntityGlintRender.CapturingModelConsumer cap = e.getValue();
                 cap.delegate = null;
                 if (cap.count <= 0) continue;
-                ResourceLocation tex = GlowOutlineRenderer.resolveRenderTypeTexture(e.getKey());
-                if (tex == null) continue;
-                GlowOutlineRenderer.queueModelOutlineTriangles(cap.data, cap.count, tex,
+                GlowOutlineRenderer.queueModelOutlineTriangles(cap.data, cap.count,
+                        GlowOutlineRenderer.resolveRenderTypeTexture(e.getKey()),
                         color, key, GlowOutlineRenderer.CAT_ENTITY, 0);
             }
         }
@@ -122,7 +130,16 @@ public final class EpicFightEntityGlow {
 
     private static boolean isTriangleEntityRt(RenderType rt) {
         if (rt.mode() != VertexFormat.Mode.TRIANGLES) return false;
+        Boolean known = ENTITY_RT.get(rt);
+        if (known != null) return known;
         String n = rt.toString();
-        return n.startsWith("entity_") || n.startsWith("RenderType[entity_");
+        boolean entity = n.startsWith("entity_") || n.startsWith("RenderType[entity_");
+        ENTITY_RT.put(rt, entity);
+        return entity;
     }
+
+    // Worked out once per RenderType, since toString() builds the whole composite state's text on every call and
+    // this runs on every buffer a glowing patched entity asks for. Weak, so a type Epic Fight drops leaves with it;
+    // RenderType has identity equality.
+    private static final Map<RenderType, Boolean> ENTITY_RT = Collections.synchronizedMap(new WeakHashMap<>());
 }

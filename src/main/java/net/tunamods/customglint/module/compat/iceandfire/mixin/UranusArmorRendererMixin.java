@@ -60,7 +60,7 @@ public interface UranusArmorRendererMixin {
     private void cg_drawArmor(PoseStack pose, MultiBufferSource buffer, LivingEntity entity,
             EquipmentSlot slot, int light, ItemStack stack, HumanoidModel defaultModel, CallbackInfo ci,
             @Local(ordinal = 1) HumanoidModel armorModel) {
-        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        if (CustomGlintRenderer.IN_OUTLINE.get() || CustomGlintRenderer.isInShadowPass()) return;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         boolean glow = CustomGlint.hasGlowEffect(stack);
         if (glint == null && !glow) return;
@@ -81,15 +81,27 @@ public interface UranusArmorRendererMixin {
         if (glint != null) {
             CustomGlint.Layer[] layers = glint.layers();
             List<VertexConsumer> list = new ArrayList<>();
+            boolean pack = CustomGlintRenderer.irisOverridesShaders();
             for (int li = 0; li < layers.length; li++) {
+                // Chromatic has no PNG, so forArmorGlint returns null for it: in-phase off a pack, captured for the
+                // post-pack overlay under one, as HumanoidArmorLayerMixin does for vanilla armor.
+                if (CustomGlint.isChromatic(layers[li])) {
+                    if (pack) {
+                        ResourceLocation ctex = cg_uranusArmorTexture(stack, slot == EquipmentSlot.LEGS);
+                        if (ctex != null) {
+                            EntityGlintRender.captureChromaticModel(entity, armorModel, ctex, pose, light, glint, li);
+                        }
+                    } else {
+                        RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, li);
+                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(buffer, crt));
+                    }
+                    continue;
+                }
                 CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, li,
                         (l, c, i) -> CustomGlintRenderer.forArmorGlint(glint, l, c, i));
             }
-            if (!list.isEmpty()) {
-                VertexConsumer combined = list.size() == 1 ? list.get(0)
-                        : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-                armorModel.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            }
+            VertexConsumer combined = CustomGlintRenderer.combine(list);
+            if (combined != null) armorModel.renderToBuffer(pose, combined, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
         }
     }
 

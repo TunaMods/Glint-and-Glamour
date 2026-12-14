@@ -25,9 +25,10 @@ public record GlintWandSaveBlueprintPacket(String baseName, String json) impleme
     public static final Type<GlintWandSaveBlueprintPacket> TYPE =
             new Type<>(CustomGlint.res("glint_wand_save_blueprint"));
 
-    /** Reject oversized payloads before they touch disk. A real trim is a few KB. Shared with the sync codec
-     *  so a blueprint accepted here can't later exceed the sync's UTF cap. */
-    private static final int MAX_JSON = ServerBlueprints.MAX_JSON;
+    // Shared with the sync codec so a blueprint accepted here can't later exceed the sync's UTF cap.
+    private static final int MAX_JSON = ServerBlueprints.MAX_BLUEPRINT_BYTES;
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public static final StreamCodec<FriendlyByteBuf, GlintWandSaveBlueprintPacket> STREAM_CODEC = StreamCodec.of(
             (buf, pkt) -> { buf.writeUtf(pkt.baseName); buf.writeUtf(pkt.json, MAX_JSON); },
@@ -51,13 +52,14 @@ public record GlintWandSaveBlueprintPacket(String baseName, String json) impleme
             try {
                 JsonObject obj = JsonParser.parseString(pkt.json).getAsJsonObject();
                 if (!obj.has("layers") || obj.getAsJsonArray("layers").isEmpty()) return;
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-                clean = gson.toJson(obj);
+                clean = GSON.toJson(obj);
             } catch (Exception e) {
                 return; // malformed: ignore
             }
+            // Pretty printing can grow it past the cap, and the folder read skips a file that big.
+            if (clean.length() > MAX_JSON) return;
             ServerBlueprints.saveUnique(pkt.baseName, clean);
-            ServerBlueprints.syncTo(sp);
+            ServerBlueprints.syncToOffThread(sp);
         });
     }
 }

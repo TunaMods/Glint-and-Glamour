@@ -1,0 +1,43 @@
+{
+  "name": "Gaia",
+  "glowing": true,
+  "displayName": "Gaia",
+  "nameColor": "0x40D060",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/marble.png",
+      "colors": [
+        "0xFF0A1E04",
+        "0xFF2A5A10",
+        "0xFF4A8A20"
+      ],
+      "speed": 0.15,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/plasma.png",
+      "colors": [
+        "0xFF3AC150",
+        "0xFF80FF40",
+        "0xFFFFD940",
+        "0xFFC0FF80"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x64C0FF80"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true
+    }
+  ]
+}

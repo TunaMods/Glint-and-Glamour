@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.module.compat.artifacts.client.ArtifactGlint;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Standalone-only Artifacts compat. Every {@code ArtifactRenderer} draws its worn model through
- * {@code ItemRenderer.getFoilBuffer}. We arm {@link ArtifactGlint} for the span of one
+ * {@code ItemRenderer.getFoilBuffer}. We arm {@link WornGlintTee#ARTIFACTS} for the span of one
  * {@code ArtifactRenderer.render} so {@code FoilBufferMixin} fans the glint onto that method's return
  * only for artifacts, then flush the recorded glow silhouette at RETURN.
  *
@@ -43,13 +43,13 @@ public class ArtifactGlintMixin {
     private void cg_armArtifact(ItemStack stack, LivingEntity entity, int light, PoseStack pose,
             MultiBufferSource buffer, int overlay, float f0, float f1, float f2, float f3, float f4, float f5,
             CallbackInfo ci) {
-        ArtifactGlint.arm(entity, stack);
+        WornGlintTee.ARTIFACTS.armWornPiece(entity, stack);
     }
 
     @Inject(method = RENDER, at = @At("RETURN"), require = 0, remap = false)
     private void cg_flushArtifact(ItemStack stack, LivingEntity entity, int light, PoseStack pose,
             MultiBufferSource buffer, int overlay, float f0, float f1, float f2, float f3, float f4, float f5,
             CallbackInfo ci) {
-        ArtifactGlint.flush();
+        WornGlintTee.ARTIFACTS.flushWornPiece();
     }
 }

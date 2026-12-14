@@ -43,6 +43,14 @@ public final class ModAttachments {
                             .copyOnDeath()
                             .build());
 
+    /** The treasure trims a player has found, by name, for the Glint Guide's treasure log. */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<List<String>>> FOUND_TREASURES =
+            ATTACHMENT_TYPES.register("found_treasures", () ->
+                    AttachmentType.<List<String>>builder(() -> new ArrayList<>())
+                            .serialize(Codec.STRING.listOf())
+                            .copyOnDeath()
+                            .build());
+
     public static void register(IEventBus bus) {
         ATTACHMENT_TYPES.register(bus);
     }

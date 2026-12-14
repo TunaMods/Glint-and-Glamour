@@ -29,27 +29,23 @@ public class GlowTrimItem extends Item {
         super(pProperties);
     }
 
-    private static int[] toIntArray(List<Integer> l) {
-        int[] a = new int[l.size()];
-        for (int n = 0; n < a.length; n++) a[n] = l.get(n);
-        return a;
-    }
-
-    private static List<Integer> toList(int[] a) {
-        List<Integer> l = new ArrayList<>(a.length);
-        for (int v : a) l.add(v);
-        return l;
-    }
-
     public static int[] getColors(ItemStack stack) {
         List<Integer> c = stack.get(ModComponents.GLOW_TRIM.get());
-        return c == null ? new int[0] : toIntArray(c);
+        return c == null ? new int[0] : ModComponents.colorArray(c);
     }
 
     /** Replaces the whole color set (Glint Table build path), refreshing the glow preview. */
     public static void setColors(ItemStack stack, int[] colors) {
-        stack.set(ModComponents.GLOW_TRIM.get(), toList(colors));
-        applyPreview(stack, colors);
+        List<Integer> list = ModComponents.colorList(colors);
+        stack.set(ModComponents.GLOW_TRIM.get(), list);
+        applyPreview(stack, ModComponents.colorArray(list));
+    }
+
+    // A display Glow Trim for recipe results and ingredients and the recipe viewers.
+    public static ItemStack example(int... colors) {
+        ItemStack stack = new ItemStack(ModItems.GLOW_TRIM.get());
+        if (colors.length > 0) setColors(stack, colors);
+        return stack;
     }
 
     public static boolean addColor(ItemStack stack, int color) {
@@ -57,23 +53,14 @@ public class GlowTrimItem extends Item {
         if (current.length >= CustomGlint.MAX_COLORS_PER_LAYER) return false;
         int[] next = Arrays.copyOf(current, current.length + 1);
         next[current.length] = color;
-        stack.set(ModComponents.GLOW_TRIM.get(), toList(next));
-        applyPreview(stack, next);
+        setColors(stack, next);
         return true;
     }
 
     public static ItemStack mergeColors(ItemStack first, ItemStack second) {
         ItemStack result = first.copy();
         result.setCount(1);
-        int[] a = getColors(first);
-        int[] b = getColors(second);
-        int total = Math.min(CustomGlint.MAX_COLORS_PER_LAYER, a.length + b.length);
-        int[] merged = new int[total];
-        System.arraycopy(a, 0, merged, 0, Math.min(a.length, total));
-        int bCount = total - a.length;
-        if (bCount > 0) System.arraycopy(b, 0, merged, a.length, bCount);
-        result.set(ModComponents.GLOW_TRIM.get(), toList(merged));
-        applyPreview(result, merged);
+        setColors(result, GlintTrimItem.mergedColors(getColors(first), getColors(second)));
         return result;
     }
 
@@ -87,10 +74,10 @@ public class GlowTrimItem extends Item {
     public void appendHoverText(ItemStack pStack, Item.TooltipContext pContext, List<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
         int[] colors = getColors(pStack);
         if (colors.length == 0) {
-            pTooltipComponents.add(Component.literal("No color. Craft with a dye to add one"));
+            pTooltipComponents.add(Component.translatable("item.customglint.trim.no_color"));
             return;
         }
-        pTooltipComponents.add(Component.literal("Applies a colored outline glow. Apply at a smithing table with Glowstone Dust").withStyle(ChatFormatting.YELLOW));
-        pTooltipComponents.add(GlintTrimItem.colorsLine("Colors: ", colors));
+        pTooltipComponents.add(Component.translatable("item.customglint.glow_trim.desc").withStyle(ChatFormatting.YELLOW));
+        pTooltipComponents.add(GlintTrimItem.colorLine("", colors));
     }
 }

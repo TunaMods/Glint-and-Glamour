@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "net.tunamods.customglint.module.compat.immediatelyfast.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BatchableBufferSourceMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

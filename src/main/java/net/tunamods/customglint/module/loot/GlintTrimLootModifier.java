@@ -12,6 +12,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
+import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
@@ -144,12 +145,16 @@ public class GlintTrimLootModifier extends LootModifier {
             generatedLoot.add(trim);
         }
 
+        ItemStack treasure = BuiltinTrims.rollTreasure(tableId, context.getRandom());
+        if (!treasure.isEmpty()) generatedLoot.add(treasure);
+
         // Tears and rainbow dye stack to 64 and get consumed in bulk, so they keep the cascading rolls: 20% for
         // 1st, 10% for 2nd, 5% for 3rd. Each type rolls independently.
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance());
+        rollCascade(context, generatedLoot, () -> ModItems.GLINT_MOB_TEAR.get().getDefaultInstance());
         rollCascade(context, generatedLoot, () -> ModItems.RAINBOW_DYE.get().getDefaultInstance());
 
         return generatedLoot;

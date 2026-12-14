@@ -17,6 +17,7 @@ import net.minecraft.world.level.Level;
 
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 
@@ -43,6 +44,7 @@ public class GlintTrimSmithingRecipe implements SmithingRecipe {
         return !stack.isEmpty()
                 && !stack.is(Items.GLOWSTONE_DUST)
                 && !(stack.getItem() instanceof GlintTrimItem)
+                && !ModItemGlints.keepsOwnLook(stack)
                 && !(stack.getItem() instanceof GlowTrimItem);
     }
 
@@ -64,31 +66,38 @@ public class GlintTrimSmithingRecipe implements SmithingRecipe {
         ItemStack base     = pInput.getItem(1);
         ResourceLocation pattern = GlintTrimItem.getPattern(template);
         int[] colors             = GlintTrimItem.getColors(template);
-        if (pattern == null || colors.length == 0) return ItemStack.EMPTY;
-        CustomGlint.Data preview = CustomGlint.read(template);
-        boolean simultaneous = preview != null && preview.layers().length > 0 && preview.layers()[0].simultaneous();
-        float speed          = preview != null && preview.layers().length > 0 ? preview.layers()[0].speed() : 1.0f;
-        boolean interpolate  = preview == null || preview.layers().length == 0 || preview.layers()[0].interpolate();
+        if (pattern == null || (colors.length == 0 && !CustomGlint.isChromatic(pattern))) return ItemStack.EMPTY;
         ItemStack result = base.copy();
         result.setCount(1);
-        // Reuse the trim's preview layers whenever it has any, so each layer's scrollDir/scrollOffset/seed
-        // carry onto the smithed item. Only fall back to a freshly-built layer when the preview is absent.
-        CustomGlint.Layer[] layers = (preview != null && preview.layers().length >= 1)
-                ? preview.layers()
-                : new CustomGlint.Layer[]{ new CustomGlint.Layer(pattern, colors, speed, interpolate,
-                        GlintTrimItem.getScale(template), simultaneous) };
-        // Commit a stable oil-slick seed into any unseeded chromatic layer here (the trim/preview carry seed 0).
-        // Smithing recomputes the result only when the input slots change, so this is a one-shot commit (the
-        // table's print-time equivalent), not a per-frame re-roll that would flicker the pattern.
-        CustomGlint.write(result, CustomGlint.ensureChromaticSeeds(layers));
-        if (GlintTrimItem.isGlowing(template)) CustomGlint.setGlowing(result, true);
+        // The trim's own layers as they stand, one or many: its scroll direction and offset, its chromatic
+        // seed, and whether each layer blends and cycles. Rebuilding one layer from a handful of those lost
+        // the rest, so a static or directional trim scrolled east on the item and every smithed chromatic
+        // item shared one slick.
+        CustomGlint.Data preview = CustomGlint.read(template);
+        if (preview != null) {
+            CustomGlint.write(result, CustomGlint.ensureChromaticSeeds(preview.layers()));
+        } else {
+            CustomGlint.write(result, pattern, colors, GlintTrimItem.getSpeed(template), true,
+                    GlintTrimItem.getScale(template), false, GlintTrimItem.getScrollDir(template),
+                    GlintTrimItem.getScrollOffset(template), GlintTrimItem.getSeed(template));
+        }
+        // write() kept whatever glow the base item already had (a Glow Trim applied earlier). A glowing trim
+        // replaces it with its own: the colors a table print gave it, or none for a glow that follows the
+        // glint, and its cycle speed and blend.
+        if (GlintTrimItem.isGlowing(template) || CustomGlint.isGlowing(template)) {
+            CustomGlint.clearGlowColors(result);
+            int[] glowColors = CustomGlint.getGlowColors(template);
+            if (glowColors.length > 0) CustomGlint.setGlowColors(result, glowColors);
+            CustomGlint.setGlowing(result, true);
+            CustomGlint.setGlowAnim(result, CustomGlint.getGlowSpeed(template), CustomGlint.getGlowInterpolate(template));
+        }
         return result;
     }
 
     @Override
     public NonNullList<Ingredient> getIngredients() {
         NonNullList<Ingredient> list = NonNullList.create();
-        list.add(Ingredient.of(TrimRecipes.exampleTrim(CustomGlint.WAVE, 0xFFFF0000)));
+        list.add(Ingredient.of(GlintTrimItem.example(CustomGlint.WAVE, 0xFFFF0000)));
         list.add(Ingredient.of(Items.DIAMOND_SWORD, Items.DIAMOND_CHESTPLATE, Items.BOW, Items.BOOK, Items.ELYTRA));
         list.add(Ingredient.of(Items.GLOWSTONE_DUST));
         return list;

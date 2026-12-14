@@ -7,7 +7,8 @@ import net.tunamods.customglint.module.compat.immersivearmors.client.ImmersiveAr
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
 /**
  * Standalone-only Immersive Armors compat, glint half. Every IA {@code Piece} draws its geometry through
@@ -15,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * {@code isGlowing()} flags and then calls {@code EntityModel.renderToBuffer}. {@code LayerPiece} calls
  * {@code renderParts} several times (stacked texture layers), each its own draw at its own depth.
  *
- * <p>We redirect that {@code renderToBuffer} so the glint fans into the SAME submission as the armor (same
+ * <p>We wrap that {@code renderToBuffer} so the glint fans into the SAME submission as the armor (same
  * pose, same vertices) via a {@code VertexMultiConsumer}, so the EQUAL-depth glint matches the
  * armor's depth exactly and never z-fights, unlike a separate re-render at {@code render} RETURN. The stack
  * + wearer + offset choice were recorded by {@code ArmorPieceMixin} at {@code render} HEAD, which brackets
@@ -35,13 +36,14 @@ public class PieceRenderMixin {
             + "Lnet/minecraft/client/model/EntityModel;"
             + "IZ)V";
 
-    @Redirect(
+    @WrapOperation(
         method = RENDER_PARTS,
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/EntityModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V"),
         require = 0, remap = false
     )
-    private void cg_fanGlint(EntityModel<?> model, PoseStack pose, VertexConsumer base, int light, int overlay, int color) {
-        ImmersiveArmorsGlint.fanGlint(model, pose, base, light, overlay, color);
+    private void cg_fanGlint(EntityModel<?> model, PoseStack pose, VertexConsumer base, int light, int overlay, int color,
+            Operation<Void> original) {
+        original.call(model, pose, ImmersiveArmorsGlint.fanGlint(base), light, overlay, color);
     }
 }

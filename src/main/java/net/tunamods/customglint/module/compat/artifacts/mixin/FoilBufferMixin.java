@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.tunamods.customglint.module.compat.artifacts.client.ArtifactGlint;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Wraps {@code ItemRenderer.getFoilBuffer} at RETURN so a worn artifact's mesh also feeds our glint
- * render types. The wrap only fires while {@link ArtifactGlint#isArmed()} (inside an
+ * render types. The wrap only fires while {@link WornGlintTee#isArmed()} (inside an
  * {@code ArtifactRenderer.render}, armed by {@code ArtifactGlintMixin}), so vanilla and every other
  * caller of this method are untouched.
  *
@@ -30,7 +30,7 @@ public class FoilBufferMixin {
     )
     private static void cg_artifactGlint(MultiBufferSource buffer, RenderType renderType,
             boolean isItem, boolean hasFoil, CallbackInfoReturnable<VertexConsumer> cir) {
-        if (!ArtifactGlint.isArmed()) return;
-        cir.setReturnValue(ArtifactGlint.wrap(cir.getReturnValue(), renderType));
+        if (!WornGlintTee.ARTIFACTS.isArmed()) return;
+        cir.setReturnValue(WornGlintTee.ARTIFACTS.wrap(cir.getReturnValue(), renderType));
     }
 }

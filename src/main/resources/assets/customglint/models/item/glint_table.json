@@ -1,3 +1,8 @@
 {
-  "parent": "customglint:block/glint_table"
+  "parent": "customglint:block/glint_table",
+  "overrides": [
+    { "predicate": { "custom_model_data": 1 }, "model": "customglint:block/glint_table_default_north" },
+    { "predicate": { "custom_model_data": 2 }, "model": "customglint:block/glint_table_dark_north" },
+    { "predicate": { "custom_model_data": 3 }, "model": "customglint:block/glint_table_forge_north" }
+  ]
 }

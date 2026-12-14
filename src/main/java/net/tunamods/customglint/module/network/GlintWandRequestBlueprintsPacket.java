@@ -31,7 +31,11 @@ public record GlintWandRequestBlueprintsPacket() implements CustomPacketPayload 
     }
 
     public static void handle(GlintWandRequestBlueprintsPacket pkt, IPayloadContext ctx) {
-        if (!(ctx.player() instanceof ServerPlayer sp)) return;
-        ServerBlueprints.syncToOffThread(sp);
+        // On the server thread: the rate limit's per-player map is not thread-safe.
+        ctx.enqueueWork(() -> {
+            if (!(ctx.player() instanceof ServerPlayer sp)) return;
+            // Nothing gates this request, so it is rate-limited: the answer is every shared blueprint in one packet.
+            if (ServerBlueprints.mayRequest(sp)) ServerBlueprints.syncToOffThread(sp);
+        });
     }
 }

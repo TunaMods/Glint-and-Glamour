@@ -10,10 +10,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.tunamods.customglint.module.compat.iceandfire.MountArmorCache;
 
 /**
- * S→C: pushes an IaF mount's current armor ItemStack (slot 2 of its internal SimpleContainer)
- * to clients so they can read its CustomGlint NBT for rendering. IaF doesn't sync the stack
- * itself, only the armor-tier int, so we sync it here. Broadcast on inventory change
- * (refreshInventory mixins) and on player-start-tracking (IceAndFireCompat listener).
+ * S→C: an IaF mount's armor stack, which IaF itself never syncs (only the armor-tier int). Broadcast when it
+ * changes (the hippocampus container listener, a per-tick check on the hippogryph) and on start of tracking.
  */
 public record GlintMountArmorSyncPacket(int entityId, ItemStack stack) implements CustomPacketPayload {
 

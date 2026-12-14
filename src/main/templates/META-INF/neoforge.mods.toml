@@ -6,6 +6,10 @@ issueTrackerURL="https://github.com/TunaMods/custom_glint/issues"
 # --- Mixin configs (loaded for the whole jar) ---
 [[mixins]]
 config="custom_glint.mixins.json"
+
+# Glow recorders as Sodium bulk writers; applies only with Sodium (SodiumMixinPlugin)
+[[mixins]]
+config="custom_glint.sodium.mixins.json"
 [[mixins]]
 config="custom_glint.iceandfire.mixins.json"
 [[mixins]]
@@ -24,6 +28,10 @@ config="custom_glint.geckolib.mixins.json"
 config="custom_glint.immersivearmors.mixins.json"
 [[mixins]]
 config="custom_glint.artifacts.mixins.json"
+[[mixins]]
+config="custom_glint.emi.mixins.json"
+[[mixins]]
+config="custom_glint.immediatelyfast.mixins.json"
 
 # --- API mod ---
 [[mods]]
@@ -39,6 +47,7 @@ modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 authors="${mod_authors}"
+credits="Glint Bag, Trim Powder and Glint Guide icons by Malcolm Riley (github.com/malcolmriley/unused-textures), CC BY 4.0. See CREDITS.txt."
 description='''${mod_description}'''
 
 # --- Dependencies for the API mod ---

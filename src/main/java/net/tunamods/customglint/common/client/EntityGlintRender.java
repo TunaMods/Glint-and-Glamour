@@ -7,16 +7,22 @@ import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.client.ClientHooks;
+import com.google.common.collect.MapMaker;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.CustomGlint.GlintState;
 import net.tunamods.customglint.common.CustomGlintComponents;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.mixin.LivingEntityRendererMixin;
+import org.lwjgl.system.MemoryUtil;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -24,6 +30,8 @@ import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 /**
  * Client-only entity glint draw. Wraps the renderer's {@link MultiBufferSource} so every
@@ -45,21 +53,52 @@ public final class EntityGlintRender {
         @Nullable public final CustomGlint.Data data;
         public final boolean glowing;
         public final int[] glowColors;
+        public final float glowSpeed;
+        public final boolean glowInterp;
         public Resolution(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+            this(data, glowing, glowColors, 1.0f, true);
+        }
+        public Resolution(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors, float glowSpeed,
+                          boolean glowInterp) {
             this.data = data;
             this.glowing = glowing;
             this.glowColors = glowColors;
+            this.glowSpeed = glowSpeed;
+            this.glowInterp = glowInterp;
         }
+
+        public boolean glows() { return glowing || glowColors.length > 0; }
     }
 
+    // One Resolution per attachment value. The attachment is replaced, never changed, on every write, and the
+    // resolver runs for the body, each surface layer and each armor piece of every glinted mob, every frame. Weak
+    // keys compare by identity, so a replaced state's entry goes with it.
+    private static final Map<GlintState, Resolution> RESOLUTIONS = new MapMaker().weakKeys().makeMap();
+
     /** Default: read the per-instance glint state from the synced {@link CustomGlintComponents#ENTITY_GLINT}
-     *  attachment. The server writes it and NeoForge syncs it to this client, so a client-side mutation is
-     *  visible immediately with no cache or sync packet. Embedders may replace this to source glint elsewhere. */
+     *  attachment. The server writes it and NeoForge syncs it to this client, so a client-side mutation shows
+     *  from the next frame with no sync packet. Embedders may replace this to source glint elsewhere. */
     public static InstanceResolver instanceResolver = entity -> {
         GlintState s = entity.getExistingDataOrNull(CustomGlintComponents.ENTITY_GLINT);
         if (s == null || s.isEmpty()) return null;
-        return new Resolution(s.data(), s.glowing(), s.glowColors());
+        return RESOLUTIONS.computeIfAbsent(s,
+                k -> new Resolution(k.data(), k.glowing(), k.glowColors(), k.glowSpeed(), k.glowInterp()));
     };
+
+    // One entity renders as a run of calls (the buffer wrap, the body, each layer, each armor piece), and each asked
+    // the resolver again. The last answer is kept until another entity asks or the frame ends, so a client-side change
+    // still shows on the next frame.
+    @Nullable private static LivingEntity resolvedEntity;
+    @Nullable private static Resolution resolved;
+
+    @Nullable
+    public static Resolution resolve(LivingEntity entity) {
+        if (entity == resolvedEntity) return resolved;
+        GlintProfiler.count(GlintProfiler.Stat.ENTITY_RESOLVE);
+        resolved = instanceResolver.resolve(entity);
+        resolvedEntity = entity;
+        return resolved;
+    }
 
     /**
      * Wraps the renderer's MultiBufferSource so EVERY entity-* RenderType requested during
@@ -73,6 +112,7 @@ public final class EntityGlintRender {
         // Idempotent: never wrap an already-wrapped source (would double-wrap and break
         // body-builder vertex routing).
         if (original instanceof GlintWrappingBufferSource) return original;
+        if (CustomGlintRenderer.isInShadowPass()) return original;
         CustomGlint.Data data = resolveData(entity);
         if (data == null) return original;
         return new GlintWrappingBufferSource(original, data);
@@ -88,13 +128,12 @@ public final class EntityGlintRender {
      */
     public static MultiBufferSource rewrapTriangles(LivingEntity entity, MultiBufferSource buffer) {
         MultiBufferSource raw = unwrap(buffer);
-        if (entity.isInvisible()) return raw;
+        if (entity.isInvisible() || CustomGlintRenderer.isInShadowPass()) return raw;
         CustomGlint.Data data = resolveData(entity);
         if (data == null) return raw;
         return new GlintWrappingBufferSource(raw, data, true);
     }
 
-    // ── Glow outline capture ────────────────────────────────────────────────────────
     // Each glowing model (entity body, an entity-surface layer, or a worn-armor piece) is re-rendered into
     // a record-only buffer (capturing camera-relative [x,y,z,u,v]) and queued, tracing the real shape
     // against its own texture. The re-render is in-phase (the model is still posed from the live draw), so
@@ -111,16 +150,61 @@ public final class EntityGlintRender {
     public static void captureModelSilhouette(LivingEntity entity, Object identity, Model model,
                                               ResourceLocation texture, PoseStack pose, int light,
                                               int color, int category, int priority) {
-        if (model == null || texture == null || entity.isInvisible()) return;
-        // Reuse one consumer (and its grown backing array) instead of allocating per glowing model per
-        // frame (body + every armor piece + elytra + surface layer all hit this each frame). queueModelOutline
-        // copies the data into a right-sized array, so the buffer is free to reuse on the next capture. The
-        // capture runs on the render thread and never re-enters (renderToBuffer only records vertices).
+        if (texture == null) return;
+        CapturingModelConsumer cap = record(entity, model, pose, light);
+        if (cap == null) return;
+        GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, texture, color,
+                GlowOutlineRenderer.glowKeyFor(identity, category), category, priority);
+    }
+
+    // The posed model re-rendered into the pooled recorder, or null when there's nothing to capture: no model, an
+    // invisible entity, or Iris's shadow pass, whose queue would drop it anyway.
+    //
+    // One consumer (and its grown backing array) is reused instead of allocating per glowing model per frame (body
+    // + every armor piece + elytra + surface layer all hit this each frame). Every queue copies the data into an
+    // array of its own, so the buffer is free to reuse on the next capture. The capture runs on the render thread
+    // and never re-enters (renderToBuffer only records vertices).
+    @Nullable
+    private static CapturingModelConsumer record(@Nullable LivingEntity entity, @Nullable Model model, PoseStack pose,
+                                                 int light) {
+        if (model == null || skipCapture(entity)) return null;
+        long started = GlintProfiler.begin();
         CapturingModelConsumer cap = CAPTURE_POOL.get();
         cap.reset();
         model.renderToBuffer(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, texture, color,
-                GlowOutlineRenderer.glowKeyFor(identity, category), category, priority);
+        GlintProfiler.end(GlintProfiler.Stat.MODEL_GLOW_CAPTURE, started);
+        return cap;
+    }
+
+    @Nullable
+    private static CapturingModelConsumer recordParts(@Nullable LivingEntity entity, @Nullable ModelPart[] parts,
+                                                      PoseStack pose, int light) {
+        if (parts == null || skipCapture(entity)) return null;
+        long started = GlintProfiler.begin();
+        CapturingModelConsumer cap = CAPTURE_POOL.get();
+        cap.reset();
+        for (ModelPart part : parts) {
+            if (part != null) part.render(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        }
+        GlintProfiler.end(GlintProfiler.Stat.MODEL_GLOW_CAPTURE, started);
+        return cap;
+    }
+
+    private static boolean skipCapture(@Nullable LivingEntity entity) {
+        return entity == null || entity.isInvisible() || CustomGlintRenderer.isInShadowPass();
+    }
+
+    // Draws through the pooled recorder into real, so one model walk both draws and records.
+    private static CapturingModelConsumer tee(VertexConsumer real, Consumer<VertexConsumer> draw) {
+        CapturingModelConsumer cap = CAPTURE_POOL.get();
+        cap.reset();
+        cap.delegate = real;
+        try {
+            draw.accept(cap);
+        } finally {
+            cap.delegate = null;
+        }
+        return cap;
     }
 
     /** Capture a posed model for the post-Iris CHROMATIC overlay drain (shader-pack path). Under a pack the
@@ -128,14 +212,12 @@ public final class EntityGlintRender {
      *  entity body, a compat armor) re-renders the freshly-posed model into the pooled record-only buffer and
      *  queues the {@code [x,y,z,u,v]} verts against {@code texture} (its alpha carves the cutout). QUADS order
      *  (a vanilla {@link Model}); the overlay traces the real shape + occludes in-shader. No-op off-pack (the
-     *  caller gates on {@link CustomGlintRenderer#isShaderPackActive()}) or when the entity is invisible. */
+     *  caller gates on {@link CustomGlintRenderer#irisOverridesShaders()}) or when the entity is invisible. */
     public static void captureChromaticModel(LivingEntity entity, Model model, ResourceLocation texture,
                                              PoseStack pose, int light, CustomGlint.Data glint, int layerIdx) {
-        if (model == null || texture == null || entity.isInvisible()) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        model.renderToBuffer(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        GlowOutlineRenderer.queueChromaticModel(cap.data, cap.count, texture, glint, layerIdx, false);
+        if (texture == null) return;
+        CapturingModelConsumer cap = record(entity, model, pose, light);
+        if (cap != null) GlowOutlineRenderer.queueChromaticModel(cap.data, cap.count, texture, glint, layerIdx, false);
     }
 
     /** Capture the slime's translucent OUTER shell for the post-Iris CHROMATIC overlay drain. The in-phase
@@ -146,14 +228,11 @@ public final class EntityGlintRender {
      *  or when the entity carries no chromatic layer. */
     public static void captureSurfaceChromatic(LivingEntity entity, Model model, ResourceLocation texture,
                                                PoseStack pose, int light) {
-        if (model == null || texture == null || entity.isInvisible()) return;
-        if (!CustomGlintRenderer.isShaderPackActive()) return;
+        if (texture == null || !CustomGlintRenderer.irisOverridesShaders()) return;
         CustomGlint.Data glint = resolveData(entity);
         if (glint == null || !hasChromaticLayer(glint)) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        model.renderToBuffer(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        queueChromaticLayers(cap, texture, glint, SHELL_CHROMATIC_BRIGHTNESS);
+        CapturingModelConsumer cap = record(entity, model, pose, light);
+        if (cap != null) queueChromaticLayers(cap, texture, glint, SHELL_CHROMATIC_BRIGHTNESS);
     }
 
     /** The slick composites over the translucent shell, so at full strength it reads as a solid glowing block
@@ -167,30 +246,28 @@ public final class EntityGlintRender {
      *  real shape + occludes in-shader. No-op off-pack (caller gates on the shader-pack check) / when invisible. */
     public static void captureGlintModel(LivingEntity entity, Model model, ResourceLocation texture,
                                          PoseStack pose, int light, CustomGlint.Data glint, int layerIdx) {
-        if (model == null || texture == null || entity.isInvisible()) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        model.renderToBuffer(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        queueGlintLayer(cap, texture, glint, layerIdx);
+        if (texture == null) return;
+        CapturingModelConsumer cap = record(entity, model, pose, light);
+        if (cap != null) queueGlintLayer(cap, texture, glint, layerIdx);
     }
 
-    /** Queue {@code cap}'s captured verts as the post-Iris TEXTURED glint overlay for one layer: one job per
-     *  colour when the layer shows every colour at once, else one job for the current animated colour. */
     private static void queueGlintLayer(CapturingModelConsumer cap, ResourceLocation texture,
                                         CustomGlint.Data glint, int layerIdx) {
         CustomGlint.Layer layer = glint.layers()[layerIdx];
         int[] colors = layer.colors().length == 0 ? CustomGlintRenderer.WHITE_COLOR : layer.colors();
+        // queueGlintModel copies the colour, so one scratch array serves every job
+        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
         if (layer.simultaneous()) {
             for (int i = 0; i < colors.length; i++) {
-                GlowOutlineRenderer.queueGlintModel(cap.data, cap.count, texture, glint, layerIdx, premul(colors[i]), i, false);
+                CustomGlintRenderer.premultiply(buf, colors[i]);
+                GlowOutlineRenderer.queueGlintModel(cap.data, cap.count, texture, glint, layerIdx, buf, i, false);
             }
         } else {
-            GlowOutlineRenderer.queueGlintModel(cap.data, cap.count, texture, glint, layerIdx,
-                    premul(CustomGlintRenderer.computeAnimatedColor(glint, layerIdx)), 0, false);
+            CustomGlintRenderer.premultiply(buf, CustomGlintRenderer.computeAnimatedColor(glint, layerIdx));
+            GlowOutlineRenderer.queueGlintModel(cap.data, cap.count, texture, glint, layerIdx, buf, 0, false);
         }
     }
 
-    /** Queue every chromatic layer of {@code glint} as a post-Iris overlay job over {@code cap}'s verts. */
     private static void queueChromaticLayers(CapturingModelConsumer cap, ResourceLocation texture,
                                              CustomGlint.Data glint, float brightness) {
         CustomGlint.Layer[] layers = glint.layers();
@@ -201,13 +278,6 @@ public final class EntityGlintRender {
         }
     }
 
-    /** ARGB int to a fresh premultiplied-RGB + alpha-1 float[4], the form the glint colour holder expects. */
-    private static float[] premul(int argb) {
-        float[] c = new float[4];
-        fillPremul(c, argb);
-        return c;
-    }
-
     /** As {@link #captureModelSilhouette} but from raw {@code ModelPart[]}. Epic Knights armor decorations
      *  (plumes, surcoats, crowns) draw via {@code ModelPart.render} + {@code getArmorFoilBuffer}, not a
      *  {@link Model} / {@code renderColoredCutoutModel}, so no generic tee reaches them. Re-renders the parts
@@ -216,12 +286,9 @@ public final class EntityGlintRender {
     public static void captureModelPartsSilhouette(LivingEntity entity, Object identity, ModelPart[] parts,
                                                    ResourceLocation texture, PoseStack pose, int light,
                                                    int color, int category, int priority) {
-        if (parts == null || texture == null || entity.isInvisible()) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        for (ModelPart part : parts) {
-            if (part != null) part.render(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
+        if (texture == null) return;
+        CapturingModelConsumer cap = recordParts(entity, parts, pose, light);
+        if (cap == null) return;
         GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, texture, color,
                 GlowOutlineRenderer.glowKeyFor(identity, category), category, priority);
     }
@@ -234,13 +301,9 @@ public final class EntityGlintRender {
      *  (caller gates on the shader-pack check) or when invisible. */
     public static void captureGlintModelParts(LivingEntity entity, ModelPart[] parts, ResourceLocation texture,
                                               PoseStack pose, int light, CustomGlint.Data glint, int layerIdx) {
-        if (parts == null || texture == null || entity == null || entity.isInvisible()) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        for (ModelPart part : parts) {
-            if (part != null) part.render(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-        queueGlintLayer(cap, texture, glint, layerIdx);
+        if (texture == null) return;
+        CapturingModelConsumer cap = recordParts(entity, parts, pose, light);
+        if (cap != null) queueGlintLayer(cap, texture, glint, layerIdx);
     }
 
     /** As {@link #captureChromaticModel} but from raw {@code ModelPart[]}. Epic Knights decorations draw via
@@ -251,54 +314,43 @@ public final class EntityGlintRender {
      *  or when invisible. */
     public static void captureChromaticModelParts(LivingEntity entity, ModelPart[] parts, ResourceLocation texture,
                                                   PoseStack pose, int light, CustomGlint.Data glint, int layerIdx) {
-        if (parts == null || texture == null || entity == null || entity.isInvisible()) return;
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        for (ModelPart part : parts) {
-            if (part != null) part.render(pose, cap, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-        GlowOutlineRenderer.queueChromaticModel(cap.data, cap.count, texture, glint, layerIdx, false);
+        if (texture == null) return;
+        CapturingModelConsumer cap = recordParts(entity, parts, pose, light);
+        if (cap != null) GlowOutlineRenderer.queueChromaticModel(cap.data, cap.count, texture, glint, layerIdx, false);
     }
 
     /** Draw the entity body AND, when it glows, capture its silhouette in the SAME model walk: the in-phase
      *  tee. Replaces the old "re-render the body model into a record-only buffer after the fact" path (a full
      *  second {@code renderToBuffer} walk per glowing entity every frame), which was the dominant cost with
      *  many glowing entities on screen (matches 26.1.2's measured bottleneck; 26.1.2 fixed it the same way).
-     *  Called from {@code LivingEntityRendererMixin}'s {@code @Redirect} on the body {@code renderToBuffer}.
+     *  Called from {@code LivingEntityRendererMixin}'s {@code @WrapOperation} on the body {@code renderToBuffer}.
      *
      *  <p>The {@code consumer} is the renderer's real (glint-fanned if the entity also has glint) body buffer.
-     *  When glowing we route the walk through a {@link CapturingModelConsumer} whose {@code delegate} is that
+     *  {@code draw} runs the real draw into the buffer it is given, through any other mod's wrap or redirect on
+     *  the same call. When glowing we hand it a {@link CapturingModelConsumer} whose {@code delegate} is the
      *  real buffer, so the body renders identically while we record its camera-relative {@code [x,y,z,u,v]}
-     *  for the drain. Non-glowing entities just draw straight through (one extra method call). Teeing an
-     *  entity model is safe under Sodium: the body uses the per-vertex {@code ModelPart} path, NOT the
-     *  {@code putBulkData} intrinsic that made the ITEM tee a net loss. */
+     *  for the drain. Non-glowing entities just draw straight through. Teeing an entity model is safe under
+     *  Sodium: the body uses the per-vertex {@code ModelPart} path, NOT the {@code putBulkData} intrinsic that
+     *  made the ITEM tee a net loss. */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void renderBodyTee(LivingEntityRenderer renderer,
-                                     LivingEntity entity, Model model, PoseStack pose, VertexConsumer consumer,
-                                     int light, int overlay, int color) {
-        Resolution r = entity.isInvisible() ? null : instanceResolver.resolve(entity);
-        boolean bodyGlow = r != null && (r.glowing || r.glowColors.length > 0);
+    public static void renderBodyTee(LivingEntityRenderer renderer, LivingEntity entity, VertexConsumer consumer,
+                                     Consumer<VertexConsumer> draw) {
+        if (skipCapture(entity)) { draw.accept(consumer); return; }
+        Resolution r = resolve(entity);
         // Capture the body silhouette only when the figure glows through its own BODY. A worn armor piece
         // outlines itself (CAT_ARMOR, captured in HumanoidArmorLayerMixin); it no longer pulls the whole body
         // into the ring, so a single glowing piece outlines just that piece rather than the entire figure.
-        int figColor = bodyGlow ? outlineColorFor(r) : 0;
+        int figColor = r != null && r.glows() ? outlineColorFor(r) : 0;
         boolean glow = figColor != 0;
         // Under a shader pack the entity body's chromatic layers can't draw in-phase (hijacked), so capture the
         // body here for the post-Iris overlay drain in the SAME walk as the glow tee. Off-pack the wrapping
         // buffer draws chromatic in-phase, so this is glow-only there.
-        CustomGlint.Data glint = entity.isInvisible() ? null : resolveData(entity);
-        boolean chromaPack = glint != null && CustomGlintRenderer.isShaderPackActive() && hasChromaticLayer(glint);
-        if (!glow && !chromaPack) { model.renderToBuffer(pose, consumer, light, overlay, color); return; }
+        CustomGlint.Data glint = r != null ? r.data : CustomGlint.getEntityGlint(entity.getType());
+        boolean chromaPack = glint != null && CustomGlintRenderer.irisOverridesShaders() && hasChromaticLayer(glint);
+        if (!glow && !chromaPack) { draw.accept(consumer); return; }
         ResourceLocation tex = renderer.getTextureLocation(entity);
-        if (tex == null) { model.renderToBuffer(pose, consumer, light, overlay, color); return; }
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        cap.delegate = consumer;
-        try {
-            model.renderToBuffer(pose, cap, light, overlay, color);
-        } finally {
-            cap.delegate = null;
-        }
+        if (tex == null) { draw.accept(consumer); return; }
+        CapturingModelConsumer cap = tee(consumer, draw);
         if (glow) {
             GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, tex, figColor,
                     GlowOutlineRenderer.glowKeyFor(entity, GlowOutlineRenderer.CAT_ENTITY),
@@ -309,7 +361,15 @@ public final class EntityGlintRender {
         }
     }
 
-    /** True when any layer of {@code glint} is the procedural chromatic design. */
+    /** The 1.9.0 form, kept for mods that call it: draws {@code model} itself rather than through a wrapped
+     *  operation. */
+    @SuppressWarnings("rawtypes")
+    public static void renderBodyTee(LivingEntityRenderer renderer,
+                                     LivingEntity entity, Model model, PoseStack pose, VertexConsumer consumer,
+                                     int light, int overlay, int color) {
+        renderBodyTee(renderer, entity, consumer, vc -> model.renderToBuffer(pose, vc, light, overlay, color));
+    }
+
     public static boolean hasChromaticLayer(CustomGlint.Data glint) {
         for (CustomGlint.Layer l : glint.layers()) if (CustomGlint.isChromatic(l)) return true;
         return false;
@@ -321,7 +381,7 @@ public final class EntityGlintRender {
     public static boolean needsArmorCapture(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;
         if (CustomGlint.hasGlowEffect(stack)) return true;
-        if (!CustomGlintRenderer.isShaderPackActive()) return false;
+        if (!CustomGlintRenderer.irisOverridesShaders()) return false;
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         return glint != null && hasChromaticLayer(glint);
     }
@@ -337,13 +397,12 @@ public final class EntityGlintRender {
                     CustomGlintRenderer.resolveGlowColor(stack),
                     GlowOutlineRenderer.glowKeyFor(entity, category), category, 0);
         }
-        if (CustomGlintRenderer.isShaderPackActive()) {
+        if (CustomGlintRenderer.irisOverridesShaders()) {
             CustomGlint.Data glint = CustomGlint.readForRender(stack);
             if (glint != null) queueChromaticLayers(cap, tex, glint, 1.0f);
         }
     }
 
-    /** Resolved silhouette-capture parameters for a teed model draw. */
     public static final class OutlineSpec {
         public final Object identity;
         public final ResourceLocation tex;
@@ -354,50 +413,45 @@ public final class EntityGlintRender {
         }
     }
 
-    /** In-phase tee for a 5-arg {@code Model.renderToBuffer(pose, vc, light, overlay, color)} draw (worn
-     *  humanoid armor base layer, horse armor, entity-surface layers). Forwards the real draw unchanged;
-     *  when {@code spec} is non-null it ALSO records the silhouette in the SAME walk and queues it (no second
-     *  {@code renderToBuffer}). {@code spec == null} (entity not glowing) → plain forward. Safe under Sodium
-     *  (these are ModelPart per-vertex draws, not the {@code putBulkData} item intrinsic). */
-    public static void teeOutline5(Model model, PoseStack pose, VertexConsumer realVc,
-                                   int light, int overlay, int color, @Nullable OutlineSpec spec) {
-        if (spec == null) { model.renderToBuffer(pose, realVc, light, overlay, color); return; }
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        cap.delegate = realVc;
-        try {
-            model.renderToBuffer(pose, cap, light, overlay, color);
-        } finally {
-            cap.delegate = null;
+    /** In-phase tee for a model draw (worn humanoid armor base layer, elytra, entity-surface layers).
+     *  {@code draw} runs the real draw into the buffer it is given, through any other mod's wrap or redirect
+     *  on the same call. When {@code spec} is non-null the draw goes through a recording consumer so the
+     *  silhouette is captured in the SAME walk and queued (no second {@code renderToBuffer}).
+     *  {@code spec == null} (entity not glowing) is a plain forward. Safe under Sodium (these are ModelPart
+     *  per-vertex draws, not the {@code putBulkData} item intrinsic). */
+    public static void teeOutline(VertexConsumer realVc, @Nullable OutlineSpec spec, Consumer<VertexConsumer> draw) {
+        if (spec == null || CustomGlintRenderer.isInShadowPass()) {
+            draw.accept(realVc);
+            return;
         }
+        // With Sodium the recorder is one of its bulk writers (common/sodium/mixin), so the teed draw stays on Sodium's
+        // cuboid path, the path the piece's NEW_ENTITY glint walk takes too.
+        CapturingModelConsumer cap = tee(realVc, draw);
         GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, spec.tex, spec.color,
                 GlowOutlineRenderer.glowKeyFor(spec.identity, spec.category), spec.category, spec.priority);
     }
 
-    /** As {@link #teeOutline5} for a 4-arg {@code Model.renderToBuffer(pose, vc, light, overlay)} draw
-     *  (the elytra; vanilla's overload defaults colour to white). */
+    /** The 1.9.0 form of {@link #teeOutline} for a 5-arg {@code Model.renderToBuffer} draw, kept for mods that
+     *  call it. */
+    public static void teeOutline5(Model model, PoseStack pose, VertexConsumer realVc,
+                                   int light, int overlay, int color, @Nullable OutlineSpec spec) {
+        teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay, color));
+    }
+
+    /** The 1.9.0 form of {@link #teeOutline} for a 4-arg {@code Model.renderToBuffer} draw (vanilla's overload
+     *  defaults color to white), kept for mods that call it. */
     public static void teeOutline4(Model model, PoseStack pose, VertexConsumer realVc,
                                    int light, int overlay, @Nullable OutlineSpec spec) {
-        if (spec == null) { model.renderToBuffer(pose, realVc, light, overlay); return; }
-        CapturingModelConsumer cap = CAPTURE_POOL.get();
-        cap.reset();
-        cap.delegate = realVc;
-        try {
-            model.renderToBuffer(pose, cap, light, overlay);
-        } finally {
-            cap.delegate = null;
-        }
-        GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, spec.tex, spec.color,
-                GlowOutlineRenderer.glowKeyFor(spec.identity, spec.category), spec.category, spec.priority);
+        teeOutline(realVc, spec, vc -> model.renderToBuffer(pose, vc, light, overlay));
     }
 
     /** Capture spec for an entity-surface layer (sheep wool, saddle, clothing, …), or null when the entity
      *  isn't glowing / is invisible. CAT_ENTITY + the entity id → folds into the body ring. */
     @Nullable
     public static OutlineSpec surfaceOutlineSpec(LivingEntity entity, ResourceLocation texture) {
-        if (texture == null || entity.isInvisible()) return null;
-        Resolution r = instanceResolver.resolve(entity);
-        if (r == null || !(r.glowing || r.glowColors.length > 0)) return null;
+        if (texture == null || skipCapture(entity)) return null;
+        Resolution r = resolve(entity);
+        if (r == null || !r.glows()) return null;
         return new OutlineSpec(entity, texture, outlineColorFor(r), GlowOutlineRenderer.CAT_ENTITY, 0);
     }
 
@@ -408,9 +462,9 @@ public final class EntityGlintRender {
      *  into a record-only buffer to trace the silhouette. */
     public static void captureEntityOutline(LivingEntity entity, Model model, ResourceLocation texture,
                                             PoseStack pose, int light) {
-        if (entity.isInvisible()) return;
-        Resolution r = instanceResolver.resolve(entity);
-        if (r == null || !(r.glowing || r.glowColors.length > 0)) return;
+        if (skipCapture(entity)) return;
+        Resolution r = resolve(entity);
+        if (r == null || !r.glows()) return;
         captureModelSilhouette(entity, entity, model, texture, pose, light, outlineColorFor(r),
                 GlowOutlineRenderer.CAT_ENTITY, 0);
     }
@@ -420,14 +474,15 @@ public final class EntityGlintRender {
      *  ring in the same colour. */
     public static int outlineColorFor(@Nullable Resolution r) {
         float off = CustomGlintRenderer.GLOW_RING_PHASE_OFFSET;
-        if (r != null && r.glowColors.length > 0) return CustomGlintRenderer.computeAnimatedGlowColor(r.glowColors, 1.0f, true, off);
+        if (r != null && r.glowColors.length > 0)
+            return CustomGlintRenderer.computeAnimatedGlowColor(r.glowColors, r.glowSpeed, r.glowInterp, off);
         if (r != null && r.data != null) return CustomGlintRenderer.computeAnimatedColor(r.data, 0, off);
         return 0xFFFFFFFF;
     }
 
     @Nullable
     private static CustomGlint.Data resolveData(LivingEntity entity) {
-        Resolution r = instanceResolver.resolve(entity);
+        Resolution r = resolve(entity);
         if (r != null) return r.data;
         return CustomGlint.getEntityGlint(entity.getType());
     }
@@ -445,14 +500,6 @@ public final class EntityGlintRender {
         return buffer instanceof GlintWrappingBufferSource w ? w.delegate : buffer;
     }
 
-    private static void fillPremul(float[] buf, int argb) {
-        float a = ((argb >> 24) & 0xFF) / 255.0f;
-        buf[0] = ((argb >> 16) & 0xFF) / 255.0f * a;
-        buf[1] = ((argb >>  8) & 0xFF) / 255.0f * a;
-        buf[2] = ( argb        & 0xFF) / 255.0f * a;
-        buf[3] = 1.0f;
-    }
-
     /**
      * MultiBufferSource wrapper that auto-fans every entity-* RenderType request through the
      * glint render-types of all configured layers. The strategy mirrors what ItemRendererMixin's
@@ -463,12 +510,14 @@ public final class EntityGlintRender {
      * (used by all stock entity models and overlay layers like StrayClothingLayer), and
      * excludes text/nametag/particles/our own glint RTs so they pass through untouched.
      */
-    public static final class GlintWrappingBufferSource implements MultiBufferSource {
+    public static final class GlintWrappingBufferSource implements MultiBufferSource, CustomGlintRenderer.LayerRenderType {
         final MultiBufferSource delegate;
         final CustomGlint.Data glint;
         // Fan the glint through TRIANGLES-mode RTs instead of QUADS, for renderers whose entity draw is a
         // triangle list (Epic Fight patched meshes). A QUADS glint RT fed a triangle stream shatters.
         final boolean triangles;
+        // The surface of the getBuffer call fanning right now, read by get() below.
+        private boolean translucent, shaderCutout;
 
         GlintWrappingBufferSource(MultiBufferSource delegate, CustomGlint.Data glint) {
             this(delegate, glint, false);
@@ -482,15 +531,18 @@ public final class EntityGlintRender {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            if (!shouldApplyGlint(rt)) return delegate.getBuffer(rt);
+            byte surface = surfaceOf(rt);
+            if (surface == NOT_ENTITY) return delegate.getBuffer(rt);
             // Don't bleed entity glint onto the item the entity is holding. ItemRenderer.render
             // (mixin'd to set CURRENT_ITEM_STACK at HEAD, clear at RETURN) is invoked through
             // HeldItemLayer / ItemInHandLayer during the entity render; those item draws route
             // through entity_solid / entity_translucent RTs which would otherwise match
-            // shouldApplyGlint and fan-out the entity's glint onto the item's vertex stream.
+            // the entity_* check above and fan-out the entity's glint onto the item's vertex stream.
             // The item has its own per-item glint via ItemRendererMixin's getFoilBuffer, which
             // still fires correctly; we just want to skip the entity-glint overlay on it.
             if (CustomGlintRenderer.CURRENT_ITEM_STACK.get() != null) return delegate.getBuffer(rt);
+            // The same for a worn piece another mod draws itself (see beginWornPiece).
+            if (CustomGlintRenderer.drawingWornPiece()) return delegate.getBuffer(rt);
 
             // Acquire glint buffers BEFORE the base. The body's entity_* RT is non-fixed so it
             // shares the BufferSource's single non-fixed BufferBuilder, while our glint RTs are
@@ -507,91 +559,112 @@ public final class EntityGlintRender {
             // vanishes; the LEQUAL / OPAQUE_DECAL variant fixes that. Off-pack there is no reorder, so LEQUAL
             // alone would just drop the shell's self-occlusion (back faces show through); off-pack the shell
             // writes its own depth and the normal EQUAL path self-occludes correctly, so keep it.
-            boolean translucent = isTranslucent(rt) && CustomGlintRenderer.isShaderPackActive();
+            boolean pack = CustomGlintRenderer.irisOverridesShaders();
+            translucent = surface == TRANSLUCENT_ENTITY && pack;
             // Opaque base surface under a shader pack: route to the OPAQUE_DECAL-tagged cutout variant so the glint
             // flushes against stable opaque depth. In-phase forEntityGlint flushes too early under a pack and its
             // EQUAL depth-cutout leaks onto the body's transparent texels. Off-pack, translucent, and TRIANGLES
             // paths are unchanged.
-            boolean shaderCutout = !translucent && !triangles && CustomGlintRenderer.isShaderPackActive();
+            shaderCutout = !translucent && !triangles && pack;
+            long started = GlintProfiler.begin();
             CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
             List<VertexConsumer> list = new ArrayList<>(layers.length + 1);
             for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
                 if (CustomGlint.isChromatic(layers[layerIdx])) {
                     // Under a shader pack the in-phase chromatic program is hijacked; the entity body is
                     // captured + queued for the post-Iris overlay drain in renderBodyTee instead. Off-pack,
                     // draw it in-phase as normal.
-                    if (!CustomGlintRenderer.isShaderPackActive()) {
+                    if (!pack) {
                         RenderType crt = translucent
                                 ? CustomGlintRenderer.forChromaticEntityGlintTranslucent(glint, layerIdx, triangles)
                                 : triangles
                                     ? CustomGlintRenderer.forChromaticEntityGlintTriangles(glint, layerIdx)
                                     : CustomGlintRenderer.forChromaticEntityGlint(glint, layerIdx);
-                        if (crt != null) list.add(delegate.getBuffer(crt));
+                        if (crt != null) list.add(CustomGlintRenderer.glintBuffer(delegate, crt));
                     }
                     continue;
                 }
-                int[] colors = layers[layerIdx].colors().length == 0 ? CustomGlintRenderer.WHITE_COLOR : layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        fillPremul(buf, colors[i]);
-                        RenderType grt = translucent
-                                ? CustomGlintRenderer.forEntityGlintTranslucent(glint, layerIdx, buf, i, triangles)
-                                : triangles
-                                    ? CustomGlintRenderer.forEntityGlintTriangles(glint, layerIdx, buf, i)
-                                    : shaderCutout
-                                        ? CustomGlintRenderer.forEntityGlintShaderCutout(glint, layerIdx, buf, i)
-                                        : CustomGlintRenderer.forEntityGlint(glint, layerIdx, buf, i);
-                        if (grt != null) list.add(delegate.getBuffer(grt));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    fillPremul(buf, color);
-                    RenderType grt = translucent
-                            ? CustomGlintRenderer.forEntityGlintTranslucent(glint, layerIdx, buf, 0, triangles)
-                            : triangles
-                                ? CustomGlintRenderer.forEntityGlintTriangles(glint, layerIdx, buf, 0)
-                                : shaderCutout
-                                    ? CustomGlintRenderer.forEntityGlintShaderCutout(glint, layerIdx, buf, 0)
-                                    : CustomGlintRenderer.forEntityGlint(glint, layerIdx, buf, 0);
-                    if (grt != null) list.add(delegate.getBuffer(grt));
-                }
+                CustomGlintRenderer.fanLayerBuffers(list, delegate, glint, layerIdx, this);
             }
             VertexConsumer base = delegate.getBuffer(rt);
-            if (list.isEmpty()) return base;
             list.add(base);
-            return VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+            VertexConsumer combined = CustomGlintRenderer.combine(list);
+            if (combined == null) combined = base;
+            GlintProfiler.end(GlintProfiler.Stat.ENTITY_GLINT, started);
+            return combined;
         }
 
-        // RenderType instances are stable singletons, so cache the (expensive) toString-based verdict
-        // by identity: getBuffer is called for every RT requested during a glinted entity's render,
-        // every frame, and rt.toString() allocated a fresh String each time.
-        private static final Map<RenderType, Boolean> GLINT_RT_VERDICT = new IdentityHashMap<>();
+        @Override
+        public RenderType get(int layerIdx, float[] color, int colorIdx) {
+            if (translucent) return CustomGlintRenderer.forEntityGlintTranslucent(glint, layerIdx, color, colorIdx, triangles);
+            if (triangles) return CustomGlintRenderer.forEntityGlintTriangles(glint, layerIdx, color, colorIdx);
+            if (shaderCutout) return CustomGlintRenderer.forEntityGlintShaderCutout(glint, layerIdx, color, colorIdx);
+            return CustomGlintRenderer.forEntityGlint(glint, layerIdx, color, colorIdx);
+        }
 
-        /** Dropped on resource reload (via {@link CustomGlintRenderer#clearTextures()}) so the verdict map
-         *  doesn't pin RenderType singletons across reloads, matching the other reload-cleared caches. */
+        private static final byte NOT_ENTITY = 0, OPAQUE_ENTITY = 1, TRANSLUCENT_ENTITY = 2;
+
+        // Worked out once per RenderType: toString() spells out the whole composite state, a few hundred characters
+        // built on every call, and this runs on every buffer a glinted entity asks for, every frame. RenderType has
+        // identity equality, so a WeakHashMap keys it by identity, and an evicted glint RenderType asked for through
+        // this wrapper leaves with it instead of staying pinned until the next reload.
+        private static final Map<RenderType, Byte> GLINT_RT_VERDICT = new WeakHashMap<>();
+
         public static void clearRtVerdictCache() { GLINT_RT_VERDICT.clear(); }
 
-        private static boolean shouldApplyGlint(RenderType rt) {
-            Boolean cached = GLINT_RT_VERDICT.get(rt);
-            if (cached != null) return cached;
+        // entity_* covers entity_cutout_no_cull / entity_solid / entity_translucent / etc. A translucent one (the
+        // slime's outer shell renders through entity_translucent_cull) routes its glint to the LEQUAL / OPAQUE_DECAL
+        // variant so it survives under a shader pack.
+        private static byte surfaceOf(RenderType rt) {
+            Byte known = GLINT_RT_VERDICT.get(rt);
+            if (known != null) return known;
             String name = rt.toString();
-            // Cover entity_cutout_no_cull / entity_solid / entity_translucent / etc.
-            boolean verdict = name.startsWith("entity_") || name.startsWith("RenderType[entity_");
-            GLINT_RT_VERDICT.put(rt, verdict);
-            return verdict;
-        }
-
-        /** A translucent base surface (e.g. the slime's outer shell renders through entity_translucent_cull).
-         *  Its glint routes to the LEQUAL / OPAQUE_DECAL variant so it survives under a shader pack. */
-        private static boolean isTranslucent(RenderType rt) {
-            return rt.toString().contains("translucent");
+            byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_ENTITY
+                    : name.contains("translucent") ? TRANSLUCENT_ENTITY : OPAQUE_ENTITY;
+            GLINT_RT_VERDICT.put(rt, surface);
+            return surface;
         }
     }
 
-    /** One reusable capture consumer per render thread; see {@link CapturingModelConsumer}. */
     private static final ThreadLocal<CapturingModelConsumer> CAPTURE_POOL =
             ThreadLocal.withInitial(CapturingModelConsumer::new);
+
+    // Recorders a compat tee holds from one call to a later one in the same draw (the wrap, then the flush at the
+    // draw's RETURN), so several can be live at once and CAPTURE_POOL's one won't do. Handed out per frame and
+    // all taken back at the next; render thread only. Every queue copies what it was given, so a recorder is free
+    // again once its draw has flushed.
+    private static final List<CapturingModelConsumer> FRAME_CAPTURES = new ArrayList<>();
+    private static int frameCapturesUsed;
+
+    /** A cleared recorder that stays this caller's until the next frame. */
+    public static CapturingModelConsumer frameCapture() {
+        if (frameCapturesUsed == FRAME_CAPTURES.size()) FRAME_CAPTURES.add(new CapturingModelConsumer());
+        CapturingModelConsumer cap = FRAME_CAPTURES.get(frameCapturesUsed++);
+        cap.reset();
+        return cap;
+    }
+
+    public static void beginFrame() {
+        // so the entity the last frame ended on (and its level) isn't held past it
+        resolvedEntity = null;
+        resolved = null;
+        // Past a crowd, drop the spares so their grown arrays don't stay for the session.
+        int keep = Math.max(16, frameCapturesUsed);
+        while (FRAME_CAPTURES.size() > keep) FRAME_CAPTURES.remove(FRAME_CAPTURES.size() - 1);
+        frameCapturesUsed = 0;
+    }
+
+    /** Worn armor's base texture (layer 0 defines the full shape), through NeoForge's hook so modded armor
+     *  textures resolve. Its alpha carves a silhouette or overlay to the real piece. Null when the piece isn't
+     *  armor or its material declares no layers. */
+    @Nullable
+    public static ResourceLocation armorTexture(LivingEntity entity, ItemStack stack, EquipmentSlot slot) {
+        if (!(stack.getItem() instanceof ArmorItem armorItem)) return null;
+        var layers = armorItem.getMaterial().value().layers();
+        if (layers.isEmpty()) return null;
+        boolean inner = slot == EquipmentSlot.LEGS; // matches HumanoidArmorLayer.usesInnerModel
+        return ClientHooks.getArmorTexture(entity, stack, layers.get(0), inner, slot);
+    }
 
     /** {@link VertexConsumer} for tracing a posed model into a glow silhouette: captures each vertex's
      *  camera-relative position + UV as {@code [x,y,z,u,v]} and drops everything else. The model's big
@@ -611,19 +684,69 @@ public final class EntityGlintRender {
         public VertexConsumer delegate; // non-null = in-phase tee (forward + record); null = record-only
         private float px, py, pz;
 
-        /** Reset for reuse: drop the recorded vertices + delegate but keep the (already-grown) backing array. */
-        public void reset() { count = 0; delegate = null; }
+        // A record-only end of a chain that also draws (WornGlintTee): Sodium takes the chain in bulk only when every
+        // end does (common/sodium/mixin). Record-only otherwise declines, as its own overrides record cheaper.
+        public boolean chainEnd;
+
+        public void reset() { count = 0; delegate = null; chainEnd = false; }
+
+        // count vertices of stride bytes at ptr, as Sodium pushes them in bulk (common/sodium/mixin): position at
+        // posOffset, uv at uvOffset, both floats. The vertices are already transformed, as addVertex receives them.
+        public void recordPushed(long ptr, int count, int stride, int posOffset, int uvOffset) {
+            if (this.count + count * 5 > data.length) data = Arrays.copyOf(data, Math.max(data.length * 2, this.count + count * 5));
+            for (int i = 0; i < count; i++) {
+                long v = ptr + (long) i * stride;
+                px = MemoryUtil.memGetFloat(v + posOffset);
+                py = MemoryUtil.memGetFloat(v + posOffset + 4);
+                pz = MemoryUtil.memGetFloat(v + posOffset + 8);
+                put(MemoryUtil.memGetFloat(v + uvOffset), MemoryUtil.memGetFloat(v + uvOffset + 4));
+            }
+        }
 
         private void put(float u, float v) {
             if (count + 5 > data.length) data = Arrays.copyOf(data, data.length * 2);
             data[count++] = px; data[count++] = py; data[count++] = pz; data[count++] = u; data[count++] = v;
         }
 
+        // Every putBulkData overload, so a baked-quad draw (MekaSuit, an item in a worn slot) doesn't take the boxed,
+        // allocating default per quad (see GlowOutlineRenderer.recordQuad). The delegate gets the same overload.
+        private void putQuad(PoseStack.Pose pose, BakedQuad quad) {
+            int n = GlowOutlineRenderer.quadFloats(quad);
+            if (count + n > data.length) data = Arrays.copyOf(data, Math.max(data.length * 2, count + n));
+            GlowOutlineRenderer.recordQuad(pose, quad, data, count);
+            count += n;
+        }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light, int overlay) {
+            putQuad(pose, quad);
+            if (delegate != null) delegate.putBulkData(pose, quad, r, g, b, a, light, overlay);
+        }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float r, float g, float b, float a, int light, int overlay, boolean readExistingColor) {
+            putQuad(pose, quad);
+            if (delegate != null) delegate.putBulkData(pose, quad, r, g, b, a, light, overlay, readExistingColor);
+        }
+        @Override public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float r, float g, float b, float a, int[] lights, int overlay, boolean readAlpha) {
+            putQuad(pose, quad);
+            if (delegate != null) delegate.putBulkData(pose, quad, brightness, r, g, b, a, lights, overlay, readAlpha);
+        }
+        // Model parts (vanilla ModelPart, Uranus' AdvancedModelBox) write each vertex through this one call. The
+        // interface default splits it into six, and a BufferBuilder delegate then misses its own one-call fast path.
+        @Override public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light,
+                                        float nx, float ny, float nz) {
+            px = x; py = y; pz = z;
+            put(u, v);
+            if (delegate != null) delegate.addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz);
+        }
         @Override public VertexConsumer addVertex(float x, float y, float z) { px = x; py = y; pz = z; if (delegate != null) delegate.addVertex(x, y, z); return this; }
         @Override public VertexConsumer setUv(float u, float v) { put(u, v); if (delegate != null) delegate.setUv(u, v); return this; }
         @Override public VertexConsumer setColor(int r, int g, int b, int a) { if (delegate != null) delegate.setColor(r, g, b, a); return this; }
         @Override public VertexConsumer setUv1(int u, int v) { if (delegate != null) delegate.setUv1(u, v); return this; }
         @Override public VertexConsumer setUv2(int u, int v) { if (delegate != null) delegate.setUv2(u, v); return this; }
         @Override public VertexConsumer setNormal(float nx, float ny, float nz) { if (delegate != null) delegate.setNormal(nx, ny, nz); return this; }
+    }
+
+    // What /glintprofile reports at the end of each scenario.
+    static {
+        GlintProfiler.gauge("entity.frameCaptures", FRAME_CAPTURES::size);
+        GlintProfiler.gauge("entity.resolutions", RESOLUTIONS::size);
     }
 }

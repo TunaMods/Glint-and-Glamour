@@ -5,7 +5,7 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.module.compat.mekanism.client.MekanismArmorGlint;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Standalone-only Mekanism special-armor compat. Every {@code ICustomArmor} implementation (MekaSuit,
  * Jetpack, Free Runners and their armored variants, Scuba tank/mask) draws its geometry through
- * {@code ItemRenderer.getFoilBufferDirect}. We arm {@link MekanismArmorGlint} for the span of one
+ * {@code ItemRenderer.getFoilBufferDirect}. We arm {@link WornGlintTee#MEKANISM} for the span of one
  * {@code ICustomArmor.render} so {@code FoilBufferMixin} fans the glint onto that method's return only
  * for Mekanism special armor. The plain Hazmat suit stays on the vanilla armor path our core mixin
  * already handles. RETURN flushes the recorded glow silhouette.
@@ -45,12 +45,12 @@ public class MekanismArmorGlintMixin {
     @Inject(method = RENDER, at = @At("HEAD"), require = 0, remap = false)
     private void cg_armMekaArmor(HumanoidModel<?> model, PoseStack pose, MultiBufferSource buffer, int light,
             int overlay, float partialTick, boolean glint, LivingEntity entity, ItemStack stack, CallbackInfo ci) {
-        MekanismArmorGlint.arm(entity, stack);
+        WornGlintTee.MEKANISM.armWornPiece(entity, stack);
     }
 
     @Inject(method = RENDER, at = @At("RETURN"), require = 0, remap = false)
     private void cg_flushMekaArmor(HumanoidModel<?> model, PoseStack pose, MultiBufferSource buffer, int light,
             int overlay, float partialTick, boolean glint, LivingEntity entity, ItemStack stack, CallbackInfo ci) {
-        MekanismArmorGlint.flush();
+        WornGlintTee.MEKANISM.flushWornPiece();
     }
 }

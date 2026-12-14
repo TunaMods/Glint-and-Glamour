@@ -10,6 +10,7 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.module.compat.iceandfire.IceAndFireGlint;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -26,7 +27,8 @@ import java.util.List;
  * and grabs its VertexConsumer via {@code MultiBufferSource.getBuffer} directly, so
  * ItemRendererMixin's getFoilBuffer hook never fires. At RETURN of {@code render} we re-render the
  * troll-weapon model with our glint render types, re-applying the {@code (0.5, -0.75, 0.5)} translate
- * IaF uses (inside a pushPose/popPose, so it's already unwound at RETURN).
+ * IaF uses (inside a pushPose/popPose, so it's already unwound at RETURN). The model holds every troll weapon's boxes
+ * and the weapon's texture leaves the others out, so only the quads that texture shows are glinted.
  *
  * Glow outline is NOT drawn here: these items read as {@code isCustomRenderer()==true}, so the generic
  * texture-aware special-BEWLR capture in {@code ItemRendererMixin} re-renders them and traces each
@@ -42,53 +44,18 @@ public class RenderTrollWeaponMixin {
 
     private static volatile Model CG_MODEL;
 
-    /** Reads the model field (instance or static) off the renderer; {@code f.get(renderer)} handles both. */
-    private static Model cg_getModel(Object renderer, String fieldName) {
-        Model m = CG_MODEL;
-        if (m != null) return m;
-        try {
-            Field f = renderer.getClass().getDeclaredField(fieldName);
-            f.setAccessible(true);
-            CG_MODEL = (Model) f.get(renderer);
-            return CG_MODEL;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     @Inject(method = "render(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/ItemDisplayContext;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;II)V",
             at = @At("RETURN"), require = 0)
     private void cg_apply(ItemStack stack, ItemDisplayContext ctx, PoseStack pose,
             MultiBufferSource buffer, int light, int overlay, CallbackInfo ci) {
         if (CustomGlintRenderer.IN_OUTLINE.get()) return;
-        Model model = cg_getModel(this, "model");
-        if (model == null) return;
-
         CustomGlint.Data glint = CustomGlint.readForRender(stack);
         if (glint == null) return;
-
-        CustomGlint.Layer[] layers = glint.layers();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            if (CustomGlint.isChromatic(layers[li])) {
-                // Chromatic has no PNG, so forGlint skipped it and the weapon showed no chromatic. Off-pack, draw
-                // the in-phase 3D-item chromatic slick; under a pack that program is hijacked and the special-item
-                // capture in ItemRendererMixin drains it post-pass (the same path that traces the glow ring).
-                if (!CustomGlintRenderer.isShaderPackActive()) {
-                    RenderType rt = CustomGlintRenderer.forChromaticSpecialGlint(glint, li);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-                continue;
-            }
-            CustomGlintRenderer.fanLayerBuffers(list, buffer, glint, li,
-                    (l, c, i) -> CustomGlintRenderer.forGlint(glint, l, c, false, i));
+        Model model = CG_MODEL;
+        if (model == null) CG_MODEL = model = IceAndFireGlint.modelField(this, "model");
+        if (model != null) {
+            IceAndFireGlint.drawItemGlint(glint, model, IceAndFireGlint.trollWeaponTexture(stack), pose, buffer, light,
+                    overlay, 0.5f, -0.75f, 0.5f);
         }
-        if (list.isEmpty()) return;
-        VertexConsumer combined = list.size() == 1 ? list.get(0)
-                : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        pose.pushPose();
-        pose.translate(0.5f, -0.75f, 0.5f);
-        model.renderToBuffer(pose, combined, light, overlay, 0xFFFFFFFF);
-        pose.popPose();
     }
 }

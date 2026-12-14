@@ -13,7 +13,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 
 import javax.annotation.Nullable;
 
@@ -28,19 +30,17 @@ import javax.annotation.Nullable;
 @Mixin(SlimeOuterLayer.class)
 public class SlimeOuterLayerMixin {
 
-    @Redirect(
+    @WrapOperation(
         method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",
         at = @At(value = "INVOKE",
                  target = "Lnet/minecraft/client/model/EntityModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;II)V"),
         require = 0, remap = false
     )
     private void cg_teeSlimeOuter(EntityModel<?> drawModel, PoseStack pose, VertexConsumer vc, int light, int overlay,
-            PoseStack poseStack, MultiBufferSource buffer, int packedLight, LivingEntity entity,
-            float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks, float netHeadYaw,
-            float headPitch) {
+            Operation<Void> original, @Local(argsOnly = true) LivingEntity entity) {
         ResourceLocation texture = cg_textureFor(entity);
         EntityGlintRender.OutlineSpec spec = EntityGlintRender.surfaceOutlineSpec(entity, texture);
-        EntityGlintRender.teeOutline4((Model) drawModel, pose, vc, light, overlay, spec);
+        EntityGlintRender.teeOutline(vc, spec, c -> original.call(drawModel, pose, c, light, overlay));
         // The in-phase fan draws the shell's TEXTURE glint (OPAQUE_DECAL) but skips chromatic under a pack, and
         // the body tee only captures the inner cube; capture the outer shell here so a chromatic slick traces
         // the visible shell too.
