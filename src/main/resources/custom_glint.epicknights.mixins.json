@@ -3,6 +3,10 @@
   "minVersion": "0.8",
   "package": "net.tunamods.customglint.module.compat.epicknights.mixin",
   "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ArmorDecorationGlintMixin",
+    "DecorationRemoveRecipeMixin"
+  ],
   "client": [
     "ArmorDecorationLayerMixin"
   ],
