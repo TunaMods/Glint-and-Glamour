@@ -979,6 +979,31 @@
           "requires": "magistuarmory",
           "pages": [
             {
+              "title": "Armor",
+              "type": "entity",
+              "entity": "minecraft:armor_stand",
+              "equipment": {
+                "head": { "item": "magistuarmory:armet", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "chest": { "item": "magistuarmory:knight_chestplate", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "legs": { "item": "magistuarmory:knight_leggings", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
+                "feet": { "item": "magistuarmory:knight_boots", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } }
+              },
+              "text": "Every Epic Knights armor set can be glinted with a Glint Trim."
+            },
+            {
+              "title": "Attachments",
+              "type": "entity",
+              "entity": "minecraft:armor_stand",
+              "equipment": {
+                "head": [
+                  { "item": "magistuarmory:armet", "glint": { "design": "plate", "colors": ["white"] }, "nbt": "{ArmorDecoration:{Items:[{name:\"magistuarmory:big_plume\",dyeable:1b,color:-10092544,customglint:{layers:[{design:\"customglint:textures/glint/fire.png\",colors:[I;-65536,-32768]}]}},{name:\"magistuarmory:torse_and_mantle\",dyeable:1b,color:16383998,customglint:{layers:[{design:\"customglint:textures/glint/sparkle.png\",colors:[I;-256]}]}}]}}" },
+                  { "item": "magistuarmory:armet", "glint": { "design": "smoke", "colors": ["purple"] }, "nbt": "{ArmorDecoration:{Items:[{name:\"magistuarmory:bullhorns\",dyeable:0b,color:1,customglint:{layers:[{design:\"customglint:textures/glint/frost.png\",colors:[I;-16711681,-1]}]}},{name:\"magistuarmory:plume_middle\",dyeable:1b,color:16383998,customglint:{layers:[{design:\"customglint:textures/glint/aurora.png\",colors:[I;-65281,-16711681]}]}}]}}" },
+                  { "item": "magistuarmory:armet", "glint": { "design": "sparkle", "colors": ["yellow"] }, "nbt": "{ArmorDecoration:{Items:[{name:\"magistuarmory:big_plume\",dyeable:1b,color:16383998,customglint:{layers:[{design:\"customglint:textures/glint/lightning.png\",colors:[I;-8388353,-16711681]}]}}]}}" }
+                ]
+              },
+              "text": "Each attached decoration draws its own glint, apart from the armor's."
+            },
+            {
               "type": "spotlight",
               "items": [
                 { "item": "magistuarmory:armet", "glint": { "design": "plate", "colors": ["white"] }, "glow": ["white"] },
@@ -1001,6 +1026,17 @@
               "text": "Mobs and players wearing Epic Knights armor show its glint, and their weapons keep theirs."
             },
             {
+              "type": "spotlight",
+              "items": [
+                { "item": "magistuarmory:greathelm", "glint": { "design": "crystal", "colors": ["cyan"] } },
+                { "item": "magistuarmory:crusader_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
+                { "item": "magistuarmory:gothic_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
+                { "item": "magistuarmory:stechhelm", "glint": { "design": "plate", "colors": ["white"] } },
+                { "item": "magistuarmory:kastenbrust_chestplate", "glint": { "design": "ember", "colors": ["orange"] } }
+              ],
+              "text": "Helmets, breastplates and the rest each keep their own glint, so one set can mix several."
+            },
+            {
               "title": "Weapons",
               "type": "spotlight",
               "items": [
@@ -1011,29 +1047,6 @@
                 { "item": "magistuarmory:steel_lochaberaxe", "glint": { "design": "smoke", "colors": ["purple"] } }
               ],
               "text": "Swords, maces, axes and polearms take a glint and glow like vanilla weapons."
-            },
-            {
-              "title": "Armor",
-              "type": "entity",
-              "entity": "minecraft:armor_stand",
-              "equipment": {
-                "head": { "item": "magistuarmory:armet", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "chest": { "item": "magistuarmory:knight_chestplate", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "legs": { "item": "magistuarmory:knight_leggings", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } },
-                "feet": { "item": "magistuarmory:knight_boots", "glint": { "design": "sparkle", "colors": ["yellow", "white"] } }
-              },
-              "text": "Every Epic Knights armor set can be glinted with a Glint Trim."
-            },
-            {
-              "type": "spotlight",
-              "items": [
-                { "item": "magistuarmory:greathelm", "glint": { "design": "crystal", "colors": ["cyan"] } },
-                { "item": "magistuarmory:crusader_chestplate", "glint": { "design": "halo", "colors": ["white", "yellow"] }, "glow": ["yellow"] },
-                { "item": "magistuarmory:gothic_chestplate", "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
-                { "item": "magistuarmory:stechhelm", "glint": { "design": "plate", "colors": ["white"] } },
-                { "item": "magistuarmory:kastenbrust_chestplate", "glint": { "design": "ember", "colors": ["orange"] } }
-              ],
-              "text": "Helmets, breastplates and the rest each keep their own glint, so one set can mix several."
             }
           ]
         },
