@@ -790,11 +790,11 @@
         {
           "name": "Shader packs",
           "icon": { "item": "minecraft:spyglass", "glint": { "design": "prism", "colors": ["magenta", "cyan", "yellow"] } },
-          "requires": ["oculus", "iris"],
+          "requires": "iris",
           "pages": [
             {
               "type": "text",
-              "text": "Glints work with shader packs. Each pack draws glints its own way, so they can look a bit different between packs.\n\nWith Photon, a glint with more than one layer only shows its last layer unless Use Separate Entity Draws is turned on (Photon's shader options, under Misc). You get a chat reminder if you join a world with Photon and that option off."
+              "text": "Glints work with shader packs. Each pack draws glints its own way, so they can look a bit different between packs.\n\nWith Photon, a glint with more than one layer only shows its last layer unless Use Separate Entity Draws is turned on (Photon's shader options, under Misc)."
             },
             {
               "title": "Tested packs",
