@@ -32,9 +32,9 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.RenderShape;
+import net.neoforged.fml.util.ObfuscationReflectionHelper;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.common.client.EntityGlintRender;
-import net.neoforged.fml.util.ObfuscationReflectionHelper;
 import net.tunamods.customglint.module.guide.client.GuideBook.AdvancementRow;
 import net.tunamods.customglint.module.guide.client.GuideBook.AdvancementsPage;
 import net.tunamods.customglint.module.guide.client.GuideBook.BlockPage;
@@ -48,6 +48,8 @@ import net.tunamods.customglint.module.guide.client.GuideBook.Page;
 import net.tunamods.customglint.module.guide.client.GuideBook.SmeltingPage;
 import net.tunamods.customglint.module.guide.client.GuideBook.SmithingPage;
 import net.tunamods.customglint.module.guide.client.GuideBook.SpotlightPage;
+import net.tunamods.customglint.module.guide.client.GuideBook.Collection;
+import net.tunamods.customglint.module.guide.client.GuideBook.CollectionCell;
 import net.tunamods.customglint.module.guide.client.GuideBook.CollectionPage;
 import net.tunamods.customglint.module.network.GlintStoredSyncPacket;
 import net.tunamods.customglint.module.blueprint.FoundTreasures;
@@ -78,7 +80,6 @@ public class GlintGuideScreen extends Screen {
     private static final int TEX_W = 1024, TEX_H = 512;
     private static final int BOOK_W = 272, BOOK_H = 180;
     private static final int LEFT_X = 14, RIGHT_X = 142, PAGE_Y = 12, PAGE_W = 116;
-    // Content stops here; the footer with arrows, page numbers and dots sits below it.
     private static final int PAGE_BOTTOM = 156, FOOTER_Y = 162;
     // Seven rows fill a page under its header exactly: 18 + 7 * 18 = PAGE_BOTTOM - PAGE_Y.
     private static final int LINE_H = 9, HEADER_H = 18, ROW_H = 18, ROW_GAP = 0, ROWS_PER_PAGE = 7;
@@ -86,7 +87,6 @@ public class GlintGuideScreen extends Screen {
     private static final int TAB_H = 14, TAB_RISE = 11;
     private static final float MAX_SCALE = 3.0f;
     private static final int TICKS_PER_STACK = 20;
-    // Text shrinks in these steps to fit its page, down to half size.
     private static final float TEXT_STEP = 0.05f, MIN_TEXT_SCALE = 0.5f;
     private static final int INK = 0x3B2A1A, HEADER = 0x5A2E8C, FAINT = 0x8C7550, TAB_TEXT = 0xF6E7C1;
 
@@ -95,7 +95,7 @@ public class GlintGuideScreen extends Screen {
     private record CategoryView(Category category, int spread) implements View {}
     private record EntryView(Entry entry, int spread) implements View {}
 
-    // One page as drawn, built by slicesOf. page is null on a page of text that ran over.
+    // page is null on a page of text that ran over.
     private record Slice(@Nullable Page page, @Nullable String header, Fit text) {}
     private record Fit(float scale, List<FormattedCharSequence> lines) {}
 
@@ -232,7 +232,7 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // Draws the page's picture and returns where its text starts.
+    // The result is where the page's text starts.
     private int drawPicture(GuiGraphics g, Page page, int x, int y, int mx, int my) {
         if (page instanceof SpotlightPage p) {
             frame(g, x + PAGE_W / 2 - 22, y, 44, 44);
@@ -282,20 +282,18 @@ public class GlintGuideScreen extends Screen {
     }
 
     private static final int COLLECTION_COLS = 6, COLLECTION_CELL = 19, COLLECTION_COUNT_H = 16;
-    // The translucent veil laid over a trim not found yet, so it reads as a faint shape on the page.
     private static final int GHOST_VEIL_U = 432, GHOST_VEIL_V = 368;
 
-    // What the player has of a collection: the treasure trims they've found, or the designs in their Glint Table
-    // collection (synced when they join and whenever it grows).
-    private static Set<String> owned(GuideBook.Collection collection) {
-        return collection == GuideBook.Collection.TREASURES ? FoundTreasures.clientFound() : GlintStoredSyncPacket.CLIENT_STORED;
+    // The Glint Table designs are synced on join and whenever the collection grows.
+    private static Set<String> owned(Collection collection) {
+        return collection == Collection.TREASURES ? FoundTreasures.clientFound() : GlintStoredSyncPacket.CLIENT_STORED;
     }
 
     private void collection(GuiGraphics g, CollectionPage p, int x, int y, int mx, int my) {
         Set<String> found = owned(p.collection());
         int gx = x + (PAGE_W - COLLECTION_COLS * COLLECTION_CELL) / 2;
         for (int i = 0; i < p.cells().size(); i++) {
-            GuideBook.CollectionCell t = p.cells().get(i);
+            CollectionCell t = p.cells().get(i);
             int cx = gx + (i % COLLECTION_COLS) * COLLECTION_CELL, cy = y + 2 + (i / COLLECTION_COLS) * COLLECTION_CELL;
             sprite(g, cx, cy, 18, 18, 0, 368);
             if (found.contains(t.key())) {
@@ -318,8 +316,8 @@ public class GlintGuideScreen extends Screen {
             }
         }
         int have = 0;
-        for (GuideBook.CollectionCell c : p.all()) if (found.contains(c.key())) have++;
-        String count = p.collection() == GuideBook.Collection.TREASURES
+        for (CollectionCell c : p.all()) if (found.contains(c.key())) have++;
+        String count = p.collection() == Collection.TREASURES
                 ? "screen.customglint.guide.treasures_found" : "screen.customglint.guide.designs_collected";
         centered(g, Component.translatable(count, have, p.all().size()), x, y + 4 + gridRows(p) * COLLECTION_CELL, FAINT);
     }
@@ -328,9 +326,6 @@ public class GlintGuideScreen extends Screen {
         return (p.cells().size() + COLLECTION_COLS - 1) / COLLECTION_COLS;
     }
 
-    // The advancement screen's own frame, gold once it is done, then its title and description beside it, each
-    // wrapped to as many lines as it takes, the pair centred on the row. The server's copy wins over the page's
-    // stand-ins as soon as it has sent one.
     private void advancement(GuiGraphics g, AdvancementRow row, int x, int y) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         AdvancementHolder adv = advancementOf(row);
@@ -350,7 +345,6 @@ public class GlintGuideScreen extends Screen {
         lines(g, text.description(), x + ADVANCEMENT_TEXT_X, ty, DESCRIPTION_SCALE, FAINT);
     }
 
-    // The result is where the next line would start.
     private float lines(GuiGraphics g, List<FormattedCharSequence> lines, int x, float y, float scale, int color) {
         PoseStack pose = g.pose();
         pose.pushPose();
@@ -367,8 +361,6 @@ public class GlintGuideScreen extends Screen {
         return connection == null ? null : connection.getAdvancements().get(row.id());
     }
 
-    // A row's title and description wrapped to the space beside the frame, and the row's height: the taller of the
-    // frame and the text, plus a gap. Worked out once per row, as the text fits are.
     private record RowText(List<FormattedCharSequence> title, List<FormattedCharSequence> description, int height) {}
     private final Map<AdvancementRow, RowText> rowTexts = new IdentityHashMap<>();
 
@@ -393,7 +385,6 @@ public class GlintGuideScreen extends Screen {
         return h;
     }
 
-    // the frame's size in book units, where the text starts beside it, and the space under each row
     private static final int ADVANCEMENT_FRAME = 22, ADVANCEMENT_TEXT_X = 26, ADVANCEMENT_GAP = 3;
     private static final float TITLE_SCALE = 0.85f, DESCRIPTION_SCALE = 0.7f;
     // ClientAdvancements keeps each advancement's progress private, with no getter, and the one way vanilla hands it
@@ -419,7 +410,6 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // A list on the right page, continuing over both pages of later spreads, one icon and name per row.
     private void listRows(GuiGraphics g, String heading, int count, int spread, IntFunction<List<ItemStack>> icon,
                           IntFunction<String> name, int mx, int my) {
         for (int side = 0; side < 2; side++) {
@@ -439,7 +429,6 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // Back and Contents tabs, sticking out above the top edge.
     private void drawTabs(GuiGraphics g, int mx, int my) {
         if (history.isEmpty()) return;
         int x = 12;
@@ -469,7 +458,6 @@ public class GlintGuideScreen extends Screen {
         g.drawString(font, NEXT, nextX - 2 - font.width(NEXT), FOOTER_Y + 1, next ? INK : FAINT, false);
         if (prev && in(mx, my, 16, FOOTER_Y, 18, 10)) hoveredLabel = PREV_PAGE;
         if (next && in(mx, my, nextX, FOOTER_Y, 18, 10)) hoveredLabel = NEXT_PAGE;
-        // One dot per spread while they fit beside the spine; past that, a count.
         int spread = spread();
         if (spreads <= 10) {
             int w = spreads * 6 - 2, x0 = BOOK_W / 2 - w / 2;
@@ -507,7 +495,6 @@ public class GlintGuideScreen extends Screen {
         g.drawString(font, c, x + (PAGE_W - font.width(c)) / 2, y, color, false);
     }
 
-    // One line squeezed to fit maxWidth, down to three quarters size, then cut short.
     private void fitLine(GuiGraphics g, Component c, int x, int y, int maxWidth, int color) {
         int w = font.width(c);
         float s = Math.max(0.75f, Math.min(1.0f, maxWidth / (float) w));
@@ -521,8 +508,6 @@ public class GlintGuideScreen extends Screen {
         pose.popPose();
     }
 
-    // Text on a page with no room to run over (the contents page, a chapter's description): sized to fit maxHeight,
-    // and past the smallest size, cut.
     private void fitText(GuiGraphics g, String text, int x, int y, int maxHeight) {
         if (text.isEmpty()) return;
         // Wrapped once per size, not per frame: finding the size can mean a dozen font.split passes.
@@ -540,8 +525,6 @@ public class GlintGuideScreen extends Screen {
         pose.popPose();
     }
 
-    // The largest size, in TEXT_STEP steps, at which the text wrapped to the page width fits maxHeight; the
-    // smallest size when none does.
     private Fit fit(String text, int maxHeight) {
         int steps = Math.round((1.0f - MIN_TEXT_SCALE) / TEXT_STEP);
         List<FormattedCharSequence> lines = List.of();
@@ -567,7 +550,6 @@ public class GlintGuideScreen extends Screen {
         }
     }
 
-    // A sprite given in book units, read from the 2x texture.
     private void sprite(GuiGraphics g, int x, int y, int w, int h, int u, int v) {
         g.blit(TEX, x, y, w, h, u, v, w * 2, h * 2, TEX_W, TEX_H);
     }
@@ -606,7 +588,6 @@ public class GlintGuideScreen extends Screen {
         return stacks.get((cycleTicks / TICKS_PER_STACK) % stacks.size());
     }
 
-    // Turning, tilted toward the reader so its top shows.
     private void block(GuiGraphics g, BlockPage p, int cx, int cy) {
         if (p.block().getRenderShape() != RenderShape.MODEL) return;
         g.flush();
@@ -615,7 +596,7 @@ public class GlintGuideScreen extends Screen {
         pose.translate(cx, cy, 150);
         pose.scale(36, -36, 36);
         pose.mulPose(Axis.XP.rotationDegrees(30));
-        pose.mulPose(Axis.YP.rotationDegrees((Util.getMillis() % BLOCK_SPIN_MILLIS) / (float) BLOCK_SPIN_MILLIS * 360f));
+        pose.mulPose(Axis.YP.rotationDegrees(turn(BLOCK_SPIN_MILLIS) * 360f));
         pose.translate(-0.5, -0.5, -0.5);
         Lighting.setupFor3DItems();
         MultiBufferSource.BufferSource buffers = g.bufferSource();
@@ -658,7 +639,7 @@ public class GlintGuideScreen extends Screen {
 
     // Turning slowly inside the frame at (x, y, w, h), as large as fits and centred in it.
     private void entity(GuiGraphics g, LivingEntity e, int x, int y, int w, int h) {
-        float spin = (Util.getMillis() % ENTITY_SPIN_MILLIS) / (float) ENTITY_SPIN_MILLIS * 360f;
+        float spin = turn(ENTITY_SPIN_MILLIS) * 360f;
         Bounds b = bounds.computeIfAbsent(e, GlintGuideScreen::measure);
         e.yBodyRot = spin;
         e.yBodyRotO = spin;
@@ -673,7 +654,7 @@ public class GlintGuideScreen extends Screen {
         float top = b.maxY() * cos + b.reach() * sin, bottom = b.minY() * cos - b.reach() * sin;
         float size = Math.min((w - 2 * ENTITY_PAD) / Math.max(2 * b.reach(), 0.01f),
                 (h - 2 * ENTITY_PAD) / Math.max(top - bottom, 0.01f));
-        // Screen y runs down, model y up: centre the measured span on the frame's middle.
+        // Screen y runs down and model y up, hence the plus.
         float baseY = y + h / 2f + size * (top + bottom) / 2f;
         // renderEntityInInventory takes whole pixels per block, which rounds a big mob's size off by up to half.
         // Pass the whole part and make up the rest with a uniform scale, so the lighting's normals stay true and
@@ -695,13 +676,15 @@ public class GlintGuideScreen extends Screen {
         ps.popPose();
     }
 
-    private static final float ENTITY_TILT = (float) Math.toRadians(12);
-    // One full turn of a page's mob or block
-    private static final long ENTITY_SPIN_MILLIS = 12_000L, BLOCK_SPIN_MILLIS = 10_000L;
-    private static final int ENTITY_PAD = 4; // book units between the mob and the frame's edge
+    private static float turn(long spinMillis) {
+        return (Util.getMillis() % spinMillis) / (float) spinMillis;
+    }
 
-    // A mob's drawn extent, in blocks from its feet: how far any part reaches from the turning axis, and the lowest
-    // and highest points. Taken from the model, not the hitbox, which wings, tails, heads and wool all overhang.
+    private static final float ENTITY_TILT = (float) Math.toRadians(12);
+    private static final long ENTITY_SPIN_MILLIS = 12_000L, BLOCK_SPIN_MILLIS = 10_000L;
+    private static final int ENTITY_PAD = 4;
+
+    // In blocks from the feet. Taken from the model, because wings, tails, heads and wool all overhang the hitbox.
     private record Bounds(float reach, float minY, float maxY) {}
     private final Map<LivingEntity, Bounds> bounds = new IdentityHashMap<>();
 
@@ -717,7 +700,7 @@ public class GlintGuideScreen extends Screen {
         try {
             dispatcher.render(e, 0.0, 0.0, 0.0, 0.0f, 1.0f, new PoseStack(), type -> cap, LightTexture.FULL_BRIGHT);
         } catch (Throwable t) {
-            cap.count = 0; // a renderer that can't draw here: fall back to the hitbox
+            cap.count = 0;
         } finally {
             dispatcher.setRenderShadow(true);
             dispatcher.setRenderHitBoxes(hitBoxes);
@@ -780,10 +763,9 @@ public class GlintGuideScreen extends Screen {
                 Page page = en.pages().get(i);
                 String header = page.title() != null ? page.title() : i == 0 ? en.name() : null;
                 if (page instanceof AdvancementsPage p) {
-                    List<GuideBook.AdvancementRow> rows = p.rows();
+                    List<AdvancementRow> rows = p.rows();
                     int from = 0;
                     do {
-                        // as many rows as their wrapped heights leave room for, and always at least one
                         int room = PAGE_BOTTOM - PAGE_Y - (header != null ? HEADER_H : 0) - 2;
                         int to = from, used = 0;
                         while (to < rows.size() && (to == from || used + rowText(rows.get(to)).height() <= room)) {
@@ -796,8 +778,7 @@ public class GlintGuideScreen extends Screen {
                         from = to;
                     } while (from < rows.size());
                 } else if (page instanceof CollectionPage p) {
-                    // whole rows of the grid, as many as fit under the header with the count below them
-                    List<GuideBook.CollectionCell> cells = p.cells();
+                    List<CollectionCell> cells = p.cells();
                     int from = 0;
                     do {
                         int room = PAGE_BOTTOM - PAGE_Y - (header != null ? HEADER_H : 0) - COLLECTION_COUNT_H;
@@ -932,7 +913,7 @@ public class GlintGuideScreen extends Screen {
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
-    // The list row under the mouse, as an index into the list, or -1. Mirrors listRows' layout.
+    // Mirrors listRows' layout.
     private int clickedRow(int mx, int my) {
         if (view instanceof EntryView) return -1;
         for (int side = 0; side < 2; side++) {
