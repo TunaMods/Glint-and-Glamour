@@ -4,8 +4,13 @@
   "package": "net.tunamods.customglint.common.mixin",
   "compatibilityLevel": "JAVA_25",
   "refmap": "custom_glint.mixins.refmap.json",
+  "mixins": [
+    "CraftingMenuMixin",
+    "SmithingTrimRecipeMixin"
+  ],
   "client": [
     "CuboidItemModelWrapperMixin",
+    "DynamicGpuDataMixin",
     "EntityRendererMixin",
     "EquipmentLayerRendererMixin",
     "GameRendererMixin",
@@ -19,6 +24,7 @@
     "LevelRendererMixin",
     "LivingEntityRendererMixin",
     "ModelFeatureRendererMixin",
+    "PictureInPictureRendererMixin",
     "SpecialModelWrapperMixin",
     "SubmitNodeCollectionMixin"
   ],

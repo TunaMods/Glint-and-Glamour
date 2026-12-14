@@ -11,18 +11,17 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
  * dropped ITEM and worn on an entity's back.
  *
  * <p>SB's {@code BackpackItemModel$SpecialRenderer.submit} pushes the backpack's base model through
- * {@code SubmitNodeCollector.submitItem(...)} with {@code FoilType.NONE} when the stack isn't enchanted. In
- * 26.1 {@code ItemFeatureRenderer.renderItem} only calls {@code getFoilBuffer} (where {@code ItemRendererMixin}
- * injects our glint) when the foil type isn't NONE. Normal flat items get the foil forced on by
- * {@code CuboidItemModelWrapperMixin}; SB builds the {@code ItemSubmit} itself and bypasses that, so an
- * unenchanted glinted backpack never reached the foil draw and showed no glint.
+ * {@code SubmitNodeCollector.submitItem(...)} with {@code FoilType.NONE} when the stack isn't enchanted. Our
+ * flat-item glint is submitted from that call ({@code SubmitNodeCollectionMixin}) only when the foil type
+ * isn't NONE. Normal flat items get the foil forced on by {@code CuboidItemModelWrapperMixin}; SB builds the
+ * submit itself and bypasses that, so an unenchanted glinted backpack got no glint node and showed no glint.
  *
  * <p>Both the held item and the worn backpack ({@code BackpackLayerRenderer.submitBackpack}, which builds its
  * render state via {@code ItemModelResolver.updateForTopItem} and calls {@code ItemStackRenderState.submit})
  * funnel through this one {@code submit}, and in both {@link GlintCarrier#SUBMIT_GLINT} is live (attached by
  * {@code ItemModelResolverMixin}). So forcing the {@code hasFoil} flag true whenever a glint is present makes
- * {@code submitItem} pass {@code FoilType.STANDARD} → the {@code ItemSubmit} node (which already captures the
- * glint) reaches {@code getFoilBuffer} → our glint replaces vanilla's foil. The placed-block renderer doesn't
+ * {@code submitItem} pass {@code FoilType.STANDARD}: our glint node is submitted, and {@code ItemRendererMixin}
+ * keeps vanilla from baking its own foil into the base. The placed-block renderer doesn't
  * go through this path (no {@code SUBMIT_GLINT}), so a placed backpack stays glint-free, as intended.
  *
  * <p>Soft compat: {@code @Pseudo} + {@code remap=false} + {@code require=0}, no compile-time SB dependency,

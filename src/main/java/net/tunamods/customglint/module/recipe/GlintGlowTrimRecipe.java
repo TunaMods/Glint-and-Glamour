@@ -7,9 +7,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.level.Level;
 
 /** Crafting: GlintTrimItem (center, with a pattern and at least one color) surrounded by 8 Glowstone Dust
@@ -18,10 +15,7 @@ public class GlintGlowTrimRecipe extends CustomRecipe {
     /** 3x3 grid index of the middle slot, where the trim goes. */
     private static final int CENTER = 4;
 
-    private static final GlintGlowTrimRecipe INSTANCE = new GlintGlowTrimRecipe();
-    public static final MapCodec<GlintGlowTrimRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlintGlowTrimRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlintGlowTrimRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlintGlowTrimRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlintGlowTrimRecipe());
 
     public GlintGlowTrimRecipe() {}
 

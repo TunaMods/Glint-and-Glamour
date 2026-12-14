@@ -9,11 +9,8 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
 
 /**
- * C→S: the player picked a premade trim from the Glint Table's Import list (read from
- * {@code config/glint-and-glamour/trims/*.json} on the client, same source as the wand editor's import). The
- * server rebuilds the trim, stores its designs as owned, and drops it into the printed library as a LOCKED
- * (dimmed, non-withdrawable) entry. The lock clears only when the player prints a matching trim, so importing
- * hands out a build target, not a free finished trim.
+ * The imported trim goes into the printed library locked (dimmed, not withdrawable) until the player prints a
+ * matching one, so importing hands out a build target and no free finished trim.
  */
 public record GlintImportPacket(CustomGlint.Layer[] layers, boolean glowing, int[] glowColors,
                                 String name, int nameColor) implements CustomPacketPayload {
@@ -35,7 +32,7 @@ public record GlintImportPacket(CustomGlint.Layer[] layers, boolean glowing, int
         CustomGlint.Layer[] layers = NetworkCodecs.readLayers(buf, NetworkCodecs.MAX_TRIM_LAYERS);
         boolean glowing = buf.readBoolean();
         int[] glowColors = NetworkCodecs.readCappedColors(buf);
-        String name = buf.readUtf();
+        String name = buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH);
         int nameColor = buf.readInt();
         return new GlintImportPacket(layers, glowing, glowColors, name, nameColor);
     }

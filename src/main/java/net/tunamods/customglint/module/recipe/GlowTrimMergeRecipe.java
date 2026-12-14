@@ -5,17 +5,11 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CustomRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
-import com.mojang.serialization.MapCodec;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.level.Level;
 
 /** Two or more Glow Trims -> a single Glow Trim with merged colors (cap 8). Mirrors GlintTrimMergeRecipe. */
 public class GlowTrimMergeRecipe extends CustomRecipe {
-    private static final GlowTrimMergeRecipe INSTANCE = new GlowTrimMergeRecipe();
-    public static final MapCodec<GlowTrimMergeRecipe> MAP_CODEC = MapCodec.unit(INSTANCE);
-    public static final StreamCodec<RegistryFriendlyByteBuf, GlowTrimMergeRecipe> STREAM_CODEC = StreamCodec.unit(INSTANCE);
-    public static final RecipeSerializer<GlowTrimMergeRecipe> SERIALIZER = new RecipeSerializer<>(MAP_CODEC, STREAM_CODEC);
+    public static final RecipeSerializer<GlowTrimMergeRecipe> SERIALIZER = ModRecipes.unitSerializer(new GlowTrimMergeRecipe());
 
     public GlowTrimMergeRecipe() {}
 

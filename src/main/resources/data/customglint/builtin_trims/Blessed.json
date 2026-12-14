@@ -1,0 +1,39 @@
+{
+  "name": "Blessed",
+  "glowing": true,
+  "displayName": "Blessed",
+  "nameColor": "0xFFF4D0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFFFFF4D0"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/halo.png",
+      "colors": [
+        "0xFFFFD940",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0x8CFFF0B4"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true
+    }
+  ]
+}

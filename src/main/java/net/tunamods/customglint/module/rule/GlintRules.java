@@ -22,8 +22,10 @@ import net.tunamods.customglint.module.network.GlintRulesSyncPacket;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -56,13 +58,13 @@ public final class GlintRules {
     private GlintRules() {}
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     public enum Kind {
         LOOT("loot", "table"), DROP("drop", "entity"), ITEM("item", null);
 
-        /** Name in the JSON {@code type} field and in the command. */
+        // the JSON "type" value and the command literal
         public final String id;
-        /** JSON field holding the target id, or null for a kind with no target. */
         @Nullable final String targetKey;
 
         Kind(String id, @Nullable String targetKey) {
@@ -77,8 +79,7 @@ public final class GlintRules {
         }
     }
 
-    /** {@code target} is the loot table (LOOT) or entity type (DROP) id, null for ITEM. {@code glint} is the
-     *  item's glint as a tag ({@link CustomGlint#itemGlintTag}), copied off the item the rule was made from. */
+    // glint is the item's glint as a tag (CustomGlint.itemGlintTag), copied off the item the rule was made from.
     public record Rule(Kind kind, @Nullable Identifier target, Identifier item, CompoundTag glint) {
         boolean sameSlot(Rule o) {
             return kind == o.kind && item.equals(o.item) && Objects.equals(target, o.target);
@@ -91,13 +92,11 @@ public final class GlintRules {
         return ModConfigPaths.CONFIG_DIR.resolve("rules.json");
     }
 
-    /** All rules in file order. */
     public static List<Rule> all() {
         return Collections.unmodifiableList(RULES);
     }
 
-    /** Adds {@code rule}, replacing the rule for the same kind, target and item if there is one. Returns the
-     *  replaced rule, or null. Call {@link #save} and {@link #syncAll} afterwards. */
+    // Returns the rule it replaced. Call save and syncAll afterwards.
     @Nullable
     public static Rule put(Rule rule) {
         for (int i = 0; i < RULES.size(); i++) {
@@ -107,8 +106,7 @@ public final class GlintRules {
         return null;
     }
 
-    /** Removes every rule for {@code item}, or only those of {@code kind} when it is non-null, and returns what
-     *  was removed (empty when nothing matched). Call {@link #save} and {@link #syncAll} afterwards. */
+    // A null kind removes every rule for the item. Call save and syncAll afterwards.
     public static List<Rule> remove(Identifier item, @Nullable Kind kind) {
         List<Rule> removed = new ArrayList<>();
         RULES.removeIf(r -> {
@@ -119,16 +117,12 @@ public final class GlintRules {
         return removed;
     }
 
-    /** Ids of every item that has at least one rule, for {@code /glint rule remove} tab completion. */
     public static List<Identifier> ruleItems() {
         List<Identifier> out = new ArrayList<>();
         for (Rule r : RULES) if (!out.contains(r.item)) out.add(r.item);
         return out;
     }
 
-    // Applying
-
-    /** LOOT rules for {@code table}: glint every matching stack in {@code loot} that has no glint yet. */
     public static void applyLoot(Identifier table, Collection<ItemStack> loot) {
         for (Rule r : RULES) {
             if (r.kind != Kind.LOOT || !table.equals(r.target)) continue;
@@ -136,7 +130,6 @@ public final class GlintRules {
         }
     }
 
-    /** DROP rules for {@code type}: glint every matching dropped stack that has no glint yet. */
     public static void applyDrops(EntityType<?> type, Collection<ItemEntity> drops) {
         Identifier typeId = BuiltInRegistries.ENTITY_TYPE.getKey(type);
         for (Rule r : RULES) {
@@ -151,9 +144,6 @@ public final class GlintRules {
         CustomGlint.writeItemTag(stack, r.glint);
     }
 
-    // Item rule sync
-
-    /** Item id to glint tag for every ITEM rule, the payload of {@link GlintRulesSyncPacket}. */
     public static Map<Identifier, CompoundTag> itemRules() {
         Map<Identifier, CompoundTag> out = new LinkedHashMap<>();
         for (Rule r : RULES) if (r.kind == Kind.ITEM) out.put(r.item, r.glint);
@@ -168,12 +158,14 @@ public final class GlintRules {
         PacketDistributor.sendToAllPlayers(new GlintRulesSyncPacket(itemRules()));
     }
 
-    // File
+    // Set when the file on disk holds something the rules in memory do not: it would not parse, or an entry
+    // in it was skipped. The next save keeps a copy of that file first, so a hand-edit with one mistake in it
+    // doesn't cost every rule (or the one bad entry) for good.
+    private static boolean fileHasMoreThanMemory;
 
-    /** Replaces the in-memory rules with the file's. A missing file means no rules; a bad entry is logged and
-     *  skipped, and the rest still load. Returns how many rules loaded. */
     public static int load() {
         RULES.clear();
+        fileHasMoreThanMemory = false;
         Path file = file();
         if (!Files.exists(file)) return 0;
         JsonArray rules;
@@ -181,7 +173,9 @@ public final class GlintRules {
             JsonElement root = JsonParser.parseString(Files.readString(file));
             rules = root.getAsJsonObject().getAsJsonArray("rules");
         } catch (Exception e) {
-            LOGGER.error("Could not read {}: {}", file, e.toString());
+            LOGGER.error("Could not read {}: {}. It is left as it is; a copy is kept if a rule change saves over it.",
+                    file, e.toString());
+            fileHasMoreThanMemory = true;
             return 0;
         }
         if (rules == null) return 0;
@@ -190,25 +184,38 @@ public final class GlintRules {
                 RULES.add(fromJson(rules.get(i).getAsJsonObject()));
             } catch (Exception e) {
                 LOGGER.warn("Skipping rule {} in {}: {}", i + 1, file, e.getMessage());
+                fileHasMoreThanMemory = true;
             }
         }
         if (!RULES.isEmpty()) LOGGER.info("Loaded {} glint rule(s) from {}", RULES.size(), file);
         return RULES.size();
     }
 
-    /** Writes the rules to the file. Returns false (and logs) if the write failed. */
     public static boolean save() {
         JsonArray rules = new JsonArray();
         for (Rule r : RULES) rules.add(toJson(r));
         JsonObject root = new JsonObject();
         root.add("rules", rules);
-        Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+        Path file = file();
         try {
-            Files.createDirectories(file().getParent());
-            Files.writeString(file(), gson.toJson(root));
+            Files.createDirectories(file.getParent());
+            if (fileHasMoreThanMemory && Files.exists(file)) {
+                Path kept = file.resolveSibling("rules.unreadable-" + System.currentTimeMillis() + ".json");
+                Files.copy(file, kept, StandardCopyOption.REPLACE_EXISTING);
+                LOGGER.warn("{} had entries that did not load; the file as it was is kept at {}", file, kept);
+            }
+            Path temp = file.resolveSibling("rules.json.tmp");
+            Files.writeString(temp, GSON.toJson(root));
+            try {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            fileHasMoreThanMemory = false;
             return true;
         } catch (Exception e) {
-            LOGGER.error("Could not write {}: {}", file(), e.toString());
+            LOGGER.error("Could not write {}: {}", file, e.toString());
             return false;
         }
     }

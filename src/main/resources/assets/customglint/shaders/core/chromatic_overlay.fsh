@@ -29,6 +29,10 @@ layout(location = 6) in float vMorph;
 layout(location = 7) in float vCount;
 layout(location = 8) in float viewDist;
 layout(location = 9) in vec4 screenPos;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+uniform sampler2D TrimSampler; // the piece's trim texture
+layout(location = 10) in vec2 trimCoord;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -105,6 +109,18 @@ float eyeDist(float windowDepth) {
 }
 
 void main() {
+    // Trim mask: the same 0.1 alpha cutout the trim itself is drawn with. INSIDE keeps the trim's texels only,
+    // OUTSIDE drops them, so a piece's glint and its trim's glint never land on the same texel.
+#ifdef TRIM_INSIDE
+    if (texture(TrimSampler, trimCoord).a < 0.1) {
+        discard;
+    }
+#endif
+#ifdef TRIM_OUTSIDE
+    if (texture(TrimSampler, trimCoord).a >= 0.1) {
+        discard;
+    }
+#endif
     // Cutout: the model mesh (elytra wing, armor) is rectangular. Its real silhouette is the texture's
     // alpha. The in-phase glint gets this for free (the cutout draw only wrote depth on opaque texels);
     // the post-Iris re-render must alpha-test the model texture itself, exactly like core/glow_silhouette.

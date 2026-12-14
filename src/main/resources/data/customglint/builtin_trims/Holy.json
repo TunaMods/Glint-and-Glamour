@@ -1,0 +1,49 @@
+{
+  "name": "Holy",
+  "glowing": true,
+  "displayName": "Holy",
+  "nameColor": "0xFFFAE0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFFFFFAE0"
+      ],
+      "speed": 0.5,
+      "interpolate": false,
+      "patternScale": 1,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/halo.png",
+      "colors": [
+        "0xFFFFD940",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": false
+    }
+  ]
+}

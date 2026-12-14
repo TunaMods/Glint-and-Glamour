@@ -1,0 +1,75 @@
+{
+  "name": "Inferno",
+  "glowing": true,
+  "displayName": "Inferno",
+  "nameColor": "0xFF5A00",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/tide.png",
+      "colors": [
+        "0xFF3A0500",
+        "0xFF8A1400",
+        "0xFFFF3A00"
+      ],
+      "speed": 0.14,
+      "interpolate": true,
+      "patternScale": 3.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/fire.png",
+      "colors": [
+        "0xFFFF6A00",
+        "0xFFFFB030",
+        "0xFFFFE8A0"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/ember.png",
+      "colors": [
+        "0xFFFFE090",
+        "0xFFFF8030"
+      ],
+      "speed": 0.9,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x78FF5A00"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/fire.png",
+      "colors": [
+        "0xFFFFE8A0",
+        "0xFFFFB030",
+        "0xFF8844EE"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

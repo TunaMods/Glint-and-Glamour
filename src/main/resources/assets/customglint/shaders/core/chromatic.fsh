@@ -21,6 +21,10 @@ layout(location = 3) in vec4 vertexColor;
 layout(location = 4) in float vSeed;
 layout(location = 5) in float vMorph;
 layout(location = 6) in float vCount;
+#if defined(TRIM_INSIDE) || defined(TRIM_OUTSIDE)
+uniform sampler2D TrimSampler; // the piece's trim texture
+layout(location = 7) in vec2 trimCoord;
+#endif
 
 layout(location = 0) out vec4 fragColor;
 
@@ -77,6 +81,18 @@ vec3 cgChroma(int n, float n1, float n2, float t) {
 }
 
 void main() {
+    // Trim mask: the same 0.1 alpha cutout the trim itself is drawn with. INSIDE keeps the trim's texels only,
+    // OUTSIDE drops them, so a piece's glint and its trim's glint never land on the same texel.
+#ifdef TRIM_INSIDE
+    if (texture(TrimSampler, trimCoord).a < 0.1) {
+        discard;
+    }
+#endif
+#ifdef TRIM_OUTSIDE
+    if (texture(TrimSampler, trimCoord).a >= 0.1) {
+        discard;
+    }
+#endif
     float t = GameTime * 5000.0 * max(0.05, vMorph); // GameTime wraps 0..1 over a MC day; scale to a flow rate (× speed)
     vec2 uv = noiseCoord * DENSITY;
     vec2 so = vec2(vSeed * 3.1, vSeed * 6.7);        // seed decorrelates the whole pattern per trim
