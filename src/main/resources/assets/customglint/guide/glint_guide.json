@@ -730,42 +730,33 @@
           "name": "Mod support",
           "icon": [
             { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] } },
-            { "item": "mekanism:mekasuit_bodyarmor", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] } },
-            { "item": "iceandfire:dragonarmor_diamond_head", "optional": true, "glint": { "design": "crystal", "colors": ["cyan"] } },
-            { "item": "immersive_armors:steampunk_chestplate", "optional": true, "glint": { "design": "ember", "colors": ["orange"] } },
-            { "item": "artifacts:power_glove", "optional": true, "glint": { "design": "lightning", "colors": ["yellow"] } }
+            { "item": "artifacts:power_glove", "optional": true, "glint": { "design": "lightning", "colors": ["yellow"] } },
+            { "item": "sophisticatedbackpacks:backpack", "optional": true, "glint": { "design": "weave", "colors": ["lime"] } }
           ],
           "pages": [
             {
               "type": "spotlight",
               "items": [
                 { "item": "minecraft:elytra", "glint": { "design": "aurora", "colors": ["magenta", "cyan"] }, "glow": ["magenta"] },
-                { "item": "mekanism:mekasuit_bodyarmor", "optional": true, "glint": { "design": "plasma", "colors": ["cyan", "purple"] }, "glow": ["cyan"] },
-                { "item": "iceandfire:dragonarmor_diamond_head", "optional": true, "glint": { "design": "crystal", "colors": ["cyan"] }, "glow": ["light_blue"] },
-                { "item": "iceandfire:deathworm_gauntlet_red", "optional": true, "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                { "item": "magistuarmory:crown_decoration", "optional": true, "glint": { "design": "sparkle", "colors": ["yellow"] }, "glow": ["yellow"] },
-                { "item": "immersive_armors:wither_chestplate", "optional": true, "glint": { "design": "smoke", "colors": ["gray", "purple"] } },
-                { "item": "irons_spellbooks:cryomancer_chestplate", "optional": true, "glint": { "design": "frost", "colors": ["light_blue"] }, "glow": ["white"] },
                 { "item": "artifacts:flame_pendant", "optional": true, "glint": { "design": "ember", "colors": ["orange"] } },
-                { "item": "sophisticatedbackpacks:diamond_backpack", "optional": true, "glint": { "design": "weave", "colors": ["cyan"] } },
-                { "item": "epicfight:diamond_greatsword", "optional": true, "glint": { "design": "slash", "colors": ["red"] }, "glow": ["red"] }
+                { "item": "sophisticatedbackpacks:diamond_backpack", "optional": true, "glint": { "design": "weave", "colors": ["cyan"] } }
               ],
               "text": "Gear from other mods can be glinted and glow like vanilla gear. The items shown are from mods you have installed."
             },
             {
-              "title": "Supported mods",
+              "title": "26.1.2 mod compats",
               "type": "text",
-              "text": "- Mekanism\n- Ice and Fire\n- Epic Knights\n- Epic Fight\n- Immersive Armors\n- Artifacts\n- Sophisticated Backpacks\n- Elytra Slot\n- GeckoLib armor, like Iron's Spells 'n Spellbooks and Ars Nouveau\n- JEI\n- EMI\n- Oculus"
+              "text": "- Artifacts\n- Sophisticated Backpacks\n- JEI\n- Iris"
             },
             {
               "title": "Also compatible",
               "type": "text",
-              "text": "- Embeddium\n- ImmediatelyFast\n- Gnetum\n- Enhanced Visuals\n- Punchy\n- First Person Model"
+              "text": "- Sodium\n- ImmediatelyFast\n- Gnetum"
             },
             {
-              "title": "Recipe viewers",
+              "title": "JEI",
               "type": "text",
-              "text": "JEI lists every trim and tear recipe with examples, and has info pages for the wand, trims, tears and dyes.\n\nEMI shows glints moving in its item list, the same as in your inventory."
+              "text": "JEI lists every trim and tear recipe with examples, and has info pages for the wand, trims, tears and dyes."
             }
           ]
         },
