@@ -9,6 +9,7 @@ import net.minecraft.advancements.AdvancementType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -36,6 +37,7 @@ import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.module.blueprint.BuiltinTrims;
 import net.tunamods.customglint.module.blueprint.FoundTreasures;
 import net.tunamods.customglint.module.blueprint.TrimJson;
+import net.tunamods.customglint.module.compat.epicknights.EpicKnightsDecorations;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
@@ -358,20 +360,42 @@ public final class GuideBook {
         return s;
     }
 
-    // The page's nbt in the shape the 1.20.1 guide writes it, so one guide file serves both: CustomModelData sets
-    // the model, the customglint compound is the item's glint, and anything else is kept as custom data.
+    // The page's nbt in the shape the 1.20.1 guide writes it, so one guide file serves both lines. CustomModelData
+    // sets the model, the customglint compound is the item's glint, ArmorDecoration is Epic Knights' decoration
+    // component, and anything else is kept as custom data.
     private static void applyNbt(ItemStack s, CompoundTag tag) {
         if (tag.contains("CustomModelData", Tag.TAG_ANY_NUMERIC)) {
             s.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(tag.getInt("CustomModelData")));
             tag.remove("CustomModelData");
         }
         if (tag.contains("customglint", Tag.TAG_COMPOUND)) {
-            CompoundTag state = new CompoundTag();
-            state.put("glint", tag.getCompound("customglint"));
-            CustomGlint.writeItemTag(s, state);
+            CustomGlint.writeItemTag(s, glintState(tag.getCompound("customglint")));
             tag.remove("customglint");
         }
+        if (tag.contains("ArmorDecoration", Tag.TAG_COMPOUND)) {
+            armorDecorations(s, tag.getCompound("ArmorDecoration"));
+            tag.remove("ArmorDecoration");
+        }
         if (!tag.isEmpty()) s.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    private static CompoundTag glintState(CompoundTag glint) {
+        CompoundTag state = new CompoundTag();
+        state.put("glint", glint);
+        return state;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void armorDecorations(ItemStack s, CompoundTag decorations) {
+        DataComponentType<?> type = BuiltInRegistries.DATA_COMPONENT_TYPE.get(EpicKnightsDecorations.DECORATION_COMPONENT);
+        if (type == null) return;
+        for (Tag entry : decorations.getList(EpicKnightsDecorations.ITEMS_KEY, Tag.TAG_COMPOUND)) {
+            CompoundTag d = (CompoundTag) entry;
+            if (d.contains(EpicKnightsDecorations.GLINT_KEY, Tag.TAG_COMPOUND)) {
+                d.put(EpicKnightsDecorations.GLINT_KEY, glintState(d.getCompound(EpicKnightsDecorations.GLINT_KEY)));
+            }
+        }
+        s.set((DataComponentType<CustomData>) type, CustomData.of(decorations));
     }
 
     private static ItemStack builtin(ItemStack s, String name) {
