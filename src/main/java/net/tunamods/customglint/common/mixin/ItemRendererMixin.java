@@ -42,7 +42,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Intercepts render() to capture item stack + trigger glowing outline; intercepts getFoilBuffer/getFoilBufferDirect to inject custom per-item glint. */
 @Mixin(ItemRenderer.class)
 public class ItemRendererMixin {
 
@@ -312,8 +311,6 @@ public class ItemRendererMixin {
     private static void cg_captureFor(ItemStack stack, ItemDisplayContext ctx, boolean leftHand, PoseStack pose,
             int light, BakedModel model, boolean gui, boolean firstPerson, boolean glow,
             @Nullable CustomGlint.Data chromaGlint) {
-        boolean chromaPack = chromaGlint != null;
-        CustomGlint.Data cgGlint = chromaGlint;
         int color = glow ? CustomGlintRenderer.resolveGlowColor(stack) : 0;
         // GUI-only icon anchor (slot centre + on-screen size + texture resolution) for the drain's ring
         // sizing + slot clamp; null for world / first-person (they scissor by silhouette bounds).
@@ -325,10 +322,9 @@ public class ItemRendererMixin {
         // recursion + suppresses the glint fan-out), capturing its animated, already-transformed
         // geometry: the proven approach from the pre-purge doItemOutline/doBewlrOutline path.
         if (model.isCustomRenderer()) {
-            // Special / 3D BEWLR items (trident, shield): one re-render capture feeds both the glow ring and,
-            // under a pack, the chromatic overlay (per captured texture bucket).
-            cg_captureSpecialOutline(slot, stack, ctx, leftHand, pose, light, color, guiAnchor, glow,
-                    chromaPack ? cgGlint : null);
+            // One re-render capture feeds both the glow ring and, under a pack, the chromatic overlay (per captured
+            // texture bucket).
+            cg_captureSpecialOutline(slot, stack, ctx, leftHand, pose, light, color, guiAnchor, glow, chromaGlint);
             return;
         }
 
@@ -368,17 +364,17 @@ public class ItemRendererMixin {
         // Chromatic overlay capture: expand the baked quads to camera-relative [x,y,z,u,v] under the item's
         // display transform and queue per chromatic layer. World items drain at renderLevel TAIL; first-person
         // hand items at the hand pass; GUI icons at GuiGraphics.flush, each under the matrices they drew with.
-        if (chromaPack) {
+        if (chromaGlint != null) {
             EntityGlintRender.CapturingModelConsumer cap = EntityGlintRender.frameCapture();
             for (BakedQuad q : quads) {
                 cap.putBulkData(tp.last(), q, 1.0f, 1.0f, 1.0f, 1.0f, light, OverlayTexture.NO_OVERLAY);
             }
-            CustomGlint.Layer[] ls = cgGlint.layers();
+            CustomGlint.Layer[] ls = chromaGlint.layers();
             for (int li = 0; li < ls.length; li++) {
                 if (!CustomGlint.isChromatic(ls[li])) continue;
-                if (gui) GlowOutlineRenderer.queueChromaticItemGui(cap.data, cap.count, cgGlint, li);
-                else if (firstPerson) GlowOutlineRenderer.queueChromaticItemFp(cap.data, cap.count, cgGlint, li);
-                else GlowOutlineRenderer.queueChromaticItem(cap.data, cap.count, cgGlint, li);
+                if (gui) GlowOutlineRenderer.queueChromaticItemGui(cap.data, cap.count, chromaGlint, li);
+                else if (firstPerson) GlowOutlineRenderer.queueChromaticItemFp(cap.data, cap.count, chromaGlint, li);
+                else GlowOutlineRenderer.queueChromaticItem(cap.data, cap.count, chromaGlint, li);
             }
         }
     }
@@ -503,11 +499,6 @@ public class ItemRendererMixin {
         if (chromaGlint != null) cap.queueChromaticGroups(chromaGlint, ctx);
     }
 
-    /** Icon anchor for the GUI glow drain: {@code [x,y,z]} = the OUTER pose translation (the slot/preview
-     *  centre, before the model's display transform), {@code [3]} = the icon's nominal half-size in GUI px
-     *  (½ the pose x-axis scale; 8 for a 16-px slot, 40 for the 5x wand preview), {@code [4]} = the item
-     *  texture's resolution in px (16 / 32 / 64…), read from the model's particle sprite. The drain sizes the
-     *  ring per TEXTURE pixel, so a 32x32 or 64x64 item doesn't get a ring twice/four times too thick. */
     // A glowing item's capture pose and GUI anchor, one slot per capture this frame. A queued job keeps both until its
     // drain, and every glow and chromatic queue is drained or dropped by the next frame start, so the slots are handed
     // out again from the first one each frame. A new PoseStack and anchor per glowing item was about 470 bytes a
@@ -544,6 +535,11 @@ public class ItemRendererMixin {
         return tp;
     }
 
+    // out for the GUI glow drain: [0..2] the OUTER pose translation (the slot or preview centre, before the model's
+    // display transform), [3] the icon's nominal half-size in GUI px (half the pose x-axis scale: 8 for a 16-px
+    // slot, 40 for the 5x wand preview), [4] the item texture's resolution in px, read from the model's particle
+    // sprite. The drain sizes the ring per texture pixel, so a 32x32 or 64x64 item doesn't get a ring two or four
+    // times too thick.
     private static float[] cg_guiAnchor(PoseStack pose, BakedModel model, float[] out) {
         Matrix4f m = pose.last().pose();
         float sx = (float) Math.sqrt(m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02());
