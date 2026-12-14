@@ -32,13 +32,8 @@ import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.block.GlintTableBlockEntity;
 import net.tunamods.customglint.module.block.ModBlocks;
 
-/**
- * Makes the placed Glint Table re-skin to match the player's chosen GUI skin (Default / Dark / Forge), a
- * purely client-side cosmetic tied to {@link GlintGuiConfig#tableSkin()}. Each (skin, facing) pair has its
- * own variant model; the block's baked model for every facing is replaced by a delegate that forwards to the
- * variant for the current skin. Cycling the skin calls {@link #refresh()} so the sections holding a table
- * re-mesh. Any baking-API failure falls back to the static (Forge) model rather than crashing.
- */
+/** Re-skins the placed Glint Table with the GUI skin: each facing's baked model is replaced by a delegate that forwards
+ *  to the current skin's variant. A baking failure leaves the static model. */
 public final class GlintTableModelClient {
     private GlintTableModelClient() {}
 
@@ -53,8 +48,6 @@ public final class GlintTableModelClient {
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(GlintTableModelClient::onRegisterAdditional);
         modEventBus.addListener(GlintTableModelClient::onModifyBakingResult);
-        MinecraftForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkLoad);
-        MinecraftForge.EVENT_BUS.addListener(GlintTableModelClient::onChunkUnload);
     }
 
     private static void onRegisterAdditional(ModelEvent.RegisterAdditional e) {
@@ -86,24 +79,21 @@ public final class GlintTableModelClient {
         }
     }
 
-    private static void onChunkLoad(ChunkEvent.Load e) {
-        if (e.getLevel() == null || !e.getLevel().isClientSide()) return;
-        for (BlockPos pos : e.getChunk().getBlockEntitiesPos()) {
-            if (e.getChunk().getBlockEntity(pos) instanceof GlintTableBlockEntity) CLIENT_TABLES.add(pos.immutable());
-        }
+    // A table's block entity came into the client level: with its chunk, or placed in one already loaded.
+    // The chunk-load listener this replaces only saw the first kind, so a table placed afterwards kept its
+    // old skin until the chunk was reloaded.
+    public static void track(BlockPos pos) {
+        CLIENT_TABLES.add(pos.immutable());
     }
 
-    private static void onChunkUnload(ChunkEvent.Unload e) {
-        if (e.getLevel() == null || !e.getLevel().isClientSide()) return;
-        int cx = e.getChunk().getPos().x, cz = e.getChunk().getPos().z;
-        CLIENT_TABLES.removeIf(p -> (p.getX() >> 4) == cx && (p.getZ() >> 4) == cz);
+    public static void untrack(BlockPos pos) {
+        CLIENT_TABLES.remove(pos);
     }
 
     public static void clearTracked() {
         CLIENT_TABLES.clear();
     }
 
-    /** Re-mesh only the sections that contain a Glint Table so a placed table picks up a just-changed skin. */
     public static void refresh() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -115,7 +105,6 @@ public final class GlintTableModelClient {
         }
     }
 
-    /** Delegating baked model that forwards to the standalone variant for the current GUI skin + its facing. */
     private static final class SkinSwitchModel implements BakedModel {
         private final BakedModel fallback;
         private final Map<String, BakedModel> perSkin;
@@ -127,7 +116,7 @@ public final class GlintTableModelClient {
 
         private BakedModel pick() {
             int idx = Math.floorMod(GlintGuiConfig.tableSkin(), SKINS.length);
-            BakedModel m = perSkin == null ? null : perSkin.get(SKINS[idx]);
+            BakedModel m = perSkin.get(SKINS[idx]);
             return m != null ? m : fallback;
         }
 

@@ -16,29 +16,21 @@ import java.util.Optional;
 import java.util.Properties;
 
 /**
- * Tells a Photon user why their multi-layer glints render as one layer.
+ * Tells a Photon user why their multi-layer glints render as one. Photon's shaders.properties sets
+ * blend.gbuffers_armor_glint = off unless its USE_SEPARATE_ENTITY_DRAWS option is on, so each layer replaces the
+ * pixel instead of adding to it. With the option on the glint blends ONE ONE ZERO ONE and every layer shows.
  *
- * <p>Photon's shaders.properties carries {@code blend.gbuffers_armor_glint = off}, and its
- * {@code USE_SEPARATE_ENTITY_DRAWS} option ships commented out, so the {@code #else} branch re-asserts it. With
- * blending off, each layer draw REPLACES the pixel instead of adding to it and only the last one survives.
- * Turning the option on gives the glint {@code blend.gbuffers_armor_glint.colortex13 = ONE ONE ZERO ONE}, which
- * is additive, and every layer comes back.
- *
- * <p>Nothing here changes the setting. Iris can be driven to (its option queue is public), but it persists the
- * result into the user's own {@code shaderpacks/<pack>.txt} where it outlives this mod, and the option governs
- * how Photon draws every entity rather than anything to do with glints. That is the pack author's default to
- * make, so this only reports it.
- *
- * <p>Standalone only, deliberately: a mod that bundles the api jar should not get to write in its users' chat.
+ * <p>Nothing here changes the setting: Iris would persist it into the player's shaderpacks/<pack>.txt, and the option
+ * governs how Photon draws every entity. Standalone only: a mod bundling the api shouldn't write in its players' chat.
  */
 public final class PhotonGlintNotice {
     private static final String OPTION = "USE_SEPARATE_ENTITY_DRAWS";
 
     private PhotonGlintNotice() {}
 
-    /** The ShaderPack instance behind the last check. Iris builds a NEW one on every pipeline reload, so identity
-     *  is what tells us a pack was loaded, swapped or reloaded. Watching it covers an in-game shader reload, which
-     *  a resource-reload listener does not see: Iris reloads its own pipeline without touching MC's resources. */
+    // The ShaderPack instance behind the last check. Iris builds a new one on every pipeline reload, so identity
+    // is what tells us a pack was loaded, swapped or reloaded. Watching it covers an in-game shader reload, which
+    // a resource-reload listener does not see: Iris reloads its own pipeline without touching MC's resources.
     private static Object lastPack = null;
     private static boolean checked = false;
 
@@ -71,19 +63,16 @@ public final class PhotonGlintNotice {
 
         mc.player.displayClientMessage(Component.literal("[Glint & Glamour] ")
                 .withStyle(ChatFormatting.AQUA)
-                .append(Component.literal("Photon draws glints with blending off, so only the last layer of a "
-                                + "multi-layer glint shows. Turn on \"Use Separate Entity Draws\" in Photon's "
-                                + "shader options (Misc) to get them all back.")
-                        .withStyle(ChatFormatting.GRAY)), false);
+                .append(Component.translatable("chat.customglint.photon_notice").withStyle(ChatFormatting.GRAY)), false);
     }
 
-    /** Iris writes each pack's options to shaderpacks/&lt;packname&gt;.txt as plain Properties, and writes nothing at
-     *  all while a pack sits on its defaults. So an absent or unreadable file both mean defaults, and Photon's
-     *  default for this option is off.
-     *
-     *  <p>Read the file rather than Iris's parsed option state: ShaderPack keeps its ShaderPackOptions private,
-     *  so reaching the live value takes three levels of reflection into internals that carry no compatibility
-     *  promise, where a missing file means "defaults" for as long as the format holds. */
+    // Iris writes each pack's options to shaderpacks/<packname>.txt as plain Properties, and writes nothing at
+    // all while a pack sits on its defaults. So an absent or unreadable file both mean defaults, and Photon's
+    // default for this option is off.
+    //
+    // Read the file rather than Iris's parsed option state: ShaderPack keeps its ShaderPackOptions private,
+    // so reaching the live value takes three levels of reflection into internals that carry no compatibility
+    // promise, where a missing file means "defaults" for as long as the format holds.
     private static boolean separateEntityDrawsOn(String pack) {
         Path cfg = Minecraft.getInstance().gameDirectory.toPath().resolve("shaderpacks").resolve(pack + ".txt");
         if (!Files.isRegularFile(cfg)) return false;
@@ -96,7 +85,7 @@ public final class PhotonGlintNotice {
         return Boolean.parseBoolean(p.getProperty(OPTION, "false"));
     }
 
-    /** The live ShaderPack, or null with no shader mod / no pack. Identity only; nothing here reads it. */
+    // Identity only; nothing here reads it.
     private static Object currentPack() {
         if (!packLookupDone) {
             try {

@@ -8,14 +8,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/**
- * Client-side UUID→glint-tag cache for LivingEntities. Populated by {@link
- * net.tunamods.customglint.common.network.GlintEntitySyncPacket} on start-tracking and after
- * server-side mutations. Cleared on level unload.
- *
- * Entries store both the raw inner glint CompoundTag and a pre-decoded {@link CustomGlint.Data}
- * so the entity glint renderer doesn't allocate a vehicle ItemStack every frame per entity.
- */
 public final class EntityGlintCache {
     private EntityGlintCache() {}
 
@@ -23,10 +15,18 @@ public final class EntityGlintCache {
         @Nullable public final CustomGlint.Data data;
         public final boolean glowing;
         public final int[] glowColors;
-        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+        public final EntityGlintRender.Resolution resolution;
+        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors, float glowSpeed,
+                     boolean glowInterp) {
             this.data = data;
             this.glowing = glowing;
             this.glowColors = glowColors;
+            this.resolution = new EntityGlintRender.Resolution(data, glowing, glowColors, glowSpeed, glowInterp);
+        }
+
+        // The 1.9.0 form, kept for mods that build one: speed 1, smooth.
+        public Entry(@Nullable CustomGlint.Data data, boolean glowing, int[] glowColors) {
+            this(data, glowing, glowColors, 1.0f, true);
         }
     }
 
@@ -44,7 +44,8 @@ public final class EntityGlintCache {
             CACHE.remove(id);
             return;
         }
-        CACHE.put(id, new Entry(data, glowing, glow));
+        CACHE.put(id, new Entry(data, glowing, glow, CustomGlint.tagGlowSpeed(glintTag),
+                CustomGlint.tagGlowInterpolate(glintTag)));
     }
 
     @Nullable

@@ -1,126 +1,64 @@
 package net.tunamods.customglint.module.compat.geckolib.client;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexMultiConsumer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
-import net.tunamods.customglint.common.client.EntityGlintRender;
-import net.tunamods.customglint.common.client.GlowOutlineRenderer;
-import org.joml.Matrix4f;
+import net.tunamods.customglint.module.compat.client.WornGlintTee;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Glue for {@code GeoArmorRendererMixin}. {@link #stash} records the stack/wearer GeckoLib is about to
- * render (captured at {@code prepForRender}); {@link #stashTexture} records the armor texture off the
- * {@code actuallyRender} {@link RenderType} arg; {@link #wrapGlint} wraps the {@link VertexConsumer}
- * GeckoLib is about to draw the Geo mesh into, fanning the same draw across our glint render types and
- * (when glowing) a record-only silhouette capture; {@link #flush} (at {@code actuallyRender} RETURN)
- * queues that silhouette as a glow ring keyed on the wearer + {@code CAT_ARMOR}.
- */
+/** GeckoLib armor draws through vanilla's armor render type, so it takes the ARMOR surface. */
 public final class GeckoArmorGlint {
     private GeckoArmorGlint() {}
 
-    private static final ThreadLocal<ItemStack> CURRENT_STACK = new ThreadLocal<>();
-    private static final ThreadLocal<LivingEntity> CURRENT_ENTITY = new ThreadLocal<>();
-    private static final ThreadLocal<ResourceLocation> CURRENT_TEX = new ThreadLocal<>();
-    private static final ThreadLocal<EntityGlintRender.CapturingModelConsumer> PENDING_GLOW = new ThreadLocal<>();
+    private static final WornGlintTee TEE = new WornGlintTee(CustomGlintRenderer.ARMOR, GlintProfiler.Stat.COMPAT_GECKOLIB);
 
-    public static void stash(Entity entity, ItemStack stack) {
-        // Only fan glint / capture glow while the 3D world is rendering. The inventory player preview also
-        // routes GeckoLib armor through actuallyRender, but under the GUI ortho our entity-space glint/glow
-        // would stretch into a giant projected ray, so skip it (wrapGlint sees a null stack and no-ops).
-        if (!CustomGlintRenderer.isRenderingWorld()) {
-            CURRENT_STACK.set(null);
-            CURRENT_ENTITY.set(null);
-            return;
-        }
-        CURRENT_STACK.set(stack);
-        CURRENT_ENTITY.set(entity instanceof LivingEntity ? (LivingEntity) entity : null);
+    // actuallyRender's own arguments, from its HEAD to its RETURN. Render thread only.
+    private static RenderType currentType;
+    private static MultiBufferSource currentSource;
+
+    private static final String GEO_ITEM = "software.bernie.geckolib.animatable.GeoItem";
+    private static final Map<Item, Boolean> GEO_ARMOR = new ConcurrentHashMap<>();
+
+    // Client setup. The tee glints and rings GeckoLib armor inside GeckoLib's own draw, so the vanilla armor layer
+    // leaves it alone; its re-render of the piece ran the whole Geo render again, into GeckoLib's own buffer.
+    public static void wire() {
+        CustomGlintRenderer.addArmorGlintedElsewhere(stack ->
+                GEO_ARMOR.computeIfAbsent(stack.getItem(), item -> WornGlintTee.implementsNamed(item.getClass(), GEO_ITEM)));
     }
 
-    /** Record the armor texture from {@code actuallyRender}'s RenderType arg (used to trace the glow
-     *  silhouette so cutout holes don't outline). Returns the type unchanged. */
+    public static void stash(Entity entity, ItemStack stack) {
+        TEE.arm(entity instanceof LivingEntity living ? living : null, stack);
+    }
+
+    // The glow trace follows this texture, so cutout holes don't outline.
     public static RenderType stashTexture(RenderType rt) {
-        CURRENT_TEX.set(GlowOutlineRenderer.resolveRenderTypeTexture(rt));
+        currentType = rt;
         return rt;
     }
 
-    public static VertexConsumer wrapGlint(VertexConsumer base) {
-        PENDING_GLOW.set(null);
-        ItemStack stack = CURRENT_STACK.get();
-        if (stack == null || stack.isEmpty()) return base;
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        boolean glowing = CustomGlint.isGlowing(stack);
-        if (glint == null && !glowing) return base;
-
-        MultiBufferSource bufferSource = Minecraft.getInstance().renderBuffers().bufferSource();
-        List<VertexConsumer> list = new ArrayList<>();
-        list.add(base);
-
-        if (glint != null) {
-            CustomGlint.Layer[] layers = glint.layers();
-            float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-            for (int layerIdx = 0; layerIdx < layers.length; layerIdx++) {
-                // Chromatic has no design PNG, so forArmorGlint returns null and the layer would silently
-                // vanish. Mirrors HumanoidArmorLayerMixin's chromatic branch; chromaticWorldBuffer is a
-                // plain getBuffer, kept as the single seam for chromatic surfaces.
-                if (CustomGlint.isChromatic(layers[layerIdx])) {
-                    RenderType crt = CustomGlintRenderer.forChromaticArmorGlint(glint, layerIdx);
-                    if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(bufferSource, crt));
-                    continue;
-                }
-                int[] colors = layers[layerIdx].colors();
-                if (layers[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        CustomGlintRenderer.fillPremul(buf, colors[i]);
-                        RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, i);
-                        if (rt != null) list.add(bufferSource.getBuffer(rt));
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    CustomGlintRenderer.fillPremul(buf, color);
-                    RenderType rt = CustomGlintRenderer.forArmorGlint(glint, layerIdx, buf, 0);
-                    if (rt != null) list.add(bufferSource.getBuffer(rt));
-                }
-            }
-        }
-
-        // Record-only silhouette for the glow ring, replayed at RETURN against the stashed texture.
-        if (glowing) {
-            EntityGlintRender.CapturingModelConsumer cap = new EntityGlintRender.CapturingModelConsumer();
-            cap.delegate = null;
-            PENDING_GLOW.set(cap);
-            list.add(cap);
-        }
-
-        if (list.size() == 1) return base;
-        return VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
+    // wrapGlint asks this source for the mesh's own buffer again.
+    public static MultiBufferSource stashBufferSource(MultiBufferSource bufferSource) {
+        currentSource = bufferSource;
+        return bufferSource;
     }
 
-    /** Queue the recorded armor silhouette as one glow ring, keyed on the wearer + CAT_ARMOR so it
-     *  composes with the body ring (matches the vanilla-armor path). */
+    public static VertexConsumer wrapGlint(VertexConsumer base) {
+        return TEE.wrap(base, currentSource, currentType);
+    }
+
+    // The stack stays named: GeckoLib may run actuallyRender again for the same piece before the next
+    // prepForRender.
     public static void flush() {
-        EntityGlintRender.CapturingModelConsumer cap = PENDING_GLOW.get();
-        PENDING_GLOW.set(null);
-        if (cap == null || cap.count <= 0) return;
-        ResourceLocation tex = CURRENT_TEX.get();
-        LivingEntity entity = CURRENT_ENTITY.get();
-        ItemStack stack = CURRENT_STACK.get();
-        if (tex == null || entity == null || stack == null) return;
-        Matrix4f modelView = new Matrix4f(RenderSystem.getModelViewMatrix());
-        GlowOutlineRenderer.queueModelOutline(cap.data, cap.count, tex, modelView,
-                CustomGlintRenderer.resolveGlowColor(stack),
-                GlowOutlineRenderer.glowKeyFor(entity, GlowOutlineRenderer.CAT_ARMOR),
-                GlowOutlineRenderer.CAT_ARMOR);
+        TEE.flush(false);
+        currentType = null;
+        currentSource = null;
     }
 }

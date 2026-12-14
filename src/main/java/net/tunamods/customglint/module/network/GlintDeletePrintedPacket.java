@@ -7,11 +7,6 @@ import net.tunamods.customglint.module.menu.GlintTableMenu;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: shift-left-click on a still-locked imported trim in the Glint Table's printed library. The server
- * removes that entry from the library outright (only import-locked, un-crafted entries can be deleted this
- * way; a real printed trim is withdrawn instead). Carries the library index of the clicked trim.
- */
 public class GlintDeletePrintedPacket {
 
     public final int index;

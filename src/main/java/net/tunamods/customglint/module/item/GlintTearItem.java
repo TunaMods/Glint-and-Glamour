@@ -3,6 +3,7 @@ package net.tunamods.customglint.module.item;
 import net.tunamods.customglint.common.CustomGlint;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -13,29 +14,27 @@ import java.util.List;
 
 public class GlintTearItem extends Item {
     private final boolean simultaneous;
+    private final CustomGlint.Data typeGlint;
 
     public GlintTearItem(Properties properties, boolean simultaneous) {
         super(properties);
         this.simultaneous = simultaneous;
+        this.typeGlint = ModItemGlints.single(CustomGlint.WAVE,
+                new int[]{ 0xFFFF0000, 0xFF00FF00, 0xFF0000FF }, simultaneous);
     }
 
+    public CustomGlint.Data typeGlint() { return typeGlint; }
+
     @Override
-    public ItemStack getDefaultInstance() {
-        ItemStack stack = new ItemStack(this);
-        CustomGlint.write(stack,
-            CustomGlint.WAVE,
-            new int[]{ 0xFFFF0000, 0xFF00FF00, 0xFF0000FF },
-            1.0f, true, 1.0f, simultaneous);
-        return stack;
+    public void inventoryTick(ItemStack stack, Level level, Entity entity, int slot, boolean selected) {
+        ModItemGlints.dropLegacyGlint(stack, level, typeGlint);
     }
 
     @Override
     public void appendHoverText(ItemStack pStack, @Nullable Level pLevel, List<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
-        pTooltipComponents.add(Component.literal("Craft with any glinted item to set all layers to").withStyle(ChatFormatting.GRAY));
-        if (simultaneous) {
-            pTooltipComponents.add(Component.literal("Simultaneous").withStyle(ChatFormatting.AQUA).append(Component.literal(" mode, all colors shown at once").withStyle(ChatFormatting.GRAY)));
-        } else {
-            pTooltipComponents.add(Component.literal("Sequential").withStyle(ChatFormatting.AQUA).append(Component.literal(" mode, colors cycle one at a time").withStyle(ChatFormatting.GRAY)));
-        }
+        pTooltipComponents.add(Component.translatable("item.customglint.glint_tear.desc").withStyle(ChatFormatting.GRAY));
+        String mode = simultaneous ? "item.customglint.glint_tear_simultaneous" : "item.customglint.glint_tear_sequential";
+        pTooltipComponents.add(Component.translatable(mode + ".mode",
+                Component.translatable(mode + ".word").withStyle(ChatFormatting.AQUA)).withStyle(ChatFormatting.GRAY));
     }
 }

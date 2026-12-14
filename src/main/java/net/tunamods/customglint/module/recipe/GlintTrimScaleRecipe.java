@@ -7,9 +7,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/** Trim + N slime balls → the same trim scaled up (+0.5 pattern scale per slime ball). */
+/** N slime balls set the pattern scale N half-steps above 1x, as N slime buys at the Glint Table. */
 public class GlintTrimScaleRecipe extends AbstractTrimModifierRecipe {
     public static final SimpleCraftingRecipeSerializer<GlintTrimScaleRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintTrimScaleRecipe::new);
@@ -21,7 +22,7 @@ public class GlintTrimScaleRecipe extends AbstractTrimModifierRecipe {
     @Override protected Item modifier() { return Items.SLIME_BALL; }
 
     @Override protected void apply(ItemStack result, int count) {
-        GlintTrimItem.setScale(result, count * 0.5f);
+        GlintTrimItem.setScale(result, CustomGlint.stepsAbove(count));
     }
 
     @Override protected void decorateResult(ItemStack result) {

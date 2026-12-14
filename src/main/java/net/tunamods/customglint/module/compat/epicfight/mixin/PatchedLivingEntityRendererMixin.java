@@ -11,23 +11,8 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only Epic Fight compat. Epic Fight replaces vanilla entity rendering for any patched
- * entity: {@code RenderEngine$Events.renderLivingEvent} handles {@code RenderLivingEvent.Pre},
- * renders its own skinned mesh via {@code PatchedLivingEntityRenderer.render}, then cancels the
- * event, so vanilla {@code LivingEntityRenderer.render} (and our core {@code LivingEntityRendererMixin}
- * that captures the glow silhouette) never runs. Result: no glow outline on Epic Fight mobs/players.
- *
- * This re-installs the capture on Epic Fight's render path. {@code PatchedLivingEntityRenderer.render}
- * is the single method (no subclass overrides it) that draws the body mesh and every patched layer
- * through the {@code MultiBufferSource} arg. At HEAD we wrap that arg so each triangle-mode
- * {@code entity_*} draw is teed into a record-only buffer; at RETURN the accumulated silhouettes are
- * queued as one ring. See {@link EpicFightEntityGlow} for the capture / queue details.
- *
- * The handler captures only the leading {@code entity} argument (Mixin permits omitting trailing
- * context parameters), so this class carries zero reference to Epic Fight's own types, same
- * soft-compat spirit as our other {@code @Pseudo} standalone mixins. {@code remap = false} everywhere:
- * the target method and its Minecraft-typed descriptor are identical in dev and production (class names
- * are stable; the mod's own method name isn't remapped).
+ * HEAD wraps the buffer source and RETURN queues the ring (EpicFightEntityGlow); no subclass overrides render. The
+ * handler takes only the leading entity argument, so nothing here references Epic Fight's types.
  */
 @Pseudo
 @Mixin(targets = "yesman.epicfight.client.renderer.patched.entity.PatchedLivingEntityRenderer", remap = false)

@@ -10,8 +10,13 @@ import net.minecraft.client.renderer.entity.ItemRenderer;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import com.google.common.collect.MapMaker;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
+import net.tunamods.customglint.common.client.GlintQuads;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -20,20 +25,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Standalone-only compat: BackpackItemStackRenderer (BEWLR) iterates renderPasses from its
- * BakedModel and calls MultiBufferSource.getBuffer(RenderType) directly per pass, bypassing
- * ItemRenderer.getFoilBuffer, so ItemRendererMixin never wraps the consumer with our glint
- * layers. The outline already works because the glow-silhouette capture is driven from
- * ItemRenderer.render at the BEWLR boundary, independent of getFoilBuffer.
- *
- * At RETURN of renderByItem we re-resolve the baked model the same way SB did and submit it
- * to ItemRenderer.renderModelLists with a VertexMultiConsumer of our glint render types. SB
- * does not push/pop pose inside renderByItem, so the pose state at RETURN matches what the
- * model was rendered in: no extra translate needed.
- *
- * isItem=false on forGlint (3D BEWLR scale 1.0), same as the troll weapon path.
+ * BackpackItemStackRenderer takes a buffer straight from the source for each render pass, skipping getFoilBuffer, so
+ * at RETURN the model is resolved the same way and drawn again through renderModelLists into the glint layers. SB
+ * doesn't push the pose inside renderByItem, so the pose at RETURN is the one the model drew in.
  */
 @Pseudo
 @Mixin(targets = "net.p3pp3rf1y.sophisticatedbackpacks.client.render.BackpackItemStackRenderer", remap = false)
@@ -57,51 +54,76 @@ public class BackpackItemStackRendererMixin {
         cg_apply(stack, pose, buffer, light, overlay);
     }
 
-    private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
-            int light, int overlay) {
-        CustomGlint.Data glint = CustomGlint.readCached(stack);
-        if (glint == null) return;
+    // The glint as the backpack draws it, per source glint. Weak identity keys: readCached hands back one Data
+    // per distinct glint for as long as it is cached, and a rebuilt Layer[] and Data per backpack per frame was
+    // the alternative.
+    private static final Map<CustomGlint.Data, CustomGlint.Data> CG_SCALED = new MapMaker().weakKeys().makeMap();
 
-        ItemRenderer ir = Minecraft.getInstance().getItemRenderer();
-        BakedModel model = ir.getModel(stack, null, Minecraft.getInstance().player, 0);
-        if (model == null) return;
-
+    private static CustomGlint.Data cg_scaled(CustomGlint.Data glint) {
+        CustomGlint.Data scaled = CG_SCALED.get(glint);
+        if (scaled != null) return scaled;
         CustomGlint.Layer[] orig = glint.layers();
         CustomGlint.Layer[] layers = new CustomGlint.Layer[orig.length];
         for (int i = 0; i < orig.length; i++) {
-            CustomGlint.Layer l = orig[i];
-            layers[i] = new CustomGlint.Layer(l.design(), l.colors(), l.speed(), l.interpolate(),
-                    l.patternScale() * CG_BACKPACK_PATTERN_SCALE, l.simultaneous(),
-                    l.scrollDir(), l.scrollOffset(), l.seed());
+            layers[i] = orig[i].withPatternScale(orig[i].patternScale() * CG_BACKPACK_PATTERN_SCALE);
         }
-        glint = new CustomGlint.Data(layers);
-        float[] buf = CustomGlintRenderer.COLOR_BUF.get();
-        List<VertexConsumer> list = new ArrayList<>();
-        for (int li = 0; li < layers.length; li++) {
-            // CHROMATIC has no design PNG, so forGlint returns null and the layer would silently vanish.
-            // chromaticWorldBuffer is a plain getBuffer, kept as the single seam for chromatic surfaces.
-            if (CustomGlint.isChromatic(layers[li])) {
-                RenderType crt = CustomGlintRenderer.forChromaticGlint(glint, li, false);
-                if (crt != null) list.add(CustomGlintRenderer.chromaticWorldBuffer(buffer, crt));
-                continue;
-            }
-            int[] colors = layers[li].colors();
-            if (layers[li].simultaneous()) {
-                for (int i = 0; i < colors.length; i++) {
-                    CustomGlintRenderer.fillPremul(buf, colors[i]);
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, i);
-                    if (rt != null) list.add(buffer.getBuffer(rt));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, li);
-                CustomGlintRenderer.fillPremul(buf, color);
-                RenderType rt = CustomGlintRenderer.forGlint(glint, li, buf, false, 0);
-                if (rt != null) list.add(buffer.getBuffer(rt));
-            }
+        scaled = new CustomGlint.Data(layers);
+        CG_SCALED.put(glint, scaled);
+        return scaled;
+    }
+
+    private static void cg_apply(ItemStack stack, PoseStack pose, MultiBufferSource buffer,
+            int light, int overlay) {
+        if (CustomGlintRenderer.isInShadowPass()) return;
+        // The glow capture re-renders the backpack through this renderer to record its silhouette. The glint
+        // already drew on the real pass; here it only landed in the recording, twice over per layer, and the
+        // glint + glow profile showed it: two backpack glints per item and 9 MB a frame for a chest of them.
+        if (CustomGlintRenderer.IN_OUTLINE.get()) return;
+        CustomGlint.Data glint = CustomGlint.readCached(stack);
+        if (glint == null) return;
+
+        long started = GlintProfiler.begin();
+        try {
+            ItemRenderer ir = Minecraft.getInstance().getItemRenderer();
+            BakedModel model = ir.getModel(stack, null, Minecraft.getInstance().player, 0);
+            if (model == null) return;
+
+            // TRIED collecting the model's quads and writing them to each layer through GlintQuads instead of
+            // renderModelLists: the GUI of 90 backpacks went from 1.66 to 0.80 ms here, but 24 dropped backpacks
+            // in the world went from 0.45 to 1.30 ms, allocation unchanged in both (the ~4 KB per backpack is the
+            // model lookup, not putBulkData). A chain of two or more layers takes putBulkData in GlintLink now.
+            VertexConsumer combined = CustomGlintRenderer.glintOnly(buffer, cg_scaled(glint), CustomGlintRenderer.ITEM_MODEL);
+            if (combined == null) return;
+            // No stack: it only picks each tinted quad's colour, which a glint layer doesn't write, and the backpack's
+            // colour handler allocates for every quad (on 1.21.1, 110 KB a frame for a screen of glinted backpacks,
+            // JFR).
+            GlintQuads.drawModel(model, pose.last(), CustomGlintRenderer.forVertexWrites(combined), light);
+        } finally {
+            GlintProfiler.end(GlintProfiler.Stat.COMPAT_BACKPACKS, started);
         }
-        if (list.isEmpty()) return;
-        VertexConsumer combined = list.size() == 1 ? list.get(0)
-                : VertexMultiConsumer.create(list.toArray(new VertexConsumer[0]));
-        ir.renderModelLists(model, stack, light, overlay, pose, combined);
+    }
+
+    // The glow capture re-renders the backpack through renderByItem into a record-only source, and each render pass
+    // (lambda$renderByItem$0, javap of 3.26.22) hands renderModelLists the real stack, which only picks the tinted
+    // quads' colour. The silhouette never reads colour, so the capture passes EMPTY:
+    // on 1.21.1 the colour handler (BackpackItem.getMainColor / getAccentColor) was about 210 KB a frame in a screen
+    // of glowing backpacks (JFR). Dual SRG/named pair because class-level remap=false leaves vanilla method
+    // descriptors as written.
+    @WrapOperation(method = "lambda$renderByItem$0",
+            at = @At(value = "INVOKE",
+                     target = "Lnet/minecraft/client/renderer/entity/ItemRenderer;m_115189_(Lnet/minecraft/client/resources/model/BakedModel;Lnet/minecraft/world/item/ItemStack;IILcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;)V"),
+            require = 0)
+    private static void cg_untintedCapture_srg(ItemRenderer ir, BakedModel model, ItemStack stack, int light,
+            int overlay, PoseStack pose, VertexConsumer vc, Operation<Void> original) {
+        original.call(ir, model, CustomGlintRenderer.IN_OUTLINE.get() ? ItemStack.EMPTY : stack, light, overlay, pose, vc);
+    }
+
+    @WrapOperation(method = "lambda$renderByItem$0",
+            at = @At(value = "INVOKE",
+                     target = "Lnet/minecraft/client/renderer/entity/ItemRenderer;renderModelLists(Lnet/minecraft/client/resources/model/BakedModel;Lnet/minecraft/world/item/ItemStack;IILcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;)V"),
+            require = 0)
+    private static void cg_untintedCapture_named(ItemRenderer ir, BakedModel model, ItemStack stack, int light,
+            int overlay, PoseStack pose, VertexConsumer vc, Operation<Void> original) {
+        original.call(ir, model, CustomGlintRenderer.IN_OUTLINE.get() ? ItemStack.EMPTY : stack, light, overlay, pose, vc);
     }
 }

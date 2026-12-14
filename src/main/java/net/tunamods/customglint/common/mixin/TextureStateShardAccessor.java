@@ -7,10 +7,6 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 
 import java.util.Optional;
 
-/**
- * Invokes the protected {@code cutoutTexture()} on {@code RenderStateShard$TextureStateShard} to get
- * the bound texture. See {@link CompositeRenderTypeAccessor}.
- */
 @Mixin(RenderStateShard.TextureStateShard.class)
 public interface TextureStateShardAccessor {
     @Invoker("cutoutTexture")

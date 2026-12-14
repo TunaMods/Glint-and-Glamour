@@ -9,14 +9,8 @@ import java.util.function.Supplier;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
-/**
- * S→C: the design names this player has "stored" in a Glint Table (the per-player set persisted in
- * persistentData). Sent when a table menu opens and whenever a new design is stored. The client mirror
- * {@link #CLIENT_STORED} drives which trims show un-ghosted in the grid.
- */
 public class GlintStoredSyncPacket {
 
-    /** Client-side mirror of the local player's stored design set. Read by the Glint Table screen. */
     public static final Set<String> CLIENT_STORED = new HashSet<>();
 
     public final List<String> designs;
@@ -31,7 +25,7 @@ public class GlintStoredSyncPacket {
     }
 
     public static GlintStoredSyncPacket decode(FriendlyByteBuf buf) {
-        // Cap the wire count (legit set is ≤128).
+        // Cap the wire count (the real set is at most 128).
         int count = Math.max(0, Math.min(buf.readVarInt(), 1024));
         List<String> designs = new ArrayList<>(count);
         for (int i = 0; i < count; i++) designs.add(buf.readUtf());
@@ -45,6 +39,6 @@ public class GlintStoredSyncPacket {
         });
     }
 
-    /** Drops the mirror on disconnect so a later session can't read the previous server's set. */
+    // On disconnect, so a later session can't read the previous server's data.
     public static void clearClient() { CLIENT_STORED.clear(); }
 }

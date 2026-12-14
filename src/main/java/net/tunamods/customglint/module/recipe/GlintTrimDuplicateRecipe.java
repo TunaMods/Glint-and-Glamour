@@ -5,7 +5,6 @@ import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
 
-/** 3×3 duplicate for a colored trim → two copies. */
 public class GlintTrimDuplicateRecipe extends AbstractTrimDuplicateRecipe {
     public static final SimpleCraftingRecipeSerializer<GlintTrimDuplicateRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintTrimDuplicateRecipe::new);

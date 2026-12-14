@@ -10,7 +10,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.menu.GlintBagMenu;
 
-/** Client screen for the Glint Bag. Reuses vanilla's 6-row chest background. */
+/** Reuses vanilla's 6-row chest background. */
 public class GlintBagScreen extends AbstractContainerScreen<GlintBagMenu> {
 
     private static final ResourceLocation TEXTURE =
@@ -19,7 +19,7 @@ public class GlintBagScreen extends AbstractContainerScreen<GlintBagMenu> {
     public GlintBagScreen(GlintBagMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = 176;
-        this.imageHeight = 114 + GlintBagItem.ROWS * 18; // 222 for 6 rows
+        this.imageHeight = 114 + GlintBagItem.ROWS * 18;
         this.inventoryLabelY = this.imageHeight - 94;
     }
 

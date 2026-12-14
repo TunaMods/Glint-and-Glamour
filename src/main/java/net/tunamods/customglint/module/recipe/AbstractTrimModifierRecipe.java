@@ -13,29 +13,29 @@ import net.minecraft.world.level.Level;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/**
- * Shared shape for the single-property trim modifier recipes: one glint trim plus 1-8 of a modifier item
- * ({@link #modifier()}) → the same trim with one property changed by the count. Scale (slime), speed
- * (redstone), and alpha (glass) each supply only the item and the {@link #apply} step.
- */
 public abstract class AbstractTrimModifierRecipe extends CustomRecipe {
+    // The trim takes one slot of a 3x3 grid, leaving 8.
     protected static final int MAX_MODIFIERS = 8;
 
     protected AbstractTrimModifierRecipe(ResourceLocation id, CraftingBookCategory category) {
         super(id, category);
     }
 
-    /** The loose item counted from the grid (slime ball / redstone / glass). */
     protected abstract Item modifier();
 
-    /** Write the property derived from {@code count} (1-8) onto the result trim. */
+    // count is 1 to MAX_MODIFIERS.
     protected abstract void apply(ItemStack result, int count);
 
-    /** Alpha needs an existing color to tint; scale/speed don't. */
+    // Alpha needs a colour to tint; scale and speed don't.
     protected boolean requiresColors() { return false; }
 
-    /** Extra decoration for the JEI preview result (e.g. a sample scale or speed). */
+    // For the JEI preview result.
     protected void decorateResult(ItemStack result) { }
+
+    public final Item modifierItem() { return modifier(); }
+
+    // Exactly as crafting would.
+    public final void applyCount(ItemStack result, int count) { apply(result, count); }
 
     @Override
     public boolean matches(CraftingContainer pInv, Level pLevel) {
@@ -53,8 +53,9 @@ public abstract class AbstractTrimModifierRecipe extends CustomRecipe {
                 return false;
             }
         }
-        // 8 modifiers max: the trim takes one slot, leaving 8 free in a 3x3 grid.
         if (trim.isEmpty() || count < 1 || count > MAX_MODIFIERS) return false;
+        // A multi-layer trim keeps each layer's own value; see GlintTrimItem.isMultiLayer.
+        if (GlintTrimItem.isMultiLayer(trim)) return false;
         return !requiresColors() || GlintTrimItem.getColors(trim).length > 0;
     }
 

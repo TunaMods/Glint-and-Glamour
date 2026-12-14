@@ -18,6 +18,10 @@ config="custom_glint.immersivearmors.mixins.json"
 config="custom_glint.mekanism.mixins.json"
 [[mixins]]
 config="custom_glint.artifacts.mixins.json"
+[[mixins]]
+config="custom_glint.emi.mixins.json"
+[[mixins]]
+config="custom_glint.immediatelyfast.mixins.json"
 
 [[mods]]
 modId="${mod_id}"
@@ -26,12 +30,13 @@ displayName="${mod_name}"
 logoFile="customglint.png"
 logoBlur=false
 authors="${mod_authors}"
+credits="Glint Bag, Trim Powder and Glint Guide icons by Malcolm Riley (github.com/malcolmriley/unused-textures), CC BY 4.0. See CREDITS.txt."
 description='''${mod_description}'''
 
 [[dependencies.${mod_id}]]
     modId="customglint_api"
     mandatory=true
-    versionRange="[${mod_version},2.0)"
+    versionRange="[${mod_version},${api_next_major}.0)"
     ordering="AFTER"
     side="BOTH"
 [[dependencies.${mod_id}]]

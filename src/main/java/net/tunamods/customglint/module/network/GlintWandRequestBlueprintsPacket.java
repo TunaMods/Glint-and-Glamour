@@ -7,11 +7,7 @@ import net.tunamods.customglint.module.blueprint.ServerBlueprints;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: the wand editor asks the server for the current shared blueprint pool when its Import list opens.
- * Unlike the Glint Table, the wand has no server-side menu to hang an on-open sync from, so it requests one
- * explicitly. The server answers with {@link GlintServerBlueprintsSyncPacket}.
- */
+/** The wand has no server-side menu to hang an on-open sync from, so its Import list asks for the pool. */
 public class GlintWandRequestBlueprintsPacket {
 
     public static void encode(GlintWandRequestBlueprintsPacket pkt, FriendlyByteBuf buf) {}
@@ -21,6 +17,9 @@ public class GlintWandRequestBlueprintsPacket {
     }
 
     public static void handle(GlintWandRequestBlueprintsPacket pkt, Supplier<NetworkEvent.Context> ctx) {
-        NetHandlers.withSender(ctx, ServerBlueprints::syncTo);
+        // Nothing gates this request, so it is rate-limited: the answer is every shared blueprint in one packet.
+        NetHandlers.withSender(ctx, sp -> {
+            if (ServerBlueprints.mayRequest(sp)) ServerBlueprints.syncToOffThread(sp);
+        });
     }
 }

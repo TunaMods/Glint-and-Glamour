@@ -24,6 +24,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.item.crafting.SmithingTransformRecipe;
 import net.tunamods.customglint.common.CustomGlint;
@@ -31,7 +32,9 @@ import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.GlowTrimItem;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
+import net.tunamods.customglint.module.recipe.AbstractTrimModifierRecipe;
 import net.tunamods.customglint.module.recipe.GlintBlackTearRecipe;
+import net.tunamods.customglint.module.recipe.GlintMobTearRecipe;
 import net.tunamods.customglint.module.recipe.GlintGlowTrimRecipe;
 import net.tunamods.customglint.module.recipe.GlintLayerTearRecipe;
 import net.tunamods.customglint.module.recipe.GlintTearApplyRecipe;
@@ -74,9 +77,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            for (int col : colors) GlintTrimItem.addColor(trim, col);
+            ItemStack trim = GlintTrimItem.example(design, colors);
             CustomGlint.write(trim, design, colors, 1.0f, true, 1.0f, !simultaneous);
             NonNullList<Ingredient> list = NonNullList.create();
             list.add(Ingredient.of(simultaneous
@@ -88,9 +89,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public ItemStack getResultItem(RegistryAccess pRegistryAccess) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            for (int col : colors) GlintTrimItem.addColor(result, col);
+            ItemStack result = GlintTrimItem.example(design, colors);
             CustomGlint.write(result, design, colors, 1.0f, true, 1.0f, simultaneous);
             return result;
         }
@@ -110,26 +109,18 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            list.add(Ingredient.of(dye));
-            return list;
+            return NonNullList.of(Ingredient.EMPTY, Ingredient.of(GlintTrimItem.example(design)), Ingredient.of(dye));
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            GlintTrimItem.addColor(result, dyeColor);
-            return result;
+            return GlintTrimItem.example(design, dyeColor);
         }
     }
 
     private static class MergeDisplay extends GlintTrimMergeRecipe {
         private final ResourceLocation design;
-        private final int[] colors; // one color per input trim
+        private final int[] colors;
 
         MergeDisplay(ResourceLocation id, ResourceLocation design, int[] colors) {
             super(id, CraftingBookCategory.MISC);
@@ -141,21 +132,13 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override
         public NonNullList<Ingredient> getIngredients() {
             NonNullList<Ingredient> list = NonNullList.create();
-            for (int color : colors) {
-                ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-                GlintTrimItem.setPattern(trim, design);
-                GlintTrimItem.addColor(trim, color);
-                list.add(Ingredient.of(trim));
-            }
+            for (int color : colors) list.add(Ingredient.of(GlintTrimItem.example(design, color)));
             return list;
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            for (int color : colors) GlintTrimItem.addColor(result, color);
-            return result;
+            return GlintTrimItem.example(design, colors);
         }
     }
 
@@ -176,8 +159,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
+            ItemStack trim = GlintTrimItem.example(design);
             NonNullList<Ingredient> list = NonNullList.withSize(9, Ingredient.EMPTY);
             for (int i = 0; i < 9; i++) {
                 if (i == 4) list.set(i, Ingredient.of(trim));
@@ -189,8 +171,8 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get(), 2);
-            GlintTrimItem.setPattern(result, design);
+            ItemStack result = GlintTrimItem.example(design);
+            result.setCount(2);
             return result;
         }
     }
@@ -210,24 +192,15 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack t1 = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(t1, design1);
-            GlintTrimItem.addColor(t1, color1);
-            ItemStack t2 = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(t2, design2);
-            GlintTrimItem.addColor(t2, color2);
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance()));
-            list.add(Ingredient.of(t1));
-            list.add(Ingredient.of(t2));
-            return list;
+            return NonNullList.of(Ingredient.EMPTY,
+                    Ingredient.of(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance()),
+                    Ingredient.of(GlintTrimItem.example(design1, color1)),
+                    Ingredient.of(GlintTrimItem.example(design2, color2)));
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design1);
-            GlintTrimItem.addColor(result, color1);
+            ItemStack result = GlintTrimItem.example(design1, color1);
             CustomGlint.Layer l1 = new CustomGlint.Layer(design1, new int[]{color1}, 1.0f, true, 1.0f, false);
             CustomGlint.Layer l2 = new CustomGlint.Layer(design2, new int[]{color2}, 1.0f, true, 1.0f, false);
             CustomGlint.write(result, new CustomGlint.Layer[]{l1, l2});
@@ -235,101 +208,36 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         }
     }
 
-    private static class SpeedDisplay extends GlintTrimSpeedRecipe {
+    // Speed (redstone), scale (slime) and opacity (glass) at a fixed modifier count. The result comes from the
+    // real recipe's own apply step, so the display can't drift from what crafting does.
+    private static class ModifierDisplay extends AbstractTrimModifierRecipe {
+        private final AbstractTrimModifierRecipe real;
         private final ResourceLocation design;
-        private final int color;
+        private final int color; // opaque base (0xFFrrggbb)
         private final int count;
 
-        SpeedDisplay(ResourceLocation id, ResourceLocation design, int color, int count) {
+        ModifierDisplay(ResourceLocation id, AbstractTrimModifierRecipe real, ResourceLocation design, int color, int count) {
             super(id, CraftingBookCategory.MISC);
-            this.design = design; this.color = color; this.count = count;
+            this.real = real; this.design = design; this.color = color; this.count = count;
         }
 
+        @Override protected Item modifier() { return real.modifierItem(); }
+        @Override protected void apply(ItemStack result, int n) { real.applyCount(result, n); }
+        @Override public RecipeSerializer<?> getSerializer() { return real.getSerializer(); }
         @Override public boolean isSpecial() { return false; }
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            GlintTrimItem.addColor(trim, color);
             NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            for (int i = 0; i < count; i++) list.add(Ingredient.of(Items.REDSTONE));
+            list.add(Ingredient.of(GlintTrimItem.example(design, color)));
+            for (int i = 0; i < count; i++) list.add(Ingredient.of(modifier()));
             return list;
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            GlintTrimItem.addColor(result, color);
-            GlintTrimItem.setSpeed(result, (float) count);
-            return result;
-        }
-    }
-
-    private static class ScaleDisplay extends GlintTrimScaleRecipe {
-        private final ResourceLocation design;
-        private final int color;
-        private final int count;
-
-        ScaleDisplay(ResourceLocation id, ResourceLocation design, int color, int count) {
-            super(id, CraftingBookCategory.MISC);
-            this.design = design; this.color = color; this.count = count;
-        }
-
-        @Override public boolean isSpecial() { return false; }
-
-        @Override
-        public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            GlintTrimItem.addColor(trim, color);
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            for (int i = 0; i < count; i++) list.add(Ingredient.of(Items.SLIME_BALL));
-            return list;
-        }
-
-        @Override
-        public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            GlintTrimItem.addColor(result, color);
-            GlintTrimItem.setScale(result, count * 0.5f);
-            return result;
-        }
-    }
-
-    private static class AlphaDisplay extends GlintTrimAlphaRecipe {
-        private final ResourceLocation design;
-        private final int color; // opaque base (0xFFrrggbb); the glass count sets the alpha channel
-        private final int count;
-
-        AlphaDisplay(ResourceLocation id, ResourceLocation design, int color, int count) {
-            super(id, CraftingBookCategory.MISC);
-            this.design = design; this.color = color; this.count = count;
-        }
-
-        @Override public boolean isSpecial() { return false; }
-
-        @Override
-        public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            GlintTrimItem.addColor(trim, color);
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            for (int i = 0; i < count; i++) list.add(Ingredient.of(Items.GLASS));
-            return list;
-        }
-
-        @Override
-        public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            int alpha = Math.round(count * 255f / 8f); // mirrors GlintTrimAlphaRecipe.assemble
-            GlintTrimItem.setColors(result, new int[]{ (alpha << 24) | (color & 0xFFFFFF) });
+            ItemStack result = GlintTrimItem.example(design, color);
+            apply(result, count);
             return result;
         }
     }
@@ -346,10 +254,9 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance()));
-            list.add(Ingredient.of(glinted));
-            return list;
+            return NonNullList.of(Ingredient.EMPTY,
+                    Ingredient.of(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance()),
+                    Ingredient.of(glinted));
         }
 
         @Override
@@ -360,6 +267,29 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         }
     }
 
+    private static class MobTearDisplay extends GlintMobTearRecipe {
+        private final ItemStack source;
+
+        MobTearDisplay(ResourceLocation id, ItemStack source) {
+            super(id, CraftingBookCategory.MISC);
+            this.source = source;
+        }
+
+        @Override public boolean isSpecial() { return false; }
+
+        @Override
+        public NonNullList<Ingredient> getIngredients() {
+            return NonNullList.of(Ingredient.EMPTY,
+                    Ingredient.of(ModItems.GLINT_MOB_TEAR.get().getDefaultInstance()),
+                    Ingredient.of(source));
+        }
+
+        @Override
+        public ItemStack getResultItem(RegistryAccess r) {
+            return loaded(source);
+        }
+    }
+
     private static class SmithingDisplay extends SmithingTransformRecipe {
         private final ResourceLocation design;
         private final int[] colors;
@@ -367,7 +297,11 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         private final ItemStack trim;
         private final boolean simultaneous;
 
-        SmithingDisplay(ResourceLocation id, ItemStack trim, ResourceLocation design, int[] colors, Item base, boolean simultaneous) {
+        SmithingDisplay(ResourceLocation id, ResourceLocation design, int[] colors, Item base, boolean simultaneous) {
+            this(id, GlintTrimItem.example(design, colors), design, colors, base, simultaneous);
+        }
+
+        private SmithingDisplay(ResourceLocation id, ItemStack trim, ResourceLocation design, int[] colors, Item base, boolean simultaneous) {
             super(id, Ingredient.of(trim), Ingredient.of(base), Ingredient.of(Items.GLOWSTONE_DUST), CustomGlint.glinted(base, design, colors, 1.0f, true, 1.0f, simultaneous));
             this.trim = trim; this.design = design; this.colors = colors; this.base = base; this.simultaneous = simultaneous;
         }
@@ -376,11 +310,10 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            list.add(Ingredient.of(base));
-            list.add(Ingredient.of(Items.GLOWSTONE_DUST));
-            return list;
+            return NonNullList.of(Ingredient.EMPTY,
+                    Ingredient.of(trim),
+                    Ingredient.of(base),
+                    Ingredient.of(Items.GLOWSTONE_DUST));
         }
 
         @Override
@@ -411,10 +344,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(trim, design);
-            GlintTrimItem.addColor(trim, color);
-            // 3x3 shaped: trim in the center, glowstone all around it.
+            ItemStack trim = GlintTrimItem.example(design, color);
             NonNullList<Ingredient> list = NonNullList.withSize(9, Ingredient.EMPTY);
             for (int i = 0; i < 9; i++)
                 list.set(i, i == 4 ? Ingredient.of(trim) : Ingredient.of(Items.GLOWSTONE_DUST));
@@ -423,9 +353,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLINT_TRIM.get());
-            GlintTrimItem.setPattern(result, design);
-            GlintTrimItem.addColor(result, color);
+            ItemStack result = GlintTrimItem.example(design, color);
             GlintTrimItem.setGlowing(result, true);
             CustomGlint.setGlowing(result, true); // render-level flag that drives the glow outline (mirrors GlintGlowTrimRecipe)
             return result;
@@ -439,56 +367,25 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override public boolean isSpecial() { return false; }
     }
 
-    // Custom crafting layout for the recycle recipe: 4 powder + 2 glowstone in, and the output slot cycles a
-    // blank trim of every design, since the real result is random and showing one design would be misleading.
-    private static class TrimPowderExtension implements ICraftingCategoryExtension {
+    // A 0 x 0 grid is a shapeless layout.
+    private static class GridExtension implements ICraftingCategoryExtension {
         private final ResourceLocation id;
-        private final List<List<ItemStack>> inputs = new ArrayList<>();
-        private final List<ItemStack> outputs = new ArrayList<>();
-
-        TrimPowderExtension(TrimPowderDisplay recipe) {
-            this.id = recipe.getId();
-            for (int i = 0; i < 4; i++) inputs.add(List.of(new ItemStack(ModItems.TRIM_POWDER.get())));
-            for (int i = 0; i < 2; i++) inputs.add(List.of(new ItemStack(Items.GLOWSTONE_DUST)));
-            for (String name : GlintTrimItem.PATTERNS) {
-                ItemStack trim = new ItemStack(ModItems.GLINT_TRIM.get());
-                GlintTrimItem.setPattern(trim, CustomGlint.designFromName(name));
-                outputs.add(trim);
-            }
-        }
-
-        @Override
-        public void setRecipe(IRecipeLayoutBuilder builder, ICraftingGridHelper helper, IFocusGroup focuses) {
-            helper.createAndSetInputs(builder, inputs, 0, 0); // 0,0 → shapeless layout
-            helper.createAndSetOutputs(builder, outputs); // multiple stacks in one slot → JEI rotates them
-        }
-
-        @Override public ResourceLocation getRegistryName() { return id; }
-        @Override public int getWidth() { return 0; }
-        @Override public int getHeight() { return 0; }
-    }
-
-    // Lays a display recipe's ingredients out on a fixed grid (honoring EMPTY positions) so JEI renders it
-    // shaped instead of packing the ingredients shapelessly. Reads the recipe's own ingredients + result.
-    private static class ShapedGridExtension implements ICraftingCategoryExtension {
-        private final ResourceLocation id;
-        private final int width, height;
-        private final List<List<ItemStack>> inputs = new ArrayList<>();
+        private final List<List<ItemStack>> inputs;
         private final List<ItemStack> outputs;
+        private final int width, height;
 
-        ShapedGridExtension(CraftingRecipe recipe, int width, int height) {
-            this.id = recipe.getId();
+        GridExtension(ResourceLocation id, List<List<ItemStack>> inputs, List<ItemStack> outputs, int width, int height) {
+            this.id = id;
+            this.inputs = inputs;
+            this.outputs = outputs;
             this.width = width;
             this.height = height;
-            for (Ingredient ing : recipe.getIngredients())
-                inputs.add(List.of(ing.getItems()));
-            outputs = List.of(recipe.getResultItem(RegistryAccess.EMPTY));
         }
 
         @Override
         public void setRecipe(IRecipeLayoutBuilder builder, ICraftingGridHelper helper, IFocusGroup focuses) {
             helper.createAndSetInputs(builder, inputs, width, height);
-            helper.createAndSetOutputs(builder, outputs);
+            helper.createAndSetOutputs(builder, outputs); // several stacks in one slot, which JEI cycles
         }
 
         @Override public ResourceLocation getRegistryName() { return id; }
@@ -496,35 +393,40 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override public int getHeight() { return height; }
     }
 
+    // Custom crafting layout for the recycle recipe: 4 powder + 2 glowstone in, and the output slot cycles a
+    // blank trim of every design, since the real result is random and showing one design would be misleading.
+    private static GridExtension trimPowderGrid(TrimPowderDisplay recipe) {
+        List<List<ItemStack>> inputs = new ArrayList<>();
+        List<ItemStack> outputs = new ArrayList<>();
+        for (int i = 0; i < 4; i++) inputs.add(List.of(new ItemStack(ModItems.TRIM_POWDER.get())));
+        for (int i = 0; i < 2; i++) inputs.add(List.of(new ItemStack(Items.GLOWSTONE_DUST)));
+        for (String name : GlintTrimItem.PATTERNS) outputs.add(GlintTrimItem.example(CustomGlint.designFromName(name)));
+        return new GridExtension(recipe.getId(), inputs, outputs, 0, 0);
+    }
+
+    // Lays a display recipe's ingredients out on a fixed grid (honoring EMPTY positions) so JEI renders it
+    // shaped instead of packing the ingredients shapelessly. Reads the recipe's own ingredients + result.
+    private static GridExtension shapedGrid(CraftingRecipe recipe, int width, int height) {
+        List<List<ItemStack>> inputs = new ArrayList<>();
+        for (Ingredient ing : recipe.getIngredients())
+            inputs.add(List.of(ing.getItems()));
+        return new GridExtension(recipe.getId(), inputs, List.of(recipe.getResultItem(RegistryAccess.EMPTY)), width, height);
+    }
+
     // The Glow Trim + dye display cycles all 16 dyes in the input slot; give the output slot the matching 16
     // colored Glow Trims (same order) so the result rotates in step with the dye being shown.
-    private static class GlowDyeExtension implements ICraftingCategoryExtension {
-        private final ResourceLocation id;
-        private final List<List<ItemStack>> inputs = new ArrayList<>();
-        private final List<ItemStack> outputs = new ArrayList<>();
-
-        GlowDyeExtension(GlowDyeDisplay recipe) {
-            this.id = recipe.getId();
-            inputs.add(List.of(new ItemStack(ModItems.GLOW_TRIM.get()))); // blank Glow Trim (no rotation)
-            List<ItemStack> dyes = new ArrayList<>();
-            for (int i = 0; i < GlintTableMenu.DYE_ITEMS.length; i++) {
-                dyes.add(new ItemStack(GlintTableMenu.DYE_ITEMS[i]));
-                ItemStack out = new ItemStack(ModItems.GLOW_TRIM.get());
-                GlowTrimItem.addColor(out, GlintTrimItem.DYE_COLORS[i]); // DYE_ITEMS[i] and DYE_COLORS[i] share the dye's id
-                outputs.add(out);
-            }
-            inputs.add(dyes);
+    private static GridExtension glowDyeGrid(GlowDyeDisplay recipe) {
+        List<List<ItemStack>> inputs = new ArrayList<>();
+        List<ItemStack> outputs = new ArrayList<>();
+        inputs.add(List.of(new ItemStack(ModItems.GLOW_TRIM.get()))); // blank Glow Trim (no rotation)
+        List<ItemStack> dyes = new ArrayList<>();
+        for (int i = 0; i < GlintTableMenu.DYE_ITEMS.length; i++) {
+            dyes.add(new ItemStack(GlintTableMenu.DYE_ITEMS[i]));
+            // DYE_ITEMS[i] and DYE_COLORS[i] share the dye's id
+            outputs.add(GlowTrimItem.example(GlintTrimItem.DYE_COLORS[i]));
         }
-
-        @Override
-        public void setRecipe(IRecipeLayoutBuilder builder, ICraftingGridHelper helper, IFocusGroup focuses) {
-            helper.createAndSetInputs(builder, inputs, 0, 0);
-            helper.createAndSetOutputs(builder, outputs); // 16 outputs cycle in sync with the 16 input dyes
-        }
-
-        @Override public ResourceLocation getRegistryName() { return id; }
-        @Override public int getWidth() { return 0; }
-        @Override public int getHeight() { return 0; }
+        inputs.add(dyes);
+        return new GridExtension(recipe.getId(), inputs, outputs, 0, 0);
     }
 
     // Display-only: the real GlowTrimDyeRecipe is isSpecial()=true (JEI skips it). The parent already supplies
@@ -534,10 +436,10 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override public boolean isSpecial() { return false; }
     }
 
-    // Several single-color Glow Trims → one multi-color Glow Trim (mirrors GlowTrimMergeRecipe / the glint
+    // Several single-color Glow Trims into one multi-color Glow Trim (mirrors GlowTrimMergeRecipe / the glint
     // MergeDisplay). Shapeless, so no category extension: JEI packs the inputs itself.
     private static class GlowMergeDisplay extends GlowTrimMergeRecipe {
-        private final int[] colors; // one color per input trim
+        private final int[] colors;
 
         GlowMergeDisplay(ResourceLocation id, int[] colors) {
             super(id, CraftingBookCategory.MISC);
@@ -549,24 +451,16 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         @Override
         public NonNullList<Ingredient> getIngredients() {
             NonNullList<Ingredient> list = NonNullList.create();
-            for (int color : colors) {
-                ItemStack trim = new ItemStack(ModItems.GLOW_TRIM.get());
-                GlowTrimItem.addColor(trim, color);
-                list.add(Ingredient.of(trim));
-            }
+            for (int color : colors) list.add(Ingredient.of(GlowTrimItem.example(color)));
             return list;
         }
 
         @Override
         public ItemStack getResultItem(RegistryAccess r) {
-            ItemStack result = new ItemStack(ModItems.GLOW_TRIM.get());
-            for (int color : colors) GlowTrimItem.addColor(result, color);
-            return result;
+            return GlowTrimItem.example(colors);
         }
     }
 
-    // Smithing: Glow Trim (template) + base item + Glowstone Dust → the base item carrying a colored glow
-    // outline (mirrors GlowTrimSmithingRecipe; leaves any existing glint on the base untouched).
     private static class GlowSmithingDisplay extends SmithingTransformRecipe {
         private final int[] colors;
         private final Item base;
@@ -581,11 +475,10 @@ public class CustomGlintJeiPlugin implements IModPlugin {
 
         @Override
         public NonNullList<Ingredient> getIngredients() {
-            NonNullList<Ingredient> list = NonNullList.create();
-            list.add(Ingredient.of(trim));
-            list.add(Ingredient.of(base));
-            list.add(Ingredient.of(Items.GLOWSTONE_DUST));
-            return list;
+            return NonNullList.of(Ingredient.EMPTY,
+                    Ingredient.of(trim),
+                    Ingredient.of(base),
+                    Ingredient.of(Items.GLOWSTONE_DUST));
         }
 
         @Override
@@ -614,12 +507,12 @@ public class CustomGlintJeiPlugin implements IModPlugin {
     @Override
     public void registerVanillaCategoryExtensions(IVanillaCategoryExtensionRegistration registration) {
         var crafting = registration.getCraftingCategory();
-        crafting.addCategoryExtension(TrimPowderDisplay.class, TrimPowderExtension::new);
+        crafting.addCategoryExtension(TrimPowderDisplay.class, CustomGlintJeiPlugin::trimPowderGrid);
         // Show the 3x3 shaped recipes with their real layout (diamond ring / glowstone ring, trim in the middle).
-        crafting.addCategoryExtension(DuplicateDisplay.class, r -> new ShapedGridExtension(r, 3, 3));
-        crafting.addCategoryExtension(BlankDuplicateDisplay.class, r -> new ShapedGridExtension(r, 3, 3));
-        crafting.addCategoryExtension(GlowTrimDisplay.class, r -> new ShapedGridExtension(r, 3, 3));
-        crafting.addCategoryExtension(GlowDyeDisplay.class, GlowDyeExtension::new);
+        crafting.addCategoryExtension(DuplicateDisplay.class, r -> shapedGrid(r, 3, 3));
+        crafting.addCategoryExtension(BlankDuplicateDisplay.class, r -> shapedGrid(r, 3, 3));
+        crafting.addCategoryExtension(GlowTrimDisplay.class, r -> shapedGrid(r, 3, 3));
+        crafting.addCategoryExtension(GlowDyeDisplay.class, CustomGlintJeiPlugin::glowDyeGrid);
     }
 
     @Override
@@ -655,27 +548,27 @@ public class CustomGlintJeiPlugin implements IModPlugin {
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
         registration.addIngredientInfo(new ItemStack(ModItems.GLINT_WAND.get()), VanillaTypes.ITEM_STACK,
-            Component.literal("Right-click to open the Glint Editor and paint animated enchantment glints onto any item."));
+            Component.translatable("jei.customglint.info.glint_wand"));
         List<ItemStack> trimVariants = new ArrayList<>();
         for (String patternName : GlintTrimItem.PATTERNS) {
-            ItemStack trimVariant = new ItemStack(ModItems.GLINT_TRIM.get());
             // designFromName also maps the "chromatic" sentinel, which has no PNG; building the path inline
             // here minted a dead chromatic.png and the info entry rendered untextured.
-            GlintTrimItem.setPattern(trimVariant, CustomGlint.designFromName(patternName));
-            trimVariants.add(trimVariant);
+            trimVariants.add(GlintTrimItem.example(CustomGlint.designFromName(patternName)));
         }
         registration.addIngredientInfo(trimVariants, VanillaTypes.ITEM_STACK,
-            Component.literal("Smithing template carrying a glint design. Craft with dyes to add colors, then apply to any item with Glowstone Dust at a smithing table."));
+            Component.translatable("jei.customglint.info.glint_trim"));
         registration.addIngredientInfo(ModItems.GLINT_TEAR_SIMULTANEOUS.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to set all layers to Simultaneous mode. All colors render at once."));
+            Component.translatable("jei.customglint.info.glint_tear_simultaneous"));
         registration.addIngredientInfo(ModItems.GLINT_TEAR_SEQUENTIAL.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to set all layers to Sequential mode. Colors cycle one at a time."));
+            Component.translatable("jei.customglint.info.glint_tear_sequential"));
         registration.addIngredientInfo(ModItems.GLINT_LAYER_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with two Glint Trims to merge their layer arrays into a single multi-layer trim (up to 8 layers)."));
+            Component.translatable("jei.customglint.info.glint_layer_tear"));
         registration.addIngredientInfo(ModItems.GLINT_BLACK_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Craft with any glinted item to strip all glint data from it."));
+            Component.translatable("jei.customglint.info.glint_black_tear"));
+        registration.addIngredientInfo(ModItems.GLINT_MOB_TEAR.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
+            Component.translatable("jei.customglint.info.glint_mob_tear"));
         registration.addIngredientInfo(ModItems.RAINBOW_DYE.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
-            Component.literal("Use it in the Glint Table to give a color shard any custom hex color. One Rainbow Dye is consumed per custom color."));
+            Component.translatable("jei.customglint.info.rainbow_dye"));
 
         ResourceLocation wave    = CustomGlint.WAVE;
         ResourceLocation stripes = CustomGlint.STRIPES;
@@ -705,6 +598,7 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         dyeDisplays.add(new DyeDisplay(CustomGlint.res("jei_dye_5"), swirl,   Items.LIME_DYE,   GlintTrimItem.DYE_COLORS[5]));
         registration.addRecipes(RecipeTypes.CRAFTING, dyeDisplays);
 
+        // shared by the Glint Trim and Glow Trim merge displays, which take the first two up to all eight
         int[] mergeColors = { 0xFFFF0000, 0xFF0000FF, 0xFF00FFFF, 0xFFFFFF00, 0xFF8800CC, 0xFF00FF00, 0xFFFF8000, 0xFFFF80A0 };
         List<CraftingRecipe> mergeDisplays = new ArrayList<>();
         for (int n = 2; n <= 8; n++) {
@@ -733,23 +627,20 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         blackTearDisplays.add(new BlackTearDisplay(CustomGlint.res("jei_black_3"), CustomGlint.glinted(Items.BOOK,              vanilla,    new int[]{0xFF8800CC})));
         registration.addRecipes(RecipeTypes.CRAFTING, blackTearDisplays);
 
-        List<CraftingRecipe> speedDisplays = new ArrayList<>();
-        for (int n = 1; n <= 8; n++) {
-            speedDisplays.add(new SpeedDisplay(CustomGlint.res("jei_speed_" + n), wave, 0xFFFF4400, n));
-        }
-        registration.addRecipes(RecipeTypes.CRAFTING, speedDisplays);
+        List<CraftingRecipe> mobTearDisplays = new ArrayList<>();
+        mobTearDisplays.add(new MobTearDisplay(CustomGlint.res("jei_mob_tear_0"), GlintTrimItem.example(wave,    0xFFFF0000, 0xFF0000FF)));
+        mobTearDisplays.add(new MobTearDisplay(CustomGlint.res("jei_mob_tear_1"), GlintTrimItem.example(sparkle, 0xFF00AAFF)));
+        mobTearDisplays.add(new MobTearDisplay(CustomGlint.res("jei_mob_tear_2"), CustomGlint.glinted(Items.DIAMOND_SWORD, aurora, new int[]{0xFFFF6600, 0xFFFFDD00})));
+        registration.addRecipes(RecipeTypes.CRAFTING, mobTearDisplays);
 
-        List<CraftingRecipe> scaleDisplays = new ArrayList<>();
-        for (int n = 1; n <= 8; n++) {
-            scaleDisplays.add(new ScaleDisplay(CustomGlint.res("jei_scale_" + n), sparkle, 0xFF00AAFF, n));
-        }
-        registration.addRecipes(RecipeTypes.CRAFTING, scaleDisplays);
-
-        List<CraftingRecipe> alphaDisplays = new ArrayList<>();
-        for (int n = 1; n <= 8; n++) {
-            alphaDisplays.add(new AlphaDisplay(CustomGlint.res("jei_alpha_" + n), crystal, 0xFF00FFFF, n));
-        }
-        registration.addRecipes(RecipeTypes.CRAFTING, alphaDisplays);
+        GlintTrimSpeedRecipe speed = new GlintTrimSpeedRecipe(CustomGlint.res("jei_speed"), CraftingBookCategory.MISC);
+        GlintTrimScaleRecipe scale = new GlintTrimScaleRecipe(CustomGlint.res("jei_scale"), CraftingBookCategory.MISC);
+        GlintTrimAlphaRecipe alpha = new GlintTrimAlphaRecipe(CustomGlint.res("jei_alpha"), CraftingBookCategory.MISC);
+        List<CraftingRecipe> modifierDisplays = new ArrayList<>();
+        for (int n = 1; n <= 8; n++) modifierDisplays.add(new ModifierDisplay(CustomGlint.res("jei_speed_" + n), speed, wave, 0xFFFF4400, n));
+        for (int n = 1; n <= 8; n++) modifierDisplays.add(new ModifierDisplay(CustomGlint.res("jei_scale_" + n), scale, sparkle, 0xFF00AAFF, n));
+        for (int n = 1; n <= 8; n++) modifierDisplays.add(new ModifierDisplay(CustomGlint.res("jei_alpha_" + n), alpha, crystal, 0xFF00FFFF, n));
+        registration.addRecipes(RecipeTypes.CRAFTING, modifierDisplays);
 
         List<CraftingRecipe> glowTrimDisplays = new ArrayList<>();
         glowTrimDisplays.add(new GlowTrimDisplay(CustomGlint.res("jei_glow_0"), wave,    0xFFFF0000));
@@ -757,47 +648,39 @@ public class CustomGlintJeiPlugin implements IModPlugin {
         glowTrimDisplays.add(new GlowTrimDisplay(CustomGlint.res("jei_glow_2"), aurora,  0xFFFFDD00));
         registration.addRecipes(RecipeTypes.CRAFTING, glowTrimDisplays);
 
-        // Glow Trim + dye → colored Glow Trim (one entry; the dye slot cycles all 16).
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new GlowDyeDisplay(CustomGlint.res("jei_glow_dye"))));
 
-        // Glow Trim merge: several single-color Glow Trims → one multi-color Glow Trim (stacks like the glint merge).
-        int[] glowMergeColors = { 0xFFFF0000, 0xFF0000FF, 0xFF00FFFF, 0xFFFFFF00, 0xFF8800CC, 0xFF00FF00, 0xFFFF8000, 0xFFFF80A0 };
         List<CraftingRecipe> glowMergeDisplays = new ArrayList<>();
         for (int n = 2; n <= 8; n++) {
             glowMergeDisplays.add(new GlowMergeDisplay(
                 CustomGlint.res("jei_glow_merge_" + (n - 2)),
-                Arrays.copyOfRange(glowMergeColors, 0, n)
+                Arrays.copyOfRange(mergeColors, 0, n)
             ));
         }
         registration.addRecipes(RecipeTypes.CRAFTING, glowMergeDisplays);
 
-        ItemStack st0 = new ItemStack(ModItems.GLINT_TRIM.get()); GlintTrimItem.setPattern(st0, wave);    GlintTrimItem.addColor(st0, 0xFFFF0000);
-        ItemStack st1 = new ItemStack(ModItems.GLINT_TRIM.get()); GlintTrimItem.setPattern(st1, crystal); GlintTrimItem.addColor(st1, 0xFF00FFFF); GlintTrimItem.addColor(st1, 0xFF00AAFF);
-        ItemStack st2 = new ItemStack(ModItems.GLINT_TRIM.get()); GlintTrimItem.setPattern(st2, aurora);  GlintTrimItem.addColor(st2, 0xFFFF6600); GlintTrimItem.addColor(st2, 0xFFFFDD00);
-        ItemStack st3 = new ItemStack(ModItems.GLINT_TRIM.get()); GlintTrimItem.setPattern(st3, swirl);   GlintTrimItem.addColor(st3, 0xFFFF0000); GlintTrimItem.addColor(st3, 0xFFFFFF00); GlintTrimItem.addColor(st3, 0xFF00FF00); GlintTrimItem.addColor(st3, 0xFF00FFFF); GlintTrimItem.addColor(st3, 0xFF0000FF);
-        ItemStack st4 = new ItemStack(ModItems.GLINT_TRIM.get()); GlintTrimItem.setPattern(st4, vanilla); GlintTrimItem.addColor(st4, 0xFFFFAA00);
         List<SmithingRecipe> smithingDisplays = new ArrayList<>();
-        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_0"), st0, wave,    new int[]{0xFFFF0000},                                                          Items.DIAMOND_SWORD,      true));
-        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_1"), st1, crystal, new int[]{0xFF00FFFF, 0xFF00AAFF},                                              Items.DIAMOND_CHESTPLATE, true));
-        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_2"), st2, aurora,  new int[]{0xFFFF6600, 0xFFFFDD00},                                              Items.BOW,                true));
-        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_3"), st3, swirl,   new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF},          Items.ELYTRA,             false));
-        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_4"), st4, vanilla, new int[]{0xFFFFAA00},                                                          Items.ENCHANTED_BOOK,     true));
+        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_0"), wave,    new int[]{0xFFFF0000},                                                 Items.DIAMOND_SWORD,      true));
+        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_1"), crystal, new int[]{0xFF00FFFF, 0xFF00AAFF},                                     Items.DIAMOND_CHESTPLATE, true));
+        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_2"), aurora,  new int[]{0xFFFF6600, 0xFFFFDD00},                                     Items.BOW,                true));
+        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_3"), swirl,   new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF}, Items.ELYTRA,             false));
+        smithingDisplays.add(new SmithingDisplay(CustomGlint.res("jei_smithing_4"), vanilla, new int[]{0xFFFFAA00},                                                 Items.ENCHANTED_BOOK,     true));
         registration.addRecipes(RecipeTypes.SMITHING, smithingDisplays);
 
-        // Glow smithing: Glow Trim + base item + Glowstone Dust → the base item with a colored outline glow.
-        ItemStack gst0 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst0, 0xFFFF0000);
-        ItemStack gst1 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst1, 0xFF00AAFF); GlowTrimItem.addColor(gst1, 0xFF00FFFF);
-        ItemStack gst2 = new ItemStack(ModItems.GLOW_TRIM.get()); GlowTrimItem.addColor(gst2, 0xFFFFDD00);
+        int[] gc0 = {0xFFFF0000}, gc1 = {0xFF00AAFF, 0xFF00FFFF}, gc2 = {0xFFFFDD00};
         List<SmithingRecipe> glowSmithingDisplays = new ArrayList<>();
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_0"), gst0, new int[]{0xFFFF0000},             Items.DIAMOND_SWORD));
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_1"), gst1, new int[]{0xFF00AAFF, 0xFF00FFFF}, Items.DIAMOND_CHESTPLATE));
-        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_2"), gst2, new int[]{0xFFFFDD00},             Items.ELYTRA));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_0"), GlowTrimItem.example(gc0), gc0, Items.DIAMOND_SWORD));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_1"), GlowTrimItem.example(gc1), gc1, Items.DIAMOND_CHESTPLATE));
+        glowSmithingDisplays.add(new GlowSmithingDisplay(CustomGlint.res("jei_glow_smithing_2"), GlowTrimItem.example(gc2), gc2, Items.ELYTRA));
         registration.addRecipes(RecipeTypes.SMITHING, glowSmithingDisplays);
 
         registration.addIngredientInfo(new ItemStack(ModItems.TRIM_POWDER.get()), VanillaTypes.ITEM_STACK,
-            Component.literal("Recycled from unwanted trims: smelt a Glint or Glow Trim to get it. Craft 4 with 2 Glowstone Dust for a fresh random Glint Trim."));
+            Component.translatable("jei.customglint.info.trim_powder"));
         registration.addRecipes(RecipeTypes.CRAFTING,
             List.of(new TrimPowderDisplay(CustomGlint.res("jei_trim_powder"))));
+
+        registration.addIngredientInfo(ModItems.GLINT_GUIDE.get().getDefaultInstance(), VanillaTypes.ITEM_STACK,
+            Component.translatable("jei.customglint.info.glint_guide"));
     }
 }

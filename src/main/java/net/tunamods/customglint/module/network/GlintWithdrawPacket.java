@@ -7,10 +7,6 @@ import net.tunamods.customglint.module.menu.GlintTableMenu;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: shift-left-click on a trim in the Glint Table's printed (painted) library. The server pulls that trim
- * out of the library and into the player's inventory. Carries the library index of the clicked trim.
- */
 public class GlintWithdrawPacket {
 
     public final int index;

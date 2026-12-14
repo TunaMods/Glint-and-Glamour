@@ -14,20 +14,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Standalone-only Immersive Armors compat. IA cancels the vanilla {@code HumanoidArmorLayer} draw for its
- * {@code ExtendedArmorItem}s and renders each slot as a list of {@code Piece}s. The two piece types that
- * draw the actual armor geometry, {@code LayerPiece} (the layered body/leggings shells) and
- * {@code ModelPiece} (deco models), share one erased {@code render} descriptor, so a single mixin hits
- * both. At {@code render} RETURN the piece's model still holds the pose it was just drawn under, so we
- * re-render it with our glint render types and (when glowing) trace its silhouette into the glow mask.
- *
- * Hooking {@code render} rather than the shared {@code renderParts} gives us the wearer entity (needed to
- * key the glow ring) and fires exactly once per piece, avoiding the dyeable colored+white double draw that
- * happens inside {@code renderParts}.
- *
- * {@code remap = false}: the target is IA-owned and its {@code render} signature references only vanilla
- * types, stable in dev + production. Reflection into the piece's model/texture lives in the glue class so
- * there is no compile or runtime dep on Immersive Armors.
+ * IA cancels the vanilla armor draw for its ExtendedArmorItems and draws each slot as Pieces. LayerPiece and
+ * ModelPiece share one erased render descriptor, so one mixin hits both; at RETURN the model still holds the pose it
+ * drew under. render rather than the shared renderParts: it has the wearer for the ring and fires once per piece,
+ * where renderParts runs twice for a dyeable piece.
  */
 @Pseudo
 @Mixin(targets = {

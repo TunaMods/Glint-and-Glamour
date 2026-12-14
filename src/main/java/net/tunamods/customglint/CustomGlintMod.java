@@ -20,6 +20,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDropsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.entity.player.EntityItemPickupEvent;
@@ -45,16 +46,20 @@ import net.tunamods.customglint.module.client.PhotonGlintNotice;
 import net.tunamods.customglint.module.command.GlintCommand;
 import net.tunamods.customglint.module.compat.artifacts.ArtifactsCompat;
 import net.tunamods.customglint.module.compat.epicknights.EpicKnightsCompat;
-import net.tunamods.customglint.module.compat.firstperson.FirstPersonCompat;
 import net.tunamods.customglint.module.compat.geckolib.GeckoLibArmorCompat;
 import net.tunamods.customglint.module.compat.iceandfire.IceAndFireCompat;
 import net.tunamods.customglint.module.compat.immersivearmors.ImmersiveArmorsCompat;
 import net.tunamods.customglint.module.compat.mekanism.MekanismArmorCompat;
+import net.tunamods.customglint.module.blueprint.FoundTreasures;
+import net.tunamods.customglint.module.guide.GlintGuide;
+import net.tunamods.customglint.module.guide.client.GlintGuideClient;
 import net.tunamods.customglint.module.item.GlintBagItem;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 import net.tunamods.customglint.module.item.ModCreativeTabs;
+import net.tunamods.customglint.module.item.ModItemGlints;
 import net.tunamods.customglint.module.item.ModItems;
 import net.tunamods.customglint.module.loot.ModLootModifiers;
+import net.tunamods.customglint.module.menu.GlintTableMenu;
 import net.tunamods.customglint.module.menu.ModMenuTypes;
 import net.tunamods.customglint.module.network.GlintDesignSyncPacket;
 import net.tunamods.customglint.module.network.ModNetworking;
@@ -65,13 +70,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Full standalone mod entry. Registry content (items, creative tab, recipes, loot modifiers, blocks, block
- * entities, menus) lives in the {@code Mod*} holder classes under the matching module packages; see
- * {@link ModItems}, {@link ModCreativeTabs}, {@link ModRecipes}, {@link ModLootModifiers}, etc. This class
- * only wires their {@code register(bus)} hooks and owns the data-pack design reload/sync and the glint rule
- * events (load on server start, sync on join, drop rules).
- */
 @Mod(CustomGlintMod.MOD_ID)
 public class CustomGlintMod {
     public static final String MOD_ID = "customglint";
@@ -92,27 +90,21 @@ public class CustomGlintMod {
         ModBlockEntities.register(modEventBus);
         ModMenuTypes.register(modEventBus);
 
-        // Client-only: bind the Glint Table menu to its screen. Class-loaded on the client only.
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                 () -> () -> GlintTableClientInit.register(modEventBus));
 
-        // Client-only: warn Photon users that their pack is collapsing multi-layer glints to one. The nested
-        // supplier is load-bearing. Its body is a second invokedynamic, so PhotonGlintNotice only links on the
+        // The nested supplier is needed. Its body is a second invokedynamic, so PhotonGlintNotice only links on the
         // client, however the name is spelled.
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> PhotonGlintNotice.register());
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintGuideClient.register());
 
         ModNetworking.register();
         IceAndFireCompat.register();
-        FirstPersonCompat.register();
         EpicKnightsCompat.register();
         GeckoLibArmorCompat.register();
         ImmersiveArmorsCompat.register();
         MekanismArmorCompat.register();
         ArtifactsCompat.register();
-
-        // Entity-glint sync (EntityGlintEvents, ApiNetworking, EntityGlintClientInit) is now
-        // registered by CustomGlintApiMod: the api jar ships with the full jar via jarJar, so
-        // those registrations always happen exactly once regardless of which jar a player has.
 
         MinecraftForge.EVENT_BUS.register(this);
         MinecraftForge.EVENT_BUS.addListener(this::registerCommands);
@@ -122,29 +114,26 @@ public class CustomGlintMod {
         MinecraftForge.EVENT_BUS.addListener(this::onItemPickup);
         MinecraftForge.EVENT_BUS.addListener(this::onServerStarting);
         MinecraftForge.EVENT_BUS.addListener(this::onLivingDrops);
+        MinecraftForge.EVENT_BUS.addListener(this::onPlayerTick);
     }
 
-    /** Load the glint rules file ({@code /glint rule}) before anyone joins or any loot rolls. */
     private void onServerStarting(ServerStartingEvent event) {
         int n = GlintRules.load();
         if (n > 0) LOGGER.info("Loaded {} glint rule(s) from {}", n, GlintRules.file());
     }
 
-    /** DROP rules ({@code /glint rule drop}): glint the matching items a mob type drops. Runs after the mob's
-     *  loot table, so a LOOT rule on that table has already had its turn and is not overwritten. */
     private void onLivingDrops(LivingDropsEvent event) {
         GlintRules.applyDrops(event.getEntity().getType(), event.getDrops());
     }
 
-    /** Route Glint loot items straight into a Glint Bag the player is carrying, so a looting run doesn't fill
-     *  the main inventory. Anything the bags can't hold (full, or a bag is absent) falls through to vanilla
-     *  pickup. */
     private void onItemPickup(EntityItemPickupEvent event) {
         Player player = event.getEntity();
         if (player.level().isClientSide) return;
         ItemEntity itemEntity = event.getItem();
         ItemStack picked = itemEntity.getItem();
-        if (picked.isEmpty() || !GlintBagItem.canStore(picked)) return;
+        // The mod's own loot only. Table materials (dyes, redstone, glass and the rest) go into a bag by
+        // hand: a bag that took those off the ground left its owner unable to pick up building blocks.
+        if (picked.isEmpty() || !GlintBagItem.isGlintLoot(picked)) return;
 
         int before = picked.getCount();
         ItemStack remaining = picked;
@@ -160,46 +149,35 @@ public class CustomGlintMod {
         }
 
         int inserted = before - remaining.getCount();
-        if (inserted <= 0) return; // no bag, or no room: let vanilla handle it
+        if (inserted <= 0) return;
 
-        player.take(itemEntity, inserted); // pickup animation + sound for the portion the bag took
+        player.take(itemEntity, inserted);
         if (remaining.isEmpty()) {
             itemEntity.discard();
             event.setCanceled(true);
         } else {
-            itemEntity.setItem(remaining); // vanilla picks up whatever the bags couldn't hold
+            // Vanilla picks up whatever the bags couldn't hold. It read this same stack instance before firing
+            // the event and adds it to the inventory afterwards, so the instance itself has to shrink: handing
+            // the entity a new stack left vanilla adding the full original count on top of what the bags took.
+            picked.setCount(remaining.getCount());
         }
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
-        // Custom advancement triggers register straight into the vanilla registry (no DeferredRegister on
-        // 1.20.1). enqueueWork keeps it on the main thread, off the parallel mod-loading threads.
         event.enqueueWork(() -> {
             ModTriggers.register();
-            // Rename the pre-1.7.0 config/customglint/ folder to config/glint-and-glamour/ before anything
-            // reads it (blueprint scans, gui.properties). No-op after the first migrated launch.
             ModConfigPaths.migrateLegacy();
+            ModItemGlints.register();
         });
     }
 
-    /** Award the color/layer trim advancements when a crafting-table recipe (dye / merge / layer) yields a
-     *  qualifying Glint Trim. The Glint Table print fires the same triggers from {@code GlintTableMenu#print}. */
     private void onItemCrafted(PlayerEvent.ItemCraftedEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer sp)) return;
-        // A crafted Glint Bag gets the same Golden glow trim its creative/JEI icon shows.
         if (event.getCrafting().getItem() instanceof GlintBagItem) {
             GlintBagItem.applyGoldenGlint(event.getCrafting());
             return;
         }
-        if (!(event.getCrafting().getItem() instanceof GlintTrimItem)) return;
-        if (GlintTrimItem.getColors(event.getCrafting()).length >= 8) {
-            ModTriggers.EIGHT_COLOR_TRIM.trigger(sp);
-        }
-        CustomGlint.Data data = CustomGlint.read(event.getCrafting());
-        int layers = data != null ? data.layers().length : 0;
-        if (layers >= 2) ModTriggers.LAYERED_TRIM.trigger(sp);
-        if (layers >= 8) ModTriggers.EIGHT_LAYER_TRIM.trigger(sp);
-        if (EightByEightTrimTrigger.matches(data)) ModTriggers.EIGHT_BY_EIGHT_TRIM.trigger(sp);
+        if (event.getCrafting().getItem() instanceof GlintTrimItem) ModTriggers.triggerTrimMilestones(sp, event.getCrafting());
     }
 
     private void onAddReloadListeners(AddReloadListenerEvent event) {
@@ -233,10 +211,16 @@ public class CustomGlintMod {
 
     private void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (!dataPackDesigns.isEmpty()) {
-            ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+        // Sent even when empty: the client keeps the last server's data-pack designs until it is told otherwise.
+        ModNetworking.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new GlintDesignSyncPacket(new ArrayList<>(dataPackDesigns)));
-        }
-        GlintRules.syncTo(player); // item rules render client-side, so every client needs the current set
+        GlintRules.syncTo(player);
+        GlintGuide.giveOnFirstJoin(player);
+        FoundTreasures.syncTo(player);
+        GlintTableMenu.syncStoredTo(player);
+    }
+
+    private void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && event.player instanceof ServerPlayer player) FoundTreasures.scan(player);
     }
 }

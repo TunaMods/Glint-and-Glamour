@@ -13,10 +13,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Per-player Glint Table storage. On NeoForge 1.21.1 this lived in three {@code AttachmentType}s
- * (stored_designs / printed_trims / glint_table_contents); Forge 1.20.1 has no attachment API, so the same
- * three collections ride the player's {@code persistentData} under one {@code customglint_table} compound.
- * persistentData survives death and is saved with the player, matching the attachments' {@code copyOnDeath}.
+ * Lives in the player's persistentData under customglint_table, inside Player.PERSISTED_NBT_TAG: the one part Forge
+ * copies to the new player entity on respawn and on the way back from the End. Anything at the top level of
+ * persistentData is gone the first time they die.
  */
 public final class GlintTablePlayerData {
     private GlintTablePlayerData() {}
@@ -28,11 +27,17 @@ public final class GlintTablePlayerData {
 
     private static CompoundTag root(Player player) {
         CompoundTag pd = player.getPersistentData();
-        if (!pd.contains(ROOT)) pd.put(ROOT, new CompoundTag());
-        return pd.getCompound(ROOT);
+        CompoundTag persisted = pd.getCompound(Player.PERSISTED_NBT_TAG);
+        if (!pd.contains(Player.PERSISTED_NBT_TAG, Tag.TAG_COMPOUND)) pd.put(Player.PERSISTED_NBT_TAG, persisted);
+        if (!persisted.contains(ROOT, Tag.TAG_COMPOUND)) {
+            // Before 1.8.0 the compound sat at the top level, where a respawn dropped it. Move one that is
+            // still there.
+            CompoundTag legacy = pd.contains(ROOT, Tag.TAG_COMPOUND) ? pd.getCompound(ROOT) : new CompoundTag();
+            pd.remove(ROOT);
+            persisted.put(ROOT, legacy);
+        }
+        return persisted.getCompound(ROOT);
     }
-
-    // Stored design names
 
     public static List<String> storedDesigns(Player player) {
         List<String> out = new ArrayList<>();
@@ -46,8 +51,6 @@ public final class GlintTablePlayerData {
         for (String d : designs) list.add(StringTag.valueOf(d));
         root(player).put(STORED, list);
     }
-
-    // Printed (painted) trim library
 
     public static List<ItemStack> printedTrims(Player player) {
         List<ItemStack> out = new ArrayList<>();
@@ -65,9 +68,6 @@ public final class GlintTablePlayerData {
         root(player).put(PRINTED, list);
     }
 
-    // Table slot contents
-
-    /** Fills {@code container} with the player's saved table contents (slot-indexed). */
     public static void loadContents(Player player, SimpleContainer container) {
         ListTag list = root(player).getList(CONTENTS, Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -77,7 +77,6 @@ public final class GlintTablePlayerData {
         }
     }
 
-    /** Persists {@code container} back into the player's table contents. */
     public static void saveContents(Player player, Container container) {
         ListTag list = new ListTag();
         for (int i = 0; i < container.getContainerSize(); i++) {

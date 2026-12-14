@@ -7,9 +7,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/** Trim (pattern + ≥1 color) + N glass → set every color's alpha to N/8 (8 glass = opaque). */
+/** N glass makes every colour of a coloured trim N opacity steps dimmer, as N glass buys at the Glint Table. */
 public class GlintTrimAlphaRecipe extends AbstractTrimModifierRecipe {
     public static final SimpleCraftingRecipeSerializer<GlintTrimAlphaRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintTrimAlphaRecipe::new);
@@ -24,7 +25,7 @@ public class GlintTrimAlphaRecipe extends AbstractTrimModifierRecipe {
 
     @Override protected void apply(ItemStack result, int count) {
         int[] colors = GlintTrimItem.getColors(result);
-        int alpha = Math.round(count * 255f / 8f); // 8 glass = opaque (A=255)
+        int alpha = CustomGlint.opacityAlpha(count);
         int[] out = new int[colors.length];
         for (int i = 0; i < colors.length; i++) out[i] = (alpha << 24) | (colors[i] & 0xFFFFFF);
         GlintTrimItem.setColors(result, out);

@@ -7,12 +7,6 @@ import net.tunamods.customglint.module.menu.GlintTableMenu;
 
 import java.util.function.Supplier;
 
-/**
- * C→S: an operator asked to delete one of the server's shared blueprint trims from the Glint Table's Import
- * list. The server verifies op permission, removes the matching {@code config/glint-and-glamour/trims/<name>.json},
- * and re-syncs the shared list. Personal client blueprints never use this path: the client deletes those
- * from its own config dir directly.
- */
 public class GlintDeleteServerBlueprintPacket {
 
     public final String name;

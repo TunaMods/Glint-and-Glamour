@@ -10,11 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.GsonHelper;
 import net.tunamods.customglint.common.CustomGlint;
 
-/**
- * Fires with how many BASE designs the player has collected in their Glint Table library. Each collection
- * advancement sets either a {@code count} threshold (collect 5 / 10 / 20 / 50) or {@code all} (collect every
- * base design, whose total is resolved server-side so it can't drift out of sync with a hardcoded number).
- */
+/** count is a threshold; all is every base design, counted on the server so it can't drift from a hardcoded number. */
 public class DesignsCollectedTrigger extends SimpleCriterionTrigger<DesignsCollectedTrigger.TriggerInstance> {
 
     static final ResourceLocation ID = CustomGlint.res("designs_collected");

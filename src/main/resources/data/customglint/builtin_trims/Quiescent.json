@@ -1,0 +1,62 @@
+{
+  "name": "Quiescent",
+  "glowing": true,
+  "displayName": "Quiescent",
+  "nameColor": "0x01FFEE",
+  "layers": [
+    {
+      "design": "minecraft:textures/misc/enchanted_glint_item.png",
+      "colors": [
+        "0xFFB8E8FF",
+        "0xFF0164C8"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFA8E0FF",
+        "0xFF4080FF"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0xFFC8F0FF",
+        "0xFF6CB8FF"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 2.25,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/stars.png",
+      "colors": [
+        "0xFF01FFEE"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x64A8E0FF"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    }
+  ]
+}

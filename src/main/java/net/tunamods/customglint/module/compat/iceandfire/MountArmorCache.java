@@ -2,17 +2,16 @@ package net.tunamods.customglint.module.compat.iceandfire;
 
 import net.minecraft.world.item.ItemStack;
 
-import java.util.concurrent.ConcurrentHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
-/**
- * Client-side cache of IaF mount armor ItemStacks keyed by entity id. IaF stores hippogryph and
- * hippocampus armor in a SimpleContainer that doesn't auto-sync to clients (only the armor tier
- * int syncs via EntityDataAccessor), so without this cache the client has no access to the
- * actual ItemStack's CustomGlint NBT. Populated by GlintMountArmorSyncPacket handler; consumed
- * by LayerHippogryph/HippocampusArmorMixin.
- */
+/** IaF keeps hippogryph and hippocampus armor in a SimpleContainer that doesn't sync (only the armor tier does), so
+ *  the client gets the stack through GlintMountArmorSyncPacket. */
 public final class MountArmorCache {
-    private static final ConcurrentHashMap<Integer, ItemStack> CACHE = new ConcurrentHashMap<>();
+    // Keyed by the int itself: the armor layers look a mount up every frame, and an Integer key boxed each one.
+    // Synchronized because the sync packet fills it off the render thread.
+    private static final Int2ObjectMap<ItemStack> CACHE = Int2ObjectMaps.synchronize(new Int2ObjectOpenHashMap<>());
     private MountArmorCache() {}
 
     public static void put(int entityId, ItemStack stack) {

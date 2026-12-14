@@ -1,5 +1,8 @@
 package net.tunamods.customglint.module.block;
 
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.tunamods.customglint.module.client.GlintTableModelClient;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.MenuProvider;
@@ -13,17 +16,31 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
 import net.tunamods.customglint.module.menu.GlintTablePlayerData;
 
-/**
- * Menu provider for the Glint Table. The table's contents (trims, dyes, modifiers) are stored per player via
- * {@link GlintTablePlayerData} (the player's persistentData), so every table a player opens shows the same
- * materials and in-progress build. The block holds no items of its own.
- */
+/** The table holds no items: its contents are per player (GlintTablePlayerData). */
 public class GlintTableBlockEntity extends BlockEntity implements MenuProvider {
 
     private static final Component TITLE = Component.translatable("container.customglint.glint_table");
 
     public GlintTableBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.GLINT_TABLE_BE.get(), pos, state);
+    }
+
+    // The client keeps a list of placed tables so it can re-mesh them when the GUI skin changes. The nested
+    // supplier keeps GlintTableModelClient from linking on a dedicated server.
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && level.isClientSide) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintTableModelClient.track(worldPosition));
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        if (level != null && level.isClientSide) {
+            DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GlintTableModelClient.untrack(worldPosition));
+        }
+        super.setRemoved();
     }
 
     @Override

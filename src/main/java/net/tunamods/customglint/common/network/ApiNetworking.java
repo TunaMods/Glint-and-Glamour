@@ -8,14 +8,8 @@ import net.tunamods.customglint.common.CustomGlintApiMod;
 
 import java.util.Optional;
 
-/**
- * API-owned network channel. Lives in {@code common/} so the channel and its packets ship in the api jar:
- * mods that depend only on {@code customglint_api} (via jarJar) get per-instance entity glint sync without
- * the full standalone jar in the mods folder.
- *
- * <p>Kept separate from the full jar's {@code customglint:main} channel so the two protocols version
- * independently.
- */
+/** In the api jar, so mods bundling only the api get entity glint sync. Separate from the full jar's
+ *  customglint:main so the two protocols version independently. */
 public final class ApiNetworking {
     private ApiNetworking() {}
 
@@ -29,7 +23,6 @@ public final class ApiNetworking {
     );
 
     public static void register() {
-        // 0: GlintEntitySyncPacket  S→C  per-instance entity glint NBT for LivingEntities
         CHANNEL.registerMessage(0, GlintEntitySyncPacket.class,
                 GlintEntitySyncPacket::encode, GlintEntitySyncPacket::decode, GlintEntitySyncPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));

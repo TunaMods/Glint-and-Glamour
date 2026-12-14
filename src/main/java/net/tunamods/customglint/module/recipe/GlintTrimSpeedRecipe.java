@@ -7,9 +7,10 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
+import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.item.GlintTrimItem;
 
-/** Trim + N redstone → the same trim animated faster (speed = redstone count). */
+/** N redstone set the speed N half-steps above 1x, as N redstone buys at the Glint Table. */
 public class GlintTrimSpeedRecipe extends AbstractTrimModifierRecipe {
     public static final SimpleCraftingRecipeSerializer<GlintTrimSpeedRecipe> SERIALIZER =
             new SimpleCraftingRecipeSerializer<>(GlintTrimSpeedRecipe::new);
@@ -21,7 +22,7 @@ public class GlintTrimSpeedRecipe extends AbstractTrimModifierRecipe {
     @Override protected Item modifier() { return Items.REDSTONE; }
 
     @Override protected void apply(ItemStack result, int count) {
-        GlintTrimItem.setSpeed(result, (float) count);
+        GlintTrimItem.setSpeed(result, CustomGlint.stepsAbove(count));
     }
 
     @Override protected void decorateResult(ItemStack result) {

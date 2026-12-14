@@ -10,11 +10,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Server-side sync trigger. IaF stores hippogryph armor in a SimpleContainer that doesn't sync
- * to clients. refreshInventory() is the convergence point called from the entity's
- * containerChanged listener (and inventory load), so it's where we broadcast the current armor
- * stack via our own packet. refreshInventory itself early-returns on client, so we filter by
- * side here too.
+ * IaF keeps hippogryph armor in a SimpleContainer that doesn't sync. refreshInventory runs on every container change
+ * and on load, so the armor is sent from there. It returns early on the client, so this checks the side too.
  */
 @Pseudo
 @Mixin(targets = "com.github.alexthe666.iceandfire.entity.EntityHippogryph", remap = false)
