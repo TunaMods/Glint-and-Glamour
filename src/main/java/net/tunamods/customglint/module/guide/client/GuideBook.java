@@ -328,13 +328,8 @@ public final class GuideBook {
         }
         if (o.has("builtin")) s = builtin(s, o.get("builtin").getAsString());
         if (o.has("trim") && item == ModItems.GLINT_TRIM.get()) trim(s, o.getAsJsonObject("trim"));
-        if (o.has("glint")) CustomGlint.write(s, new CustomGlint.Layer[]{ layer(o.getAsJsonObject("glint")) });
-        if (o.has("layers")) {
-            JsonArray a = o.getAsJsonArray("layers");
-            CustomGlint.Layer[] layers = new CustomGlint.Layer[a.size()];
-            for (int i = 0; i < layers.length; i++) layers[i] = layer(a.get(i).getAsJsonObject());
-            CustomGlint.write(s, layers);
-        }
+        if (o.has("glint")) CustomGlint.write(s, layers(o.get("glint")));
+        if (o.has("layers")) CustomGlint.write(s, layers(o.get("layers")));
         // Looked up in the world's registries, which hold the trim patterns and materials: the guide only opens in a world.
         if (o.has("armorTrim") && Minecraft.getInstance().level != null) {
             JsonObject t = o.getAsJsonObject("armorTrim");
@@ -345,13 +340,7 @@ public final class GuideBook {
                     .getHolder(ResourceLocation.parse(str(t, "material", "minecraft:iron")));
             if (pattern.isPresent() && material.isPresent()) s.set(DataComponents.TRIM, new ArmorTrim(material.get(), pattern.get()));
         }
-        if (o.has("trimGlint")) {
-            JsonElement g = o.get("trimGlint");
-            List<CustomGlint.Layer> layers = new ArrayList<>();
-            if (g.isJsonArray()) for (JsonElement el : g.getAsJsonArray()) layers.add(layer(el.getAsJsonObject()));
-            else layers.add(layer(g.getAsJsonObject()));
-            CustomGlint.writeTrim(s, layers.toArray(new CustomGlint.Layer[0]));
-        }
+        if (o.has("trimGlint")) CustomGlint.writeTrim(s, layers(o.get("trimGlint")));
         if (o.has("glow")) {
             int[] glow = colors(o.get("glow"));
             if (item == ModItems.GLOW_TRIM.get()) for (int c : glow) GlowTrimItem.addColor(s, c);
