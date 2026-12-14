@@ -1,0 +1,18 @@
+{
+  "name": "Verdant",
+  "glowing": false,
+  "displayName": "Verdant",
+  "nameColor": "0x3AC150",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFF3AC150"
+      ],
+      "speed": 0.5,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false
+    }
+  ]
+}

@@ -23,6 +23,10 @@ layout(std140) uniform Globals {
 };
 
 uniform sampler2D Sampler0;   // cached item slot, the silhouette mask
+#ifdef TRIM_MASK
+uniform sampler2D Sampler2;   // the atlas the icon's armor trim sprite is on
+flat in vec4 vTrim;           // the sprite's x, y and width there in texels, then 1 for the trim's own glint
+#endif
 uniform sampler2D Sampler1;   // palette strip (1px tall, one texel per colour)
 
 in vec2 texCoord0;
@@ -92,6 +96,15 @@ void main() {
     float vv = 1.0 - texCoord0.y;
     vec2 origin = vec2(floor(texCoord0.x / s), floor(vv / s)) * s;
     vec2 itemLocal = vec2((texCoord0.x - origin.x) / s, (vv - origin.y) / s);
+#ifdef TRIM_MASK
+    // The trim sprite's texel under this pixel (vanilla's cutout is 0.1): the trim's own glint keeps to the
+    // trim, the piece's stays off it.
+    vec2 trimTexel = vTrim.xy + itemLocal * vTrim.z;
+    bool onTrim = texture(Sampler2, trimTexel / vec2(textureSize(Sampler2, 0))).a >= 0.1;
+    if (onTrim != (vTrim.w > 0.5)) {
+        discard;
+    }
+#endif
 
     if (texture(Sampler0, texCoord0).a < EDGE) {
         discard;

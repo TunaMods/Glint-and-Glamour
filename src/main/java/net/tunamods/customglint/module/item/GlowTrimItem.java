@@ -13,30 +13,20 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
-/**
- * Glow Trim, applies a colored outline glow only (no glint design).
- * Stores its colors in the ModComponents.GLOW_TRIM data component. When applied via smithing, writes
- * {@code glowColors} + {@code glowing=true} to the target item via CustomGlint.setGlowColors.
- * Mirrors GlintTrimItem's color handling (dye to add, merge to combine, capped at MAX_COLORS_PER_LAYER).
- */
+/** A colored outline glow with no glint design, applied at a smithing table. */
 public class GlowTrimItem extends Item {
 
-    /** Storage-library key for the Glow Trim in the Glint Table grid (it has no design pattern of its
-     *  own). Distinct from the "glow" texture design in {@link GlintTrimItem#PATTERNS}. */
+    // The Glow Trim's key in the Glint Table's design library. Not the "glow" design in GlintTrimItem.PATTERNS.
     public static final String STORAGE_KEY = "glow_trim";
 
     public GlowTrimItem(Properties pProperties) {
         super(pProperties);
     }
 
-    // The Glow Trim's color list is a typed data component (ModComponents.GLOW_TRIM), value-equal
-    // (List<Integer>) so identical trims still stack.
-
     public static int[] getColors(ItemStack stack) {
         return TrimColors.toIntArray(stack.getOrDefault(ModComponents.GLOW_TRIM.get(), List.of()));
     }
 
-    /** Replaces the color list (and refreshes the preview glow). */
     public static void setColors(ItemStack stack, int[] colors) {
         stack.set(ModComponents.GLOW_TRIM.get(), TrimColors.toList(colors));
         applyPreview(stack, colors);
@@ -58,7 +48,6 @@ public class GlowTrimItem extends Item {
         return result;
     }
 
-    /** Writes glowColors + glowing=true onto the trim itself so it previews as a glowing item. */
     private static void applyPreview(ItemStack stack, int[] colors) {
         if (colors.length == 0) return;
         CustomGlint.setGlowColors(stack, colors);
@@ -68,10 +57,10 @@ public class GlowTrimItem extends Item {
     public void appendHoverText(ItemStack pStack, Item.TooltipContext pContext, TooltipDisplay pDisplay, Consumer<Component> pTooltipComponents, TooltipFlag pIsAdvanced) {
         int[] colors = getColors(pStack);
         if (colors.length == 0) {
-            pTooltipComponents.accept(Component.literal("No color, craft with a dye to add one"));
+            pTooltipComponents.accept(Component.translatable("item.customglint.trim.no_color"));
             return;
         }
-        pTooltipComponents.accept(Component.literal("Applies a colored outline glow, apply at a smithing table with Glowstone Dust").withStyle(ChatFormatting.YELLOW));
-        pTooltipComponents.accept(GlintTrimItem.colorLine("Colors: ", colors));
+        pTooltipComponents.accept(Component.translatable("item.customglint.glow_trim.desc").withStyle(ChatFormatting.YELLOW));
+        pTooltipComponents.accept(GlintTrimItem.colorLine("", colors));
     }
 }

@@ -1,5 +1,6 @@
 package net.tunamods.customglint.common.client;
 
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.tunamods.customglint.common.CustomGlint;
 import org.jspecify.annotations.Nullable;
 
@@ -52,4 +53,15 @@ public interface CgGlintHolder {
     default boolean customglint$isGuiGlintOverlay() { return false; }
 
     default void customglint$setGuiGlintOverlay(boolean overlay) {}
+
+    // The glint of the item's armor trim, drawn on the trim's texels alone. Null for none.
+    default CustomGlint.@Nullable Data customglint$getTrimGlint() { return null; }
+
+    default void customglint$setTrimGlint(CustomGlint.@Nullable Data trimGlint) {}
+
+    // The sprite the item's trim is drawn from, when it has a trim glint. The trim is a layer of its own in the
+    // item model, a node apart from the piece's, so the piece's node learns of it here.
+    default @Nullable TextureAtlasSprite customglint$getTrimSprite() { return null; }
+
+    default void customglint$setTrimSprite(@Nullable TextureAtlasSprite sprite) {}
 }

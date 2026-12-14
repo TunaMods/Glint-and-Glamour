@@ -9,23 +9,17 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.menu.GlintTableMenu;
 
-/**
- * C→S: the Glint Table's "Print" button. Carries the build parameters that aren't in slots (design,
- * speed, scale, opacity, glow/name flags + name text). The server reads the dye/material slots, validates
- * the cost, consumes everything, and outputs the finished trim.
- */
 public record GlintPrintPacket(String design, float speed, float scale, int opacity,
                                boolean glow, boolean glowAuto, boolean named, String name,
                                boolean simultaneous, int scrollDir, float scrollOffset, boolean interpolate,
-                               int glowHex, int nameHex, int[][] shardDyes, int[] donorColors,
-                               CustomGlint.Layer[] belowLayers, CustomGlint.Layer[] aboveLayers, boolean sourceSimultaneous,
+                               int nameHex, int[][] shardDyes,
+                               CustomGlint.Layer[] belowLayers, CustomGlint.Layer[] aboveLayers,
                                boolean glowBase, int[][] glowShardDyes)
         implements CustomPacketPayload {
 
-    /** Cap on each of the below/above extra-layer arrays (mirrors GlintTableMenu's own decode cap). */
+    // For each of the below and above arrays.
     private static final int MAX_EXTRA_LAYERS = 16;
-
-    /** Shards kept, and colours kept per shard. print() caps the finished trim's colour layers at 8. */
+    // Shards kept, and colors kept per shard.
     private static final int MAX_SHARD_COLORS = 8;
 
     public static final Type<GlintPrintPacket> TYPE = new Type<>(CustomGlint.res("glint_print"));
@@ -44,25 +38,21 @@ public record GlintPrintPacket(String design, float speed, float scale, int opac
                 buf.writeVarInt(pkt.scrollDir);
                 buf.writeFloat(pkt.scrollOffset);
                 buf.writeBoolean(pkt.interpolate);
-                buf.writeInt(pkt.glowHex);
                 buf.writeInt(pkt.nameHex);
                 buf.writeVarInt(pkt.shardDyes.length);
                 for (int[] shard : pkt.shardDyes) buf.writeVarIntArray(shard);
-                buf.writeVarIntArray(pkt.donorColors);
                 NetworkCodecs.writeLayers(buf, pkt.belowLayers);
                 NetworkCodecs.writeLayers(buf, pkt.aboveLayers);
-                buf.writeBoolean(pkt.sourceSimultaneous);
                 buf.writeBoolean(pkt.glowBase);
                 buf.writeVarInt(pkt.glowShardDyes.length);
                 for (int[] shard : pkt.glowShardDyes) buf.writeVarIntArray(shard);
             },
-            buf -> new GlintPrintPacket(buf.readUtf(), buf.readFloat(), buf.readFloat(), buf.readVarInt(),
-                    buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readUtf(32767), buf.readBoolean(),
+            buf -> new GlintPrintPacket(buf.readUtf(NetworkCodecs.MAX_ID_LENGTH), buf.readFloat(), buf.readFloat(), buf.readVarInt(),
+                    buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readUtf(GlintApplyPacket.MAX_NAME_LENGTH), buf.readBoolean(),
                     buf.readVarInt(), buf.readFloat(), buf.readBoolean(),
-                    buf.readInt(), buf.readInt(),
-                    readShardDyes(buf), NetworkCodecs.readCappedVarIntArray(buf, MAX_SHARD_COLORS),
+                    buf.readInt(), readShardDyes(buf),
                     NetworkCodecs.readLayers(buf, MAX_EXTRA_LAYERS),
-                    NetworkCodecs.readLayers(buf, MAX_EXTRA_LAYERS), buf.readBoolean(),
+                    NetworkCodecs.readLayers(buf, MAX_EXTRA_LAYERS),
                     buf.readBoolean(), readShardDyes(buf))
     );
 
@@ -90,7 +80,7 @@ public record GlintPrintPacket(String design, float speed, float scale, int opac
             if (pkt.glowBase) {
                 m.printGlow(pkt.shardDyes, pkt.speed, pkt.interpolate, pkt.named, pkt.name, pkt.nameHex);
             } else {
-                m.print(pkt.design, pkt.speed, pkt.scale, pkt.opacity, pkt.glow, pkt.glowAuto, pkt.named, pkt.name, pkt.simultaneous, pkt.scrollDir, pkt.scrollOffset, pkt.interpolate, pkt.glowHex, pkt.nameHex, pkt.shardDyes, pkt.donorColors, pkt.belowLayers, pkt.aboveLayers, pkt.sourceSimultaneous, pkt.glowShardDyes);
+                m.print(pkt.design, pkt.speed, pkt.scale, pkt.opacity, pkt.glow, pkt.glowAuto, pkt.named, pkt.name, pkt.simultaneous, pkt.scrollDir, pkt.scrollOffset, pkt.interpolate, pkt.nameHex, pkt.shardDyes, pkt.belowLayers, pkt.aboveLayers, pkt.glowShardDyes);
             }
         });
     }

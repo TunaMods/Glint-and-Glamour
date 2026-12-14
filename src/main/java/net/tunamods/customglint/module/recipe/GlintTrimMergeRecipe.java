@@ -27,6 +27,8 @@ public class GlintTrimMergeRecipe extends CustomRecipe {
             if (!(s.getItem() instanceof GlintTrimItem)) return false;
             if (GlintTrimItem.getPattern(s) == null) return false;
             if (GlintTrimItem.getColors(s).length == 0) return false;
+            // Merging pools the config's colors, which a multi-layer trim does not draw from.
+            if (GlintTrimItem.isMultiLayer(s)) return false;
             trimCount++;
         }
         return trimCount >= 2;

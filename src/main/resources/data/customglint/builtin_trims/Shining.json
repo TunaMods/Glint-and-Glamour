@@ -1,0 +1,29 @@
+{
+  "name": "Shining",
+  "glowing": false,
+  "displayName": "Shining",
+  "nameColor": "0xFFE9A0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFFFFE9A0",
+        "0xFFFFF8DC"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/sheen.png",
+      "colors": [
+        "0xC8FFFDF0"
+      ],
+      "speed": 0.5,
+      "interpolate": true,
+      "patternScale": 1.5,
+      "simultaneous": true
+    }
+  ]
+}

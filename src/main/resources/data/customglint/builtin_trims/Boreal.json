@@ -1,0 +1,38 @@
+{
+  "name": "Boreal",
+  "glowing": true,
+  "displayName": "Boreal",
+  "nameColor": "0x40FFB0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/aurora.png",
+      "colors": [
+        "0xFF40FFB0",
+        "0xFF40C0FF",
+        "0xFF026464",
+        "0xFF020296"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFFFFFFF",
+        "0xFFFFFFFF",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.2,
+      "interpolate": false,
+      "patternScale": 2,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

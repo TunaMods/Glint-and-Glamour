@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -33,6 +34,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LivingEntityRenderer.class)
 public class LivingEntityRendererMixin {
 
+    private static final String SUBMIT =
+            "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;"
+                    + "Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;"
+                    + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V";
+
     /**
      * Publish this renderer's body model for the span of {@code submit} so the per-layer glint hook
      * ({@code SubmitNodeStorageMixin}) can tell the body's own {@code submitModel} apart from the
@@ -41,11 +47,12 @@ public class LivingEntityRendererMixin {
      * stale model that suppresses a later layer's glint.
      */
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At("HEAD"), require = 0
     )
     private void cg_markBodyModel(LivingEntityRenderState state, PoseStack poseStack,
             SubmitNodeCollector collector, CameraRenderState camera, CallbackInfo ci) {
+        GlintProfiler.enter(GlintProfiler.Stat.ENTITY_RENDER);
         EntityGlintRender.setCurrentBodyModel(((LivingEntityRenderer<?, ?, ?>) (Object) this).getModel());
         // Publish the entity state for the layer span so block-model layers (mooshroom mushrooms, snow-golem
         // pumpkin), which submit via submitBlockModel with no state, can find their owning entity's glow.
@@ -53,17 +60,18 @@ public class LivingEntityRendererMixin {
     }
 
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At("RETURN"), require = 0
     )
     private void cg_clearBodyModel(LivingEntityRenderState state, PoseStack poseStack,
             SubmitNodeCollector collector, CameraRenderState camera, CallbackInfo ci) {
         EntityGlintRender.setCurrentBodyModel(null);
         EntityGlintRender.setCurrentEntity(null);
+        GlintProfiler.exit(GlintProfiler.Stat.ENTITY_RENDER);
     }
 
     @Inject(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        method = SUBMIT,
         at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;popPose()V"),
         require = 0
     )

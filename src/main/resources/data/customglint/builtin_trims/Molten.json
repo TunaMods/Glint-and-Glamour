@@ -1,0 +1,67 @@
+{
+  "name": "Molten",
+  "glowing": true,
+  "displayName": "Molten",
+  "nameColor": "0xFF6A00",
+  "layers": [
+    {
+      "design": "customglint:chromatic",
+      "colors": [
+        "0xFF6A0E00",
+        "0xFFFF4000",
+        "0xFFFFA020",
+        "0xFF010602",
+        "0xFF010602",
+        "0xFF010602",
+        "0xFF010602",
+        "0xFF010602"
+      ],
+      "speed": 0.18,
+      "interpolate": true,
+      "patternScale": 0.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:chromatic",
+      "colors": [
+        "0xFF6A0E00",
+        "0xFFFF4000",
+        "0xFFFFA020"
+      ],
+      "speed": 0.18,
+      "interpolate": true,
+      "patternScale": 0.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/ember.png",
+      "colors": [
+        "0xFFFFE090"
+      ],
+      "speed": 0.9,
+      "interpolate": true,
+      "patternScale": 0.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/smoke.png",
+      "colors": [
+        "0x64FFA020",
+        "0x64FF4000",
+        "0x646A0E00"
+      ],
+      "speed": 0.75,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

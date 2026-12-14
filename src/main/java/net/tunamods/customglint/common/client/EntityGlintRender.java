@@ -2,10 +2,15 @@ package net.tunamods.customglint.common.client;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.logging.LogUtils;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.Model;
@@ -17,12 +22,15 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.context.ContextKey;
 import net.minecraft.world.entity.LivingEntity;
 import net.tunamods.customglint.common.CustomGlint;
+import net.tunamods.customglint.common.GlintProfiler;
+import net.tunamods.customglint.common.GlintProfiler.Stat;
 import net.tunamods.customglint.common.CustomGlintComponents;
 
 import org.joml.Matrix4f;
@@ -31,17 +39,19 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
- * Client-only entity glint draw. Called from {@link
- * net.tunamods.customglint.common.mixin.LivingEntityRendererMixin} at the point just before
+ * Client-only entity glint draw. Called from {@code LivingEntityRendererMixin} at the point just before
  * the renderer's outer popPose, so the pose stack is still in entity-local space (matches the
  * vantage of armor/layer renderers).
  *
@@ -63,9 +73,11 @@ public final class EntityGlintRender {
             this.data = data;
             this.glowing = glowing;
             // Normalize null → empty; callers deref .length every frame.
-            this.glowColors = glowColors == null ? new int[0] : glowColors;
+            this.glowColors = glowColors == null ? NO_COLORS : glowColors;
         }
     }
+
+    private static final int[] NO_COLORS = new int[0];
 
     /** Default resolver: read the synced {@link CustomGlintComponents#ENTITY_GLINT} attachment off the
      *  entity. Overridable by compat that wants a different per-instance source. */
@@ -110,11 +122,12 @@ public final class EntityGlintRender {
      */
     @Nullable
     public static Resolution resolveResolution(LivingEntity entity) {
+        GlintProfiler.count(Stat.ENTITY_RESOLVE);
         Resolution r = instanceResolver.resolve(entity);
         if (r != null) return r;
         CustomGlint.Data data = CustomGlint.getEntityGlint(entity.getType());
         if (data == null) return null;
-        return new Resolution(data, false, new int[0]);
+        return new Resolution(data, false, NO_COLORS);
     }
 
     /**
@@ -146,57 +159,68 @@ public final class EntityGlintRender {
     public static void submitEntityGlint(OrderedSubmitNodeCollector collector, EntityModel model, Object state,
                                          PoseStack pose, int light, CustomGlint.Data glint, @Nullable Identifier texture,
                                          boolean isLayer, boolean translucentShell) {
+        long started = GlintProfiler.begin();
+        submitGlintLayers(collector, model, state, pose, light, glint, texture, isLayer, translucentShell);
+        GlintProfiler.end(Stat.ENTITY_GLINT, started);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void submitGlintLayers(OrderedSubmitNodeCollector collector, EntityModel model, Object state,
+                                          PoseStack pose, int light, CustomGlint.Data glint, @Nullable Identifier texture,
+                                          boolean isLayer, boolean translucentShell) {
         CustomGlint.Layer[] gl = glint.layers();
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-            int[] colors = layerColors(gl[layerIdx]);
             // Under an active shader pack NOTHING draws in-phase correctly: Iris replaces our program, so
             // chromatic goes flat white and normal glint goes SOLID (opaque gbuffer program). Queue BOTH for
             // the post-Iris overlay drain instead. See queueGlintOverlayModel / drainChromaticOverlays.
             // A TRANSLUCENT shell (slime outer cube) takes the LOOSE overlay RT: its committed depth is
             // re-sorted every frame under Iris, so the tight per-part occlusion drops the glint out per-face.
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-            if (CustomGlintRenderer.isShaderPackActive()) {
-                if (chroma) {
+            boolean pack = CustomGlintRenderer.isShaderPackActive();
+            for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
+                if (!pack) {
+                    RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, pass)
+                                            : CustomGlintRenderer.forEntityGlint(glint, layerIdx, pass);
+                    if (rt != null) submitGlintNode(collector, model, state, pose, rt, light, passColor(glint, layerIdx, pass));
+                } else if (chroma) {
                     RenderType rt = translucentShell
                             ? CustomGlintRenderer.forEntityGlintOverlayLoose(glint, layerIdx, texture)
                             : CustomGlintRenderer.forEntityGlintOverlay(glint, layerIdx, texture);
                     if (rt != null) queueChromaticModel(model, state, pose.last(), rt, light, false);
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        RenderType rt = translucentShell
-                                ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, i, texture)
-                                : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, i, texture);
-                        if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), false);
-                    }
                 } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
                     RenderType rt = translucentShell
-                            ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, 0, texture)
-                            : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, 0, texture);
-                    if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light, color, false);
+                            ? CustomGlintRenderer.forEntityGlintOverlayNormalLoose(glint, layerIdx, pass, texture)
+                            : CustomGlintRenderer.forEntityGlintOverlayNormal(glint, layerIdx, pass, texture);
+                    if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light,
+                            passColor(glint, layerIdx, pass), false);
                 }
-            } else if (gl[layerIdx].simultaneous() && !chroma) {
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, i)
-                                            : CustomGlintRenderer.forEntityGlint(glint, layerIdx, i);
-                    if (rt != null) submitGlintNode(collector, model, state, pose, rt, light,
-                            CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]));
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                RenderType rt = isLayer ? CustomGlintRenderer.forEntityLayerGlint(glint, layerIdx, 0)
-                                        : CustomGlintRenderer.forEntityGlint(glint, layerIdx, 0);
-                if (rt != null) submitGlintNode(collector, model, state, pose, rt, light, color);
             }
         }
     }
 
+    // Shared and never written, so the placeholder costs no allocation per layer per frame.
+    private static final int[] WHITE_ONLY = {0xFFFFFFFF};
+
     /** A layer's colours, or a single white placeholder when the editor never assigned one, so an
-     *  unchosen layer still draws instead of silently vanishing. Every glint loop starts here. */
-    private static int[] layerColors(CustomGlint.Layer layer) {
+     *  unchosen layer still draws instead of silently vanishing. The colours stay empty everywhere else, so the
+     *  layer isn't "chosen" and can't be printed. Every glint loop starts here. */
+    public static int[] layerColors(CustomGlint.Layer layer) {
         int[] colors = layer.colors();
-        return colors.length == 0 ? new int[]{0xFFFFFFFF} : colors;
+        return colors.length == 0 ? WHITE_ONLY : colors;
+    }
+
+    // The passes a layer draws: one per color when its colors show at once, else one. Chromatic is always one,
+    // its palette carries every color.
+    public static int passCount(CustomGlint.Layer layer) {
+        return layer.simultaneous() && !CustomGlint.isChromatic(layer) ? layerColors(layer).length : 1;
+    }
+
+    // The vertex color of one pass of a layer: that pass's color when its colors show at once, else its animated color.
+    public static int passColor(CustomGlint.Data glint, int layerIdx, int pass) {
+        CustomGlint.Layer layer = glint.layers()[layerIdx];
+        return layer.simultaneous() && !CustomGlint.isChromatic(layer)
+                ? CustomGlintRenderer.packAdjustedColor(glint, layerIdx, layerColors(layer)[pass])
+                : CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -218,43 +242,49 @@ public final class EntityGlintRender {
      */
     public static void submitSpecialPartGlint(SubmitNodeCollector collector,
             ModelPart part, PoseStack pose, int light, CustomGlint.Data glint) {
+        submitSpecialGlint(collector, null, null, part, pose, light, glint);
+    }
+
+    // part for a submitModelPart item, model and state for a submitModel one.
+    @SuppressWarnings("rawtypes")
+    private static void submitSpecialGlint(SubmitNodeCollector collector, @Nullable Model model, @Nullable Object state,
+            @Nullable ModelPart part, PoseStack pose, int light, CustomGlint.Data glint) {
+        // Special submitModel/submitModelPart items (shield, trident) render their glint at the 3D scale
+        // (forGlint isItem=false → 1.0), the largest / most readable design. Higher scale values TILE the
+        // design more densely (smaller), so the old ×4 pre-scale (SPECIAL_MODEL_PATTERN_SCALE) made the
+        // shield's design far too small; it was removed. patternScale (the wand/menu slider) tunes from here.
         CustomGlint.Layer[] gl = glint.layers();
+        // Under a pack, queue for the post-Iris overlay drain (white-dummy cutout = full model shape,
+        // like the glow part path): chromatic (else → flat white) AND normal (else → SOLID); first-person
+        // hand items route to the hand drain.
+        boolean pack = CustomGlintRenderer.isShaderPackActive();
         for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-            int[] colors = layerColors(gl[layerIdx]);
-            // Under a pack, queue for the post-Iris overlay drain (white-dummy cutout = full model shape,
-            // like the glow part path): chromatic (else → flat white) AND normal (else → SOLID); first-person
-            // hand items route to the hand drain.
             boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-            if (CustomGlintRenderer.isShaderPackActive()) {
-                if (chroma) {
-                    RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlay(glint, layerIdx);
-                    if (rt != null) queueChromaticPart(part, pose.last(), rt, light, inFirstPersonHand());
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, i);
-                        if (rt != null) queueGlintOverlayPart(part, pose.last(), rt, light,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), inFirstPersonHand());
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, 0);
-                    if (rt != null) queueGlintOverlayPart(part, pose.last(), rt, light, color, inFirstPersonHand());
-                }
-            } else if (gl[layerIdx].simultaneous() && !chroma) {
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, false, i);
-                    if (rt != null) collector.submitModelPart(part, pose, rt, light, OverlayTexture.NO_OVERLAY,
-                            null, false, false, CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), null, 0);
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
+            for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
                 // Chromatic takes the standardized special-item scale (matches the shader overlay on/off a
                 // pack); normal glint keeps the 3D scale (isItem=false → big, readable design).
-                RenderType rt = chroma ? CustomGlintRenderer.forChromaticSpecialGlint(glint, layerIdx)
-                                       : CustomGlintRenderer.forGlint(glint, layerIdx, false, 0);
-                if (rt != null) collector.submitModelPart(part, pose, rt, light, OverlayTexture.NO_OVERLAY,
-                        null, false, false, color, null, 0);
+                RenderType rt = pack
+                        ? chroma ? CustomGlintRenderer.forSpecialItemGlintOverlay(glint, layerIdx)
+                                 : CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, pass)
+                        : chroma ? CustomGlintRenderer.forChromaticSpecialGlint(glint, layerIdx)
+                                 : CustomGlintRenderer.forGlint(glint, layerIdx, false, pass);
+                specialGlintPass(collector, model, state, part, pose, light, rt,
+                        pack && chroma ? 0xFFFFFFFF : passColor(glint, layerIdx, pass), pack);
             }
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void specialGlintPass(SubmitNodeCollector collector, @Nullable Model model, @Nullable Object state,
+            @Nullable ModelPart part, PoseStack pose, int light, @Nullable RenderType rt, int color, boolean pack) {
+        if (rt == null) return;
+        if (pack) {
+            if (part != null) queueGlintOverlayPart(part, pose.last(), rt, light, color, inFirstPersonHand);
+            else queueGlintOverlayModel(model, state, pose.last(), rt, light, color, inFirstPersonHand);
+        } else if (part != null) {
+            collector.submitModelPart(part, pose, rt, light, OverlayTexture.NO_OVERLAY, null, false, false, color, null, 0);
+        } else {
+            collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY, color, null, 0, null);
         }
     }
 
@@ -267,45 +297,7 @@ public final class EntityGlintRender {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static void submitSpecialModelGlint(SubmitNodeCollector collector,
             Model model, Object state, PoseStack pose, int light, CustomGlint.Data glint) {
-        // Special submitModel/submitModelPart items (shield, trident) render their glint at the 3D scale
-        // (forGlint isItem=false → 1.0), the largest / most readable design. Higher scale values TILE the
-        // design more densely (smaller), so the old ×4 pre-scale (SPECIAL_MODEL_PATTERN_SCALE) made the
-        // shield's design far too small; it was removed. patternScale (the wand/menu slider) tunes from here.
-        CustomGlint.Layer[] gl = glint.layers();
-        for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-            int[] colors = layerColors(gl[layerIdx]);
-            boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-            if (CustomGlintRenderer.isShaderPackActive()) {
-                if (chroma) {
-                    RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlay(glint, layerIdx);
-                    if (rt != null) queueChromaticModel(model, state, pose.last(), rt, light, inFirstPersonHand());
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++) {
-                        RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, i);
-                        if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light,
-                                CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), inFirstPersonHand());
-                    }
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                    RenderType rt = CustomGlintRenderer.forSpecialItemGlintOverlayNormal(glint, layerIdx, 0);
-                    if (rt != null) queueGlintOverlayModel(model, state, pose.last(), rt, light, color, inFirstPersonHand());
-                }
-            } else if (gl[layerIdx].simultaneous() && !chroma) {
-                for (int i = 0; i < colors.length; i++) {
-                    RenderType rt = CustomGlintRenderer.forGlint(glint, layerIdx, false, i);
-                    if (rt != null) collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY,
-                            CustomGlintRenderer.packAdjustedColor(glint, layerIdx, colors[i]), null, 0, null);
-                }
-            } else {
-                int color = CustomGlintRenderer.computeAnimatedColor(glint, layerIdx);
-                // Chromatic takes the standardized special-item scale (matches the shader overlay on/off a
-                // pack); normal glint keeps the 3D scale (isItem=false → big, readable design).
-                RenderType rt = chroma ? CustomGlintRenderer.forChromaticSpecialGlint(glint, layerIdx)
-                                       : CustomGlintRenderer.forGlint(glint, layerIdx, false, 0);
-                if (rt != null) collector.submitModel(model, state, pose, rt, light, OverlayTexture.NO_OVERLAY,
-                        color, null, 0, null);
-            }
-        }
+        submitSpecialGlint(collector, model, state, null, pose, light, glint);
     }
 
     /** Animated glow-outline colour for an entity: glowColors first, then glint layer 0, else white. */
@@ -346,14 +338,14 @@ public final class EntityGlintRender {
 
     /** Full-opaque texture for special/3D item silhouettes: alpha never discards, so the whole model
      *  shape outlines (the 1.21.1 BEWLR "white.png full 3D fill" approach). */
-    private static final Identifier WHITE = Identifier.fromNamespaceAndPath("neoforge", "textures/white.png");
+    private static final Identifier WHITE = CustomGlintRenderer.WHITE_SILHOUETTE;
 
-    // Outline GROUPING (see drainBodyOutlines): each logical object gets its own isolated mask + composite
-    // so SEPARATE objects never merge into one ring. A single shared mask would union overlapping
-    // silhouettes (two nearby swords → one blob; two overlapping players → one ring). Group keys:
+    // Outline GROUPING (see drainBodyOutlines): separate objects keep separate rings through the per-object
+    // id the mask carries, so groups only split where the ring result must differ: all entity bodies + worn
+    // armor share one, all items share one, and an ownGroup job (elytra / cape) rings alone. Ids:
     //   - entity body + that entity's worn armor → the entity RENDER STATE identity (so one creature reads
     //     as a single outline, but two players/mobs stay separate).
-    //   - each held/dropped/special item → its own group (per-item submit token / ItemSubmit identity).
+    //   - each held/dropped/special item → its own id (per-item submit token / ItemSubmit identity).
 
     /**
      * One queued model-based glow outline: a posed {@link Model} (worn armor,
@@ -419,8 +411,8 @@ public final class EntityGlintRender {
     public static void endFirstPersonHand() { inFirstPersonHand = false; }
     public static boolean inFirstPersonHand() { return inFirstPersonHand; }
 
-    /** One outline group's accumulated jobs, drained into an isolated mask + composite so its ring never
-     *  merges with another group's. See the grouping comment in {@link #drainBodyOutlines()}. */
+    /** One outline group's accumulated jobs, drained into an isolated mask + composite so its rings never
+     *  interact with another group's. See the grouping comment in {@link #drainBodyOutlines()}. */
     private static final class Group {
         final List<ModelOutlineJob> models = new ArrayList<>();
         final List<PartOutlineJob> parts = new ArrayList<>();
@@ -438,12 +430,8 @@ public final class EntityGlintRender {
     public static void queueArmorOutline(Model model, Object state,
             PoseStack.Pose pose, Identifier texture, int light, @Nullable CustomGlint.Data glint,
             boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp, boolean ownRing) {
-        if (!pose.pose().isFinite()) return;
-        if (model == null || state == null || texture == null || pose == null) return;
-        if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
-        if (!GlintClientConfig.entityOutlines() || beyondOutlineDistance(pose)) return;
-        int[] gc = glowColors == null ? new int[0] : glowColors;
-        if (!glowing && gc.length == 0) return;
+        if (model == null || state == null || texture == null) return;
+        if (!queuesOutline(pose, GlintClientConfig.entityOutlines(), glowing, glowColors)) return;
         // Normal armor's group key is the entity render state, so this piece merges with that SAME entity's
         // body outline (and its other armor pieces) into one ring but stays separate from other entities;
         // the body outline (LivingEntityRendererMixin) and the armor layer receive the same render-state
@@ -451,9 +439,19 @@ public final class EntityGlintRender {
         // overlaps the body: in the shared mask the body's nearer silhouette eats the wings and the composite
         // drops the seam, so the wing ring keeps merging into / vanishing behind the body. Give it its OWN
         // isolated group (own mask + composite, computed alone) so it always rings on its own. Still CAT_ARMOR.
-        Object group = ownRing ? new Object() : state;
-        MODEL_OUTLINES.add(new ModelOutlineJob(model, state, texture, pose.copy(), light,
-                resolveOutlineColor(glint, gc, glowSpeed, glowInterp), group, true, ownRing));
+        Object group = ownRing ? WING_GROUP : state;
+        MODEL_OUTLINES.add(new ModelOutlineJob(model, state, texture, keep(pose), light,
+                resolveOutlineColor(glint, glowColors, glowSpeed, glowInterp), group, true, ownRing));
+        GlintProfiler.count(Stat.GLOW_JOB);
+    }
+
+    // Whether a glow job at this pose is worth queuing. A pose from Iris's shadow pass is the light's view of the
+    // object, and would ring as a detached duplicate.
+    private static boolean queuesOutline(@Nullable PoseStack.Pose pose, boolean enabled, boolean glowing,
+            @Nullable int[] glowColors) {
+        if (pose == null || !pose.pose().isFinite() || !enabled) return false;
+        if (!glowing && (glowColors == null || glowColors.length == 0)) return false;
+        return !CustomGlintRenderer.isInShadowPass() && !beyondOutlineDistance(pose);
     }
 
     /**
@@ -466,15 +464,12 @@ public final class EntityGlintRender {
     public static void queueSpecialModelOutline(Model model, Object state,
             PoseStack.Pose pose, int light, @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors,
             float glowSpeed, boolean glowInterp) {
-        if (!pose.pose().isFinite()) return;
-        if (model == null || state == null || pose == null) return;
-        if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
-        if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
-        int[] gc = glowColors == null ? new int[0] : glowColors;
-        if (!glowing && gc.length == 0) return;
-        ModelOutlineJob job = new ModelOutlineJob(model, state, WHITE, pose.copy(), light,
-                resolveOutlineColor(glint, gc, glowSpeed, glowInterp), itemGroup(), false, false);
+        if (model == null || state == null) return;
+        if (!queuesOutline(pose, GlintClientConfig.itemOutlines(), glowing, glowColors)) return;
+        ModelOutlineJob job = new ModelOutlineJob(model, state, WHITE, keep(pose), light,
+                resolveOutlineColor(glint, glowColors, glowSpeed, glowInterp), itemGroup(), false, false);
         (inFirstPersonHand ? HELD_FP_MODEL_OUTLINES : MODEL_OUTLINES).add(job);
+        GlintProfiler.count(Stat.GLOW_JOB);
     }
 
     /** {@link ModelPart} variant of {@link #queueSpecialModelOutline}
@@ -482,15 +477,11 @@ public final class EntityGlintRender {
     public static void queueSpecialPartOutline(ModelPart part,
             PoseStack.Pose pose, int light, @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors,
             float glowSpeed, boolean glowInterp) {
-        if (!pose.pose().isFinite()) return;
-        if (part == null || pose == null) return;
-        if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
-        if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
-        int[] gc = glowColors == null ? new int[0] : glowColors;
-        if (!glowing && gc.length == 0) return;
-        PartOutlineJob job = new PartOutlineJob(part, pose.copy(), light, resolveOutlineColor(glint, gc, glowSpeed, glowInterp),
-                itemGroup());
+        if (part == null || !queuesOutline(pose, GlintClientConfig.itemOutlines(), glowing, glowColors)) return;
+        PartOutlineJob job = new PartOutlineJob(part, keep(pose), light,
+                resolveOutlineColor(glint, glowColors, glowSpeed, glowInterp), itemGroup());
         (inFirstPersonHand ? HELD_FP_PART_OUTLINES : PART_OUTLINES).add(job);
+        GlintProfiler.count(Stat.GLOW_JOB);
     }
 
     /** Group key for a special item's sub-model submits: the per-item submit token (so one shield's
@@ -514,19 +505,22 @@ public final class EntityGlintRender {
     public static void queueItemOutline(List<BakedQuad> quads, PoseStack.Pose pose, int light,
             @Nullable CustomGlint.Data glint, boolean glowing, int[] glowColors, float glowSpeed, boolean glowInterp,
             boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
-        if (quads == null || quads.isEmpty() || pose == null) return;
-        if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate ring
-        if (!GlintClientConfig.itemOutlines() || beyondOutlineDistance(pose)) return;
-        int[] gc = glowColors == null ? new int[0] : glowColors;
-        if (!glowing && gc.length == 0) return;
-        ItemOutlineJob job = new ItemOutlineJob(quads, pose.copy(), light, resolveOutlineColor(glint, gc, glowSpeed, glowInterp));
+        if (quads == null || quads.isEmpty()) return;
+        if (!queuesOutline(pose, GlintClientConfig.itemOutlines(), glowing, glowColors)) return;
+        ItemOutlineJob job = new ItemOutlineJob(quads, keep(pose), light,
+                resolveOutlineColor(glint, glowColors, glowSpeed, glowInterp));
         (heldFirstPerson ? HELD_FP_OUTLINES : ITEM_OUTLINES).add(job);
+        GlintProfiler.count(Stat.GLOW_JOB);
     }
 
     /** Shared group key for every glowing entity body + its worn armor, so they all draw into one mask
      *  and one composite (O(1) instead of one composite per entity). */
     private static final Object ENTITY_GROUP = new Object();
+    private static final Object ITEM_GROUP = new Object();
+    // Every elytra and cape: off the mask their wearers' bodies draw into, and one mask and composite for all of
+    // them. A group each cost a clear, a silhouette pass, a row scan and a composite per wearer (12 players with
+    // a glowing elytra: 0.69 ms against 0.07 for the glint alone, suite 132728). Wearers stay apart by id.
+    private static final Object WING_GROUP = new Object();
 
     /** Our own isolated outline targets (never touch vanilla's entity_outline target), all at 1/DOWNSCALE
      *  resolution for ~DOWNSCALE² less fill + composite cost. {@code maskTarget} holds the single combined
@@ -537,12 +531,21 @@ public final class EntityGlintRender {
      *  thin each source's ring with distance. */
     private static TextureTarget maskTarget;
     private static TextureTarget ringTarget;
+    // The glow row scan for the composite pass being drawn, mask-sized (see CustomGlintRenderer.compositeGlowOutline).
+    private static TextureTarget rowTarget;
+    // The mask at a GUI picture's size, see drainGuiFigureOutlines.
+    private static TextureTarget guiMaskTarget;
     /** First-person hand projection matrix (captured by GameRendererMixin at renderItemInHand HEAD).
      *  Combined with the live modelview in the FP drain to scissor the held-item composite to its
      *  silhouette instead of running it full-screen. Null until first captured. */
     private static Matrix4f firstPersonProjection;
-    /** Sets the captured first-person hand projection, see GameRendererMixin. */
     public static void setFirstPersonProjection(Matrix4f m) { firstPersonProjection = m; }
+    // The uploaded level projection, bob and nausea included, captured by GameRendererMixin.
+    @Nullable private static Matrix4f levelProjection;
+    public static void setLevelProjection(Matrix4f m) {
+        if (levelProjection == null) levelProjection = new Matrix4f(m);
+        else levelProjection.set(m);
+    }
 
     /** Frees the GPU textures backing the glow/chromatic composite targets and drops the handles. Called from
      *  {@link CustomGlintRenderer#clearTextures()} on resource reload, without this they survive every reload
@@ -551,11 +554,14 @@ public final class EntityGlintRender {
     public static void releaseTargets() {
         if (maskTarget != null)      { maskTarget.destroyBuffers();      maskTarget = null; }
         if (ringTarget != null)      { ringTarget.destroyBuffers();      ringTarget = null; }
+        if (rowTarget != null)       { rowTarget.destroyBuffers();       rowTarget = null; }
+        GlintDrawBatch.release();
+        if (guiMaskTarget != null)   { guiMaskTarget.destroyBuffers();   guiMaskTarget = null; }
         if (chromaticTarget != null) { chromaticTarget.destroyBuffers(); chromaticTarget = null; }
         if (solidDepthTarget != null){ solidDepthTarget.destroyBuffers();solidDepthTarget = null; }
     }
 
-    // ── Post-Iris chromatic overlay (shader-pack path only) ──────────────────────────────────────
+    // Post-Iris chromatic overlay (shader-pack path only)
     //
     // The procedural chromatic glint can't draw in-phase under an active pack, Iris swaps our procedural
     // program for one of its own and the glint goes flat white (the chromatic analog of the GLINT_COLOR
@@ -607,10 +613,12 @@ public final class EntityGlintRender {
         final int layerIdx;
         final int colorIdx;
         final int color;
+        // The item's armor trim sprite when this glint is the piece's own: it stays off the trim. Null otherwise.
+        @Nullable final TextureAtlasSprite trim;
         ChromaItemJob(List<BakedQuad> quads, PoseStack.Pose pose, int light, CustomGlint.Data glint,
-                      int layerIdx, int colorIdx, int color) {
+                      int layerIdx, int colorIdx, int color, @Nullable TextureAtlasSprite trim) {
             this.quads = quads; this.pose = pose; this.light = light; this.glint = glint; this.layerIdx = layerIdx;
-            this.colorIdx = colorIdx; this.color = color;
+            this.colorIdx = colorIdx; this.color = color; this.trim = trim;
         }
     }
 
@@ -640,6 +648,10 @@ public final class EntityGlintRender {
      *  ({@code GameRendererMixin} renderItemInHand RETURN, under a pack). */
     private static final List<ChromaItemJob> HELD_FP_CHROMA_ITEMS = new ArrayList<>();
     private static TextureTarget chromaticTarget;
+    // The overlay drain's types in first-use order, depth pre-pass and colour. Kept between drains: a set per
+    // drain with a node per job was 6% of what a frame of glinted Artifacts allocated (JFR 225615).
+    private static final Set<RenderType> OVERLAY_TYPES = new ReferenceLinkedOpenHashSet<>();
+    private static final Set<RenderType> OVERLAY_PREPASS_TYPES = new ReferenceLinkedOpenHashSet<>();
 
     /** Queues a chromatic model (worn equipment or entity body) for the post-Iris overlay drain. Called from
      *  the chromatic chokepoints (EquipmentLayerRendererMixin, {@link #submitEntityGlint}) only when a shader
@@ -647,7 +659,6 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueChromaticModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                            boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, 0xFFFFFFFF, heldFirstPerson, null);
     }
 
@@ -656,29 +667,10 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueChromaticModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                            boolean heldFirstPerson, RenderType depthRt) {
-        if (!pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, 0xFFFFFFFF, heldFirstPerson, depthRt);
     }
 
-    /** Queues a chromatic special-item part (trident) for the post-Iris overlay drain. Called from
-     *  {@link #submitSpecialPartGlint} only when a shader pack is active. */
-    public static void queueChromaticPart(ModelPart part, PoseStack.Pose pose, RenderType rt, int light,
-                                          boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
-        queueGlintOverlayPart(part, pose, rt, light, 0xFFFFFFFF, heldFirstPerson);
-    }
-
-    /** Queues a chromatic flat/quad item (held or dropped) for the post-Iris overlay drain. Called from
-     *  {@code ItemRendererMixin} only when a shader pack is active. {@code heldFirstPerson} routes the
-     *  first-person hand item to the hand-projection drain instead of the world drain. */
-    public static void queueChromaticItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
-                                          int layerIdx, int light, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
-        // Chromatic: colorIdx/color are unused at drain (the drain resolves the procedural RT + white).
-        queueGlintOverlayItem(quads, pose, glint, layerIdx, 0, 0xFFFFFFFF, light, heldFirstPerson);
-    }
-
-    // ── Normal-glint overlay queueing (shader-pack path) ────────────────────────────────────────
+    // Normal-glint overlay queueing (shader-pack path)
     //
     // Under a pack a NORMAL glint layer can't draw in-phase (Iris → opaque gbuffer program → SOLID glint),
     // so the submit chokepoints queue it here instead, exactly like chromatic. Same queues + same drain; the
@@ -690,7 +682,6 @@ public final class EntityGlintRender {
      *  animated colour, drawn onto the model's vertices by the overlay shader. */
     public static void queueGlintOverlayModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                               int color, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
         queueGlintOverlayModel(model, state, pose, rt, light, color, heldFirstPerson, null);
     }
 
@@ -700,21 +691,20 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueGlintOverlayModel(Model model, Object state, PoseStack.Pose pose, RenderType rt, int light,
                                               int color, boolean heldFirstPerson, RenderType depthRt) {
-        if (!pose.pose().isFinite()) return;
-        if (model == null || state == null || pose == null || rt == null) return;
+        if (pose == null || !pose.pose().isFinite() || model == null || state == null || rt == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
-        ChromaModelJob job = new ChromaModelJob(model, state, pose.copy(), rt, light, color, depthRt);
+        ChromaModelJob job = new ChromaModelJob(model, state, keep(pose), rt, light, color, depthRt);
         (heldFirstPerson ? HELD_FP_CHROMA_MODELS : CHROMA_MODELS).add(job);
+        GlintProfiler.count(Stat.CHROMA_JOB);
     }
 
-    /** Queues a normal-glint special-item part (trident) for the post-Iris overlay drain. */
     public static void queueGlintOverlayPart(ModelPart part, PoseStack.Pose pose, RenderType rt, int light,
                                              int color, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
-        if (part == null || pose == null || rt == null) return;
+        if (pose == null || !pose.pose().isFinite() || part == null || rt == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
-        ChromaPartJob job = new ChromaPartJob(part, pose.copy(), rt, light, color);
+        ChromaPartJob job = new ChromaPartJob(part, keep(pose), rt, light, color);
         (heldFirstPerson ? HELD_FP_CHROMA_PARTS : CHROMA_PARTS).add(job);
+        GlintProfiler.count(Stat.CHROMA_JOB);
     }
 
     /** Queues a normal-glint flat/quad item (held, dropped, or a block-model entity layer) for the post-Iris
@@ -722,11 +712,18 @@ public final class EntityGlintRender {
      *  per quad and tints it with {@code color}. */
     public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
                                              int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson) {
-        if (!pose.pose().isFinite()) return;
-        if (quads == null || quads.isEmpty() || pose == null || glint == null) return;
+        queueGlintOverlayItem(quads, pose, glint, layerIdx, colorIdx, color, light, heldFirstPerson, null);
+    }
+
+    // trim: the item's armor trim sprite, for the piece's own glint, which then skips the trim's quads and texels.
+    public static void queueGlintOverlayItem(List<BakedQuad> quads, PoseStack.Pose pose, CustomGlint.Data glint,
+                                             int layerIdx, int colorIdx, int color, int light, boolean heldFirstPerson,
+                                             @Nullable TextureAtlasSprite trim) {
+        if (pose == null || !pose.pose().isFinite() || quads == null || quads.isEmpty() || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;   // shadow-pass pose ⇒ detached duplicate overlay
-        ChromaItemJob job = new ChromaItemJob(quads, pose.copy(), light, glint, layerIdx, colorIdx, color);
+        ChromaItemJob job = new ChromaItemJob(quads, keep(pose), light, glint, layerIdx, colorIdx, color, trim);
         (heldFirstPerson ? HELD_FP_CHROMA_ITEMS : CHROMA_ITEMS).add(job);
+        GlintProfiler.count(Stat.CHROMA_JOB);
     }
 
     /**
@@ -739,7 +736,7 @@ public final class EntityGlintRender {
      * queues it owns.
      */
     public static void drainChromaticOverlays(boolean firstPerson) {
-        guarded("drainChromaticOverlays", () -> drainChromaticOverlaysUnguarded(firstPerson));
+        guarded("drainChromaticOverlays", Stat.CHROMA_DRAIN, Stat.GPU_CHROMA_DRAIN, () -> drainChromaticOverlaysUnguarded(firstPerson));
     }
 
     private static void drainChromaticOverlaysUnguarded(boolean firstPerson) {
@@ -751,11 +748,7 @@ public final class EntityGlintRender {
         RenderTarget main = mc.getMainRenderTarget();
         if (main == null) { modelJobs.clear(); partJobs.clear(); itemJobs.clear(); return; }
         int w = Math.max(1, main.width), h = Math.max(1, main.height);
-        if (chromaticTarget == null) {
-            chromaticTarget = new TextureTarget("customglint chromatic overlay", w, h, true);
-        } else if (chromaticTarget.width != w || chromaticTarget.height != h) {
-            chromaticTarget.resize(w, h);
-        }
+        chromaticTarget = sized(chromaticTarget, "customglint chromatic overlay", w, h, true);
         // The overlay shader samples the committed scene depth for its per-fragment occlusion test.
         CustomGlintRenderer.bindSceneDepth(main.getDepthTextureView());
         // Fresh target each frame: colour cleared to 0 so the GLINT-blend composite adds only the slick; depth
@@ -767,10 +760,12 @@ public final class EntityGlintRender {
             RenderSystem.outputColorTextureOverride = chromaticTarget.getColorTextureView();
             RenderSystem.outputDepthTextureOverride = chromaticTarget.getDepthTextureView();
             MultiBufferSource.BufferSource bs = mc.renderBuffers().bufferSource();
-            Set<RenderType> used = new LinkedHashSet<>();
+            Set<RenderType> used = OVERLAY_TYPES;
             // Wing depth pre-pass RTs (folded elytra/cape): flushed BEFORE `used` so the isolated depth holds
             // the nearest wing before any wing colour LEQUAL-tests against it. Colour is a GLINT-blend no-op.
-            Set<RenderType> prepass = new LinkedHashSet<>();
+            Set<RenderType> prepass = OVERLAY_PREPASS_TYPES;
+            used.clear();
+            prepass.clear();
             // One scratch PoseStack reused across every job: each iteration fully overwrites last() before
             // rendering synchronously (the model/part renderers push/pop balanced and don't retain it), so a
             // fresh allocation per job is pure churn in this per-frame drain.
@@ -798,32 +793,72 @@ public final class EntityGlintRender {
             // Reused across jobs: overlay coord is constant; colour + light are set per job below.
             QuadInstance qi = new QuadInstance();
             qi.setOverlayCoords(OverlayTexture.NO_OVERLAY);
+            // The buffer is asked for once per run of quads on one atlas, never per quad: ImmediatelyFast hands
+            // out a pooled builder per getBuffer call for a type it does not batch, so a per-quad ask was a mesh
+            // and a draw per quad (48 glinted items: 10264 draws a frame, suite 225609 world_glint). One buffer
+            // is held at a time, so this also holds on a source whose types share one builder.
+            List<BakedQuad> prepassedQuads = null;
+            PoseStack.Pose prepassedPose = null;
             for (ChromaItemJob job : itemJobs) {
                 boolean chroma = CustomGlint.isChromatic(job.glint.layers()[job.layerIdx]);
                 qi.setLightCoords(job.light);
                 qi.setColor(chroma ? 0xFFFFFFFF : job.color);
-                // Resolve the cutout RT per quad from its OWN sprite atlas (mirrors accumulateItemGlowMask):
-                // a fixed atlas samples the wrong texels and the glint fills the whole quad or vanishes.
+                // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must hide its
+                // own far faces. Iris draws the held item with a squashed hand depth, so the scene-depth test
+                // can't, and the colour pass (wing pipeline, LEQUAL) keeps only the nearest face per pixel.
+                // Once per item: its layers and colours queue one job each, back to back, with the same quads
+                // and pose, and each wrote the same depth again.
+                if (job.quads != prepassedQuads || prepassedPose == null
+                        || !job.pose.pose().equals(prepassedPose.pose())) {
+                    Identifier atlas = null;
+                    VertexConsumer depth = null;
+                    for (BakedQuad quad : job.quads) {
+                        Identifier quadAtlas = quad.materialInfo().sprite().atlasLocation();
+                        if (depth == null || !quadAtlas.equals(atlas)) {
+                            atlas = quadAtlas;
+                            RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
+                            depth = bs.getBuffer(depthRt);
+                            prepass.add(depthRt);
+                        }
+                        depth.putBakedQuad(job.pose, quad, qi);
+                    }
+                    prepassedQuads = job.quads;
+                    prepassedPose = job.pose;
+                }
+                // The cutout RT comes from each quad's OWN sprite atlas (mirrors accumulateItemGlowMask): a
+                // fixed atlas samples the wrong texels and the glint fills the whole quad or vanishes.
+                Identifier atlas = null;
+                TextureAtlasSprite base = null;
+                VertexConsumer color = null;
+                boolean resolved = false;
                 for (BakedQuad quad : job.quads) {
-                    Identifier atlas = quad.materialInfo().sprite().atlasLocation();
-                    // Depth pre-pass of the item's own quads, like the wings: a 3D item (a backpack) must hide its
-                    // own far faces. Iris draws the held item with a squashed hand depth, so the scene-depth test
-                    // can't, and the colour pass (wing pipeline, LEQUAL) keeps only the nearest face per pixel.
-                    RenderType depthRt = CustomGlintRenderer.forWingDepthPrepass(atlas);
-                    bs.getBuffer(depthRt).putBakedQuad(job.pose, quad, qi);
-                    prepass.add(depthRt);
-                    RenderType rt = chroma
-                            ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas)
-                            : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas);
-                    if (rt == null) continue;
-                    bs.getBuffer(rt).putBakedQuad(job.pose, quad, qi);
-                    used.add(rt);
+                    TextureAtlasSprite sprite = quad.materialInfo().sprite();
+                    if (job.trim != null && CustomGlintRenderer.isItemTrimSprite(sprite)) continue;
+                    Identifier quadAtlas = sprite.atlasLocation();
+                    if (!resolved || !quadAtlas.equals(atlas) || job.trim != null && sprite != base) {
+                        atlas = quadAtlas;
+                        base = sprite;
+                        resolved = true;
+                        RenderType rt = chroma
+                                ? CustomGlintRenderer.forItemGlintOverlay(job.glint, job.layerIdx, atlas, base, job.trim)
+                                : CustomGlintRenderer.forItemGlintOverlayNormal(job.glint, job.layerIdx, job.colorIdx, atlas,
+                                        base, job.trim);
+                        color = rt == null ? null : bs.getBuffer(rt);
+                        if (rt != null) used.add(rt);
+                    }
+                    if (color != null) color.putBakedQuad(job.pose, quad, qi);
                 }
             }
             // Depth first (writes the nearest wing or item face into the isolated depth), then colour (wing and
             // item passes LEQUAL-test against it; other part RTs keep ALWAYS and ignore it).
-            for (RenderType rt : prepass) bs.endBatch(rt);
-            for (RenderType rt : used) bs.endBatch(rt);
+            // In one render pass, in this order (GlintDrawBatch).
+            GlintDrawBatch.begin();
+            try {
+                for (RenderType rt : prepass) bs.endBatch(rt);
+                for (RenderType rt : used) bs.endBatch(rt);
+            } finally {
+                GlintDrawBatch.end();
+            }
         } finally {
             RenderSystem.outputColorTextureOverride = null;
             RenderSystem.outputDepthTextureOverride = null;
@@ -862,16 +897,48 @@ public final class EntityGlintRender {
     }
 
     /**
-     * @param allowScissor when true (the level-pass drain), each group's clear + composite is scissored
-     *     to its projected screen bbox so the per-group fullscreen cost scales with the object's screen
-     *     area instead of the whole framebuffer. False for the first-person hand drain, whose item pose
-     *     is in view space (not camera-relative world space), so the world projection wouldn't line up.
+     * @param allowScissor true for the level-pass drain (world projection, distance-thinned rings). False for
+     *     the first-person hand drain, whose item pose is in view space, so it scissors with the hand
+     *     projection and keeps the full ring width.
      */
     public static void drainBodyOutlines(boolean allowScissor) {
-        guarded("drainBodyOutlines", () -> drainBodyOutlinesUnguarded(allowScissor));
+        guarded("drainBodyOutlines", allowScissor ? Stat.GLOW_DRAIN_WORLD : Stat.GLOW_DRAIN_FP,
+                allowScissor ? Stat.GPU_GLOW_DRAIN_WORLD : Stat.GPU_GLOW_DRAIN_FP,
+                () -> drainBodyOutlinesUnguarded(allowScissor, null, null, null));
     }
 
-    private static void drainBodyOutlinesUnguarded(boolean allowScissor) {
+    /**
+     * The drain for a mob drawn into a GUI picture (the inventory's player, a guide page's mob), called by
+     * {@code GuiEntityRendererMixin} once the picture's features have drawn. The level drains have long run by
+     * then and a picture's body, armor and held items queue the same way a world mob's do, so without this they
+     * sat in the queues until the next frame cleared them. The rings go onto the picture's own texture, tested
+     * against its own depth, and the picture's output override is put back for the batch vanilla ends after it.
+     */
+    public static void drainGuiFigureOutlines(Matrix4f projection) {
+        GpuTextureView color = RenderSystem.outputColorTextureOverride;
+        GpuTextureView depth = RenderSystem.outputDepthTextureOverride;
+        if (color == null || depth == null) return;
+        try {
+            guarded("drainGuiFigureOutlines", Stat.GLOW_DRAIN_GUI, Stat.GPU_GLOW_DRAIN_GUI,
+                    () -> drainBodyOutlinesUnguarded(true, color, depth, projection));
+        } finally {
+            RenderSystem.outputColorTextureOverride = color;
+            RenderSystem.outputDepthTextureOverride = depth;
+        }
+    }
+
+    private static TextureTarget sized(@Nullable TextureTarget target, String name, int w, int h, boolean depth) {
+        if (target == null) return new TextureTarget(name, w, h, depth);
+        if (target.width != w || target.height != h) target.resize(w, h);
+        return target;
+    }
+
+    // guiColor and guiDepth: the picture a GUI figure is drawn into, null for the level and hand drains.
+    // guiProjection: the picture's own projection, for its pass rects.
+    private static void drainBodyOutlinesUnguarded(boolean allowScissor, @Nullable GpuTextureView guiColor,
+                                                   @Nullable GpuTextureView guiDepth,
+                                                   @Nullable Matrix4f guiProjection) {
+        boolean gui = guiColor != null && guiDepth != null;
         boolean hasBodyGlow = allowScissor && CustomGlintRenderer.hasBodyGlow();
         // World drain (allowScissor) composites dropped/3rd-person items + worn armor; the hand drain
         // composites the first-person held item(s) only, their hand-local pose can't be projected with
@@ -889,39 +956,40 @@ public final class EntityGlintRender {
         // outline, less GPU fill, the weak-GPU lever). Read fresh each drain so the in-game config screen and
         // on-disk edits apply live (the targets resize on the next frame). DOWNSCALE=1 keeps the silhouette at
         // the SAME res as the scene depth it tests against, so the occlusion epsilon stays tight.
-        final int DOWNSCALE = GlintClientConfig.outlineRenderScale();
-        int w = Math.max(1, main.width / DOWNSCALE), h = Math.max(1, main.height / DOWNSCALE);
-        if (maskTarget == null) {
-            maskTarget = new TextureTarget("customglint glow mask", w, h, true);
-        } else if (maskTarget.width != w || maskTarget.height != h) {
-            maskTarget.resize(w, h);
+        // A picture is small and its ring has to be crisp beside the GUI, so it is never scaled down.
+        final int DOWNSCALE = gui ? 1 : GlintClientConfig.outlineRenderScale();
+        GpuTextureView outColor = gui ? guiColor : main.getColorTextureView();
+        GpuTextureView outDepth = gui ? guiDepth : main.getDepthTextureView();
+        int outW = gui ? guiColor.getWidth(0) : main.width, outH = gui ? guiColor.getHeight(0) : main.height;
+        int w = Math.max(1, outW / DOWNSCALE), h = Math.max(1, outH / DOWNSCALE);
+        // Pictures get a mask of their own: sharing the level's would resize it twice a frame.
+        TextureTarget mask, row;
+        if (gui) {
+            mask = guiMaskTarget = sized(guiMaskTarget, "customglint gui glow mask", w, h, true);
+            row = null;
+        } else {
+            mask = maskTarget = sized(maskTarget, "customglint glow mask", w, h, true);
+            row = rowTarget = sized(rowTarget, "customglint glow row scan", w, h, false);
         }
         // ringTarget (composed ring, colour only), only needed when DOWNSCALE>1, where the ring is
         // composed at reduced res then bilinear-upscaled onto main. At DOWNSCALE=1 that upscale is a 1:1
         // copy (pure waste), so we composite straight onto the main target and skip the ring buffer + the
         // upscale pass + its clear entirely.
-        if (DOWNSCALE != 1) {
-            if (ringTarget == null) {
-                ringTarget = new TextureTarget("customglint glow ring", w, h, false);
-            } else if (ringTarget.width != w || ringTarget.height != h) {
-                ringTarget.resize(w, h);
-            }
-        }
+        if (DOWNSCALE != 1) ringTarget = sized(ringTarget, "customglint glow ring", w, h, false);
         // Expose the live full-res scene depth to the mask shader (sampled per-fragment for occlusion,
-        // replaces the old separate downsample pass). Cleared per group below.
-        CustomGlintRenderer.bindSceneDepth(main.getDepthTextureView());
+        // replaces the old separate downsample pass).
+        CustomGlintRenderer.bindSceneDepth(outDepth);
 
-        // GROUPING. ALL glowing ENTITIES (every body + its worn armor) share ONE mask + ONE composite,
-        // the per-entity composite was the O(N) "dozens of glowing mobs tank the fps" regression, and a
-        // shared union ring is exactly what vanilla's entity_outline glow (and the 1.21.1 build) did:
-        // overlapping glowing entities read as one merged outline. DROPPED/HELD ITEMS keep their own
-        // group each (they're few, and adjacent dropped items reading as separate rings is the nicety the
-        // grouping was added for). So entity cost collapses to O(1); item cost stays O(few).
+        // GROUPING. Each group draws into its own cleared mask and composites alone. The per-object id already
+        // keeps objects apart within a group, so groups only split where the ring must differ: an ownGroup job
+        // (elytra / cape) rings alone so the wearer's nearer body can't eat the wings and the seam still rings.
         Map<Object, Group> groups = new LinkedHashMap<>();
-        for (ModelOutlineJob j : modelJobs)
-            groups.computeIfAbsent((j.entityBound && !j.ownGroup) ? ENTITY_GROUP : j.group, k -> new Group()).models.add(j);
-        for (PartOutlineJob j : partJobs) groups.computeIfAbsent(j.group, k -> new Group()).parts.add(j);
-        for (ItemOutlineJob j : itemJobs) groups.computeIfAbsent(j, k -> new Group()).items.add(j);
+        for (ModelOutlineJob j : modelJobs) {
+            Object key = j.ownGroup ? WING_GROUP : j.entityBound ? ENTITY_GROUP : ITEM_GROUP;
+            groups.computeIfAbsent(key, k -> new Group()).models.add(j);
+        }
+        for (PartOutlineJob j : partJobs) groups.computeIfAbsent(ITEM_GROUP, k -> new Group()).parts.add(j);
+        for (ItemOutlineJob j : itemJobs) groups.computeIfAbsent(ITEM_GROUP, k -> new Group()).items.add(j);
         // Entity bodies are captured in-phase (ModelFeatureRendererMixin → CustomGlintRenderer.fanBodyGlow),
         // not as jobs, ensure the shared entity group is processed so its silhouette buffer gets flushed,
         // even for a lone glowing mob with no worn armor.
@@ -929,67 +997,38 @@ public final class EntityGlintRender {
         Group entityGroup = groups.get(ENTITY_GROUP);
         try {
 
-        // Combined Projection*ViewRotation: maps a camera-relative world-axis point (an entity/item
-        // pose's translation column) to clip space, the matrix the mask draws themselves project with.
-        // Used to size each group's scissor. Null on the first-person drain (no world-space scissor).
-        Matrix4f vrp = allowScissor
-                ? mc.gameRenderer.getMainCamera().getViewRotationProjectionMatrix(new Matrix4f())
-                : null;
-        // First-person hand drain (allowScissor == false): the held item's geometry is in the hand pose's
-        // space; the glow-mask shader draws it with ProjMat*ModelViewMat = the captured hand projection ×
-        // the live modelview. Reproduce that exact matrix so the held-item composite scissors to the item's
-        // silhouette instead of running full-screen (the reported 1st-person glow cost). Null until the hand
-        // projection has been captured (GameRendererMixin), in which case the composite stays full-screen.
-        Matrix4f fpMvp = (!allowScissor && firstPersonProjection != null)
-                ? new Matrix4f(firstPersonProjection).mul(RenderSystem.getModelViewMatrix())
-                : null;
+        // The matrix the mask draws project with, so the pass rects land on the silhouettes. The camera's own
+        // projection leaves out bob and nausea, so it is only the fallback. On the hand drain bob rides the
+        // modelview. Null before the hand projection is first captured: the hand pass then runs full screen.
+        Matrix4f mvp;
+        if (gui) {
+            // A pass over the whole picture ran the full kernel on all of it, twice a figure (body and armor, then
+            // the held item). Null is still that.
+            mvp = guiProjection != null
+                    ? new Matrix4f(guiProjection).mul(RenderSystem.getModelViewMatrix())
+                    : null;
+        } else if (allowScissor) {
+            Camera camera = mc.gameRenderer.getMainCamera();
+            mvp = levelProjection != null
+                    ? new Matrix4f(levelProjection).mul(camera.getViewRotationMatrix(new Matrix4f()))
+                    : camera.getViewRotationProjectionMatrix(new Matrix4f());
+        } else {
+            mvp = firstPersonProjection != null
+                    ? new Matrix4f(firstPersonProjection).mul(RenderSystem.getModelViewMatrix())
+                    : null;
+        }
+        int itemCat = allowScissor ? CustomGlintRenderer.CAT_ITEM : CustomGlintRenderer.CAT_HELD_FP;
 
+        // One scratch PoseStack reused across every group's model jobs: each iteration overwrites last()
+        // before the accumulate call renders it synchronously (it doesn't retain the PoseStack).
+        PoseStack scratch = new PoseStack();
         for (Group g : groups.values()) {
-            // Scissor this group's clear + composite to its projected screen bbox so the per-group
-            // fullscreen composite (the "dozens of glowing mobs tank the fps" regression) costs only the
-            // object's screen area, not the whole framebuffer. null → full screen (FP drain, or a box
-            // crossing the near plane where a tight rect could clip the ring).
             boolean isEntityGroup = g == entityGroup;
-            // The entity group's scissor must also cover the in-phase body silhouettes (captured as a
-            // bbox by fanBodyGlow, not as jobs).
-            float[] bodyBox = (isEntityGroup && hasBodyGlow) ? CustomGlintRenderer.bodyGlowBox() : null;
-            // Scissor rects are full-res pixels; only valid against the full-res mask at DOWNSCALE=1.
-            // At >1 (low-end half-res lever) skip the scissor, the reduced-res mask + composite already
-            // cut fill, and a full-res rect on a half-res target would clear/compose the wrong region.
-            int[] rect = (vrp != null && DOWNSCALE == 1)
-                    ? computeGroupScissor(g, vrp, main.width, main.height, bodyBox) : null;
-            // Fresh mask per group so its ring is computed in isolation (no cross-group merge). Depth
-            // cleared to far so the LEQUAL inter-mob early-Z test (GLOW_MASK_PIPE) has a clean reference.
-            // Region-clear to the scissor rect when we have one: the composite scissors its WRITES to the
-            // rect, so we only need the mask clean where it READS, but the composite samples a ±SEARCH
-            // texel neighbourhood (post/glow_outline_id), which reaches OUTSIDE the rect. So the clear must
-            // cover rect + that read radius, or a group's composite picks up a neighbouring object's
-            // leftover silhouette just past its scissor edge and rings it: the axis-aligned "box" that
-            // appeared around a glowing mob when a glowing item was held nearby (the held item is its own
-            // group; armor merges into the entity group and so never crossed a boundary). Inflating the
-            // clear (not the composite scissor) keeps the ring tight while killing the cross-group bleed.
-            if (rect == null) {
-                RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
-                        maskTarget.getColorTexture(), 0, maskTarget.getDepthTexture(), 1.0);
-            } else {
-                int[] cr = inflateRect(rect, MASK_CLEAR_PAD, main.width, main.height);
-                RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
-                        maskTarget.getColorTexture(), 0, maskTarget.getDepthTexture(), 1.0,
-                        cr[0], cr[1], cr[2], cr[3]);
-            }
-            if (DOWNSCALE != 1) {
-                RenderSystem.getDevice().createCommandEncoder().clearColorTexture(ringTarget.getColorTexture(), 0);
-            }
-            // Track the ACTUAL silhouette geometry this group emits (AABBTrackingConsumer fills
-            // CustomGlintRenderer.glowMaskBox during the accumulate* calls below) so the composite can
-            // scissor to the real shape instead of the loose pose-origin box, near-fullscreen for a close
-            // object such as a 3rd-person player in glowing armor.
-            CustomGlintRenderer.resetGlowMaskBox();
+            // Staging fills fixed buffers only (nothing draws until the flush), so the passes are sized
+            // before the clear.
+            List<OutlineObject> objects = GROUP_OBJECTS;
+            objects.clear();
             Set<Identifier> textures = new LinkedHashSet<>();
-            // One scratch PoseStack reused across both job loops in this group: each iteration overwrites
-            // last() before the accumulate* call renders it synchronously (those helpers don't retain the
-            // PoseStack), so a fresh allocation per job is avoidable churn.
-            PoseStack scratch = new PoseStack();
             // Worn equipment + special-renderer 3D items: re-pose via setupAnim like the body so multiple
             // wearers don't share a stale pose.
             for (ModelOutlineJob job : g.models) {
@@ -998,90 +1037,100 @@ public final class EntityGlintRender {
                 // Worn armor merges with its wearer's body + other pieces (identity = the entity render
                 // state, category ARMOR); a special-renderer item's sub-models merge with each other
                 // (identity = its submit-token group, category ITEM). Shared id ⇒ no doubled ring on overlap.
-                // An elytra is its OWN group (queueArmorOutline ownRing → ownGroup), so it rings alone here.
-                int itemCat = allowScissor ? CustomGlintRenderer.CAT_ITEM : CustomGlintRenderer.CAT_HELD_FP;
+                int cat = job.entityBound ? CustomGlintRenderer.CAT_ARMOR : itemCat;
                 int glowKey = job.entityBound
-                        ? CustomGlintRenderer.glowKeyFor(job.state, CustomGlintRenderer.CAT_ARMOR)
-                        : CustomGlintRenderer.glowKeyFor(job.group, itemCat);
+                        ? CustomGlintRenderer.glowKeyFor(job.state, cat)
+                        : CustomGlintRenderer.glowKeyFor(job.group, cat);
+                CustomGlintRenderer.resetGlowMaskBox();
                 CustomGlintRenderer.accumulateGlowMask(scratch, job.model,
                         CustomGlintRenderer.glowMaskRT(job.texture), job.light, job.color, glowKey);
+                addObject(objects, CustomGlintRenderer.glowMaskBox(), cat, glowKey >>> 8);
                 textures.add(job.texture);
             }
             // Special-renderer items (e.g. trident), white.png full-shape silhouette. Every part of one
             // item submit shares the submit-token group, so they merge into ONE outline (not boxes).
             for (PartOutlineJob job : g.parts) {
                 scratch.last().set(job.pose);
+                int glowKey = CustomGlintRenderer.glowKeyFor(job.group, itemCat);
+                CustomGlintRenderer.resetGlowMaskBox();
                 CustomGlintRenderer.accumulatePartGlowMask(scratch, job.part,
-                        CustomGlintRenderer.glowMaskRT(WHITE), job.light, job.color,
-                        CustomGlintRenderer.glowKeyFor(job.group,
-                                allowScissor ? CustomGlintRenderer.CAT_ITEM : CustomGlintRenderer.CAT_HELD_FP));
+                        CustomGlintRenderer.glowMaskRT(WHITE), job.light, job.color, glowKey);
+                addObject(objects, CustomGlintRenderer.glowMaskBox(), itemCat, glowKey >>> 8);
                 textures.add(WHITE);
             }
             // Quad items: re-emit per sprite atlas; no setupAnim, item quads are self-contained.
             for (ItemOutlineJob job : g.items) {
-                CustomGlintRenderer.accumulateItemGlowMask(job.pose, job.quads, job.light, job.color, textures,
-                        allowScissor ? CustomGlintRenderer.CAT_ITEM : CustomGlintRenderer.CAT_HELD_FP);
+                CustomGlintRenderer.resetGlowMaskBox();
+                int glowKey = CustomGlintRenderer.accumulateItemGlowMask(job.pose, job.quads, job.light, job.color,
+                        textures, itemCat);
+                addObject(objects, CustomGlintRenderer.glowMaskBox(), itemCat, glowKey >>> 8);
             }
+            boolean flushBodies = isEntityGroup && hasBodyGlow;
+            if (flushBodies) {
+                List<float[]> boxes = CustomGlintRenderer.bodyGlowBoxes();
+                for (int i = 0; i < boxes.size(); i++) {
+                    float[] b = boxes.get(i);
+                    addObject(objects, b[0] <= b[3] ? b : null, CustomGlintRenderer.CAT_ENTITY,
+                            CustomGlintRenderer.bodyGlowObject(i));
+                }
+            }
+
+            List<OutlinePass> passes = planPasses(objects, mvp, allowScissor && !gui, DOWNSCALE, outW, outH);
+            int[] movedIds = assignMaskIds();
+            // The mask is cleared whole as the silhouette pass opens, below: a leftover silhouette from an earlier
+            // group inside a composite's reach (its rect plus the search radius) rings as an axis-aligned box. It
+            // was a clear per pass rect, each its own framebuffer bind (8% of the render thread with seven passes,
+            // JFR world_body_glint_glow under Sodium); a whole-attachment clear on a pass that opens anyway costs
+            // no bind at all.
+            boolean clearWithFlush = !passes.isEmpty();
+            // The ring target clears whole too. That also covers the upscale's bilinear tap one texel past each
+            // pass rect.
+            if (clearWithFlush && DOWNSCALE != 1) {
+                RenderSystem.getDevice().createCommandEncoder().clearColorTexture(ringTarget.getColorTexture(), 0);
+            }
+            // Flushed even with no pass on screen: the fixed buffers have to be consumed either way.
             try {
-                // Group's combined mask (shape + visibility in alpha) → mask target: one draw per texture.
-                RenderSystem.outputColorTextureOverride = maskTarget.getColorTextureView();
-                RenderSystem.outputDepthTextureOverride = maskTarget.getDepthTextureView();
-                for (Identifier tex : textures) CustomGlintRenderer.flushGlowRT(CustomGlintRenderer.glowMaskRT(tex));
-                // In-phase entity-body silhouettes (vanilla-parity capture) draw into the SAME mask, so
-                // body + worn armor compose as one ring.
-                if (isEntityGroup && hasBodyGlow) CustomGlintRenderer.flushBodyGlow();
+                // Group's combined mask (shape + visibility in alpha) → mask target: one draw per texture, all
+                // of them in one render pass (GlintDrawBatch).
+                RenderSystem.outputColorTextureOverride = mask.getColorTextureView();
+                RenderSystem.outputDepthTextureOverride = mask.getDepthTextureView();
+                GlintDrawBatch.begin();
+                CustomGlintRenderer.remapGlowIds(movedIds);
+                try {
+                    for (Identifier tex : textures) CustomGlintRenderer.flushGlowRT(CustomGlintRenderer.glowMaskRT(tex));
+                    // In-phase entity-body silhouettes (vanilla-parity capture) draw into the SAME mask, so
+                    // body + worn armor compose as one ring.
+                    if (flushBodies) CustomGlintRenderer.flushBodyGlow();
+                } finally {
+                    CustomGlintRenderer.remapGlowIds(null);
+                    // A whole-mask clear rides the pass these draws open, one framebuffer bind for both.
+                    if (clearWithFlush) GlintDrawBatch.endClearing(mask);
+                    else GlintDrawBatch.end();
+                }
             } finally {
                 RenderSystem.outputColorTextureOverride = null;
                 RenderSystem.outputDepthTextureOverride = null;
             }
-            // Tight composite rect from the ACTUAL silhouette geometry (AABBTrackingConsumer filled
-            // glowMaskBox during accumulate; in-phase bodies tracked separately). Far smaller than the
-            // loose pose-origin computeGroupScissor box for a close/screen-filling object (a 3rd-person
-            // player in glowing armor), so the 149-tap composite pays for the silhouette, not a
-            // near-fullscreen pose box. Falls back to the loose rect when tracking yields nothing or a
-            // corner crosses the near plane. ONLY the composite uses this; the mask clear stays on the
-            // loose rect (a superset, so the composite's ±SEARCH neighbourhood reads stay inside it).
-            int[] compRect = rect;
-            if (vrp != null) {
-                float[] tb = CustomGlintRenderer.glowMaskBox();
-                if (isEntityGroup && hasBodyGlow) tb = unionTightBox(tb, CustomGlintRenderer.bodyGlowTightUnion());
-                if (tb != null) {
-                    int[] tr = projectBoxToRect(tb[0], tb[1], tb[2], tb[3], tb[4], tb[5],
-                            vrp, main.width, main.height);
-                    if (tr != null) compRect = tr;
-                }
-            } else if (fpMvp != null) {
-                // First-person held item: project its tracked silhouette geometry by the hand MVP. No body
-                // box here, the FP drain only carries the hand item(s).
-                float[] tb = CustomGlintRenderer.glowMaskBox();
-                if (tb != null) {
-                    int[] tr = projectBoxToRect(tb[0], tb[1], tb[2], tb[3], tb[4], tb[5],
-                            fpMvp, main.width, main.height);
-                    if (tr != null) compRect = tr;
-                }
-            }
+            if (passes.isEmpty()) continue;
+
+            var maskV = mask.getColorTextureView();
+            var maskD = mask.getDepthTextureView();
+            // No row scan for a picture: it is a pass of its own, and a picture is too small for it to pay.
+            var rowV = row == null ? null : row.getColorTextureView();
             if (DOWNSCALE == 1) {
                 // Full-res: composite the ring straight onto the main target, no ring buffer + upscale.
-                var maskV = maskTarget.getColorTextureView();
-                var maskD = maskTarget.getDepthTextureView();
-                var mainV = main.getColorTextureView();
-                // For the shared entity group, split into disjoint per-cluster rects so each cluster's
-                // composite pays for its own screen area, not the empty gaps the union bbox spans between
-                // far-apart mobs. The id-aware composite keeps objects WITHIN a cluster separate (per-object
-                // id in the mask). null → no split (single mob, too many, near-plane, non-entity group) →
-                // the single (now geometry-tight) rect.
-                List<int[]> clusters = (isEntityGroup && rect != null)
-                        ? entityClusterRects(g, vrp, main.width, main.height) : null;
-                if (clusters != null) {
-                    for (int[] cr : clusters) CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, cr);
-                } else {
-                    CustomGlintRenderer.compositeGlowOutline(maskV, maskD, mainV, compRect);
-                }
+                compositePasses(passes, maskV, maskD, outColor, rowV, w, h);
             } else {
-                // Reduced-res: compose into ringTarget, then bilinear-upscale onto the main target.
-                CustomGlintRenderer.compositeGlowOutline(maskTarget.getColorTextureView(),
-                        maskTarget.getDepthTextureView(), ringTarget.getColorTextureView(), null);
-                CustomGlintRenderer.upscaleGlowRing(ringTarget.getColorTextureView(), main.getColorTextureView());
+                var ringV = ringTarget.getColorTextureView();
+                compositePasses(passes, maskV, maskD, ringV, rowV, w, h);
+                try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
+                        .createRenderPass(() -> "customglint glow upscale", outColor, OptionalInt.empty())) {
+                    boolean first = true;
+                    for (OutlinePass p : passes) {
+                        CustomGlintRenderer.drawGlowUpscale(pass, first, ringV, p.screen());
+                        first = false;
+                    }
+                }
             }
         }
         } finally {
@@ -1095,186 +1144,301 @@ public final class EntityGlintRender {
         }
     }
 
-    /** Pixel margin around a group's projected box: covers the composite's outer-ring dilation (SEARCH in
-     *  post/glow_outline_id, currently 7) plus a safety band so the ring never clips the scissor edge. Also
-     *  the minimum gap between disjoint clusters, so a ring never crosses a seam. Raise it alongside SEARCH
-     *  if that shader's THICKNESS values grow. */
-    private static final int SCISSOR_PAD = 12;
-    /** Extra pixels the per-group mask clear extends beyond the composite scissor rect, so the composite's
-     *  ±SEARCH sample neighbourhood (post/glow_outline_id, SEARCH=7) never reads another group's leftover
-     *  silhouette just past the edge. Must be >= that shader's SEARCH; +1 for rounding safety. */
-    private static final int MASK_CLEAR_PAD = 8;
-    /** World radius for jobs with no entity bounding box (held/dropped items, special 3D items, and
-     *  worn equipment whose wearer isn't itself glowing). Covers up to ~3-block models; a larger model
-     *  just gets a looser-than-needed box, never a clipped one. */
-    private static final float NONBODY_RADIUS = 3.0f;
+    private static final int MAX_CLUSTERS = 16;
+    // Disjoint rects left after merging. Above this, pairing them down to MAX_CLUSTERS costs more than one
+    // pass over their union.
+    private static final int MAX_CLUSTER_INPUT = 64;
+    // Mask texels past a pass's widest ring: rounding plus the edge feather. Also the least gap between
+    // disjoint passes, so a ring never crosses a seam.
+    private static final int SCISSOR_SLACK = 5;
+    // Any value below the real near plane (0.05) is correct: the GPU clips nearer geometry anyway, so clipping
+    // the box here only widens the rect.
+    private static final float NEAR_W = 0.01f;
+
+    private record OutlineObject(float[] box, int category, int object) {}
+    // One group's objects at a time; planPasses reads the list before the next group fills it.
+    private static final List<OutlineObject> GROUP_OBJECTS = new ArrayList<>();
+
+    // A group's composites in one render pass on the output. A pass with a row scan keeps its own two passes:
+    // its scan reaches rows past its rect, where another pass's scan at another radius may have to be read first.
+    private static void compositePasses(List<OutlinePass> passes, GpuTextureView maskV, GpuTextureView maskD,
+                                        GpuTextureView out, @Nullable GpuTextureView rowV, int w, int h) {
+        int plain = 0;
+        for (OutlinePass p : passes) {
+            if (CustomGlintRenderer.glowRowScans(p.target(), p.search(), rowV, w, h)) {
+                CustomGlintRenderer.compositeGlowOutline(maskV, maskD, out, p.target(), p.search(), rowV, w, h);
+            } else {
+                plain++;
+            }
+        }
+        if (plain == 0) return;
+        int query = GlintGpuTimer.begin();
+        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
+                .createRenderPass(() -> "customglint glow outline composite", out, OptionalInt.empty())) {
+            boolean first = true;
+            for (OutlinePass p : passes) {
+                if (CustomGlintRenderer.glowRowScans(p.target(), p.search(), rowV, w, h)) continue;
+                CustomGlintRenderer.drawGlowComposite(pass, first, maskV, maskD, p.target(), p.search());
+                first = false;
+            }
+        }
+        GlintGpuTimer.end(query, Stat.GPU_GLOW_COMPOSITE);
+    }
+
+    // screen in main-target pixels, target the same rect in mask/ring texels, both {x,y,w,h} bottom-left
+    // origin and both null for a full-screen pass. search in mask texels.
+    private record OutlinePass(@Nullable int[] screen, @Nullable int[] target, int search) {
+        boolean fullScreen() { return target == null; }
+    }
+
+    private static void addObject(List<OutlineObject> objects, @Nullable float[] box, int category, int object) {
+        if (box != null) objects.add(new OutlineObject(box, category, object));
+    }
+
+    // The padded rect of each object planPasses last sized, {x0, y0, x1, y1, object} each, for assignMaskIds.
+    private static int[] objectRects = new int[5 * 64];
+    private static int objectRectCount;
+    // By object number: the id an object moves to (0 keeps the one written), and the id it ends up with.
+    private static int[] movedMaskIds = new int[64], chosenMaskIds = new int[64];
+    private static final int[] MASK_ID_OWNER = new int[32];
 
     /**
-     * Projects a group's camera-relative bounding box to a framebuffer scissor rect, bottom-left
-     * origin, full-res pixels (the convention {@code glScissor}/{@code _scissorBox} and the region
-     * clear use). Returns null for "no scissor, run full-screen": either the box crosses the near plane
-     * (perspective divide unstable) or it clamps to nothing, where a tight rect could wrongly clip the
-     * ring. The box is intentionally generous, the captured pose sits in entity-local space (offset by
-     * the renderer's {@code scale(-1,-1,1)}/{@code translate(0,-1.5,0)} model setup), so each body uses
-     * radius {@code bbWidth + bbHeight + 2} to stay safely larger than the real silhouette.
+     * The mask has 31 object ids and the running one wraps, so past 31 glowing things in a group two of them
+     * carry the same id, and the composite draws no ring between two shapes of one id: where they overlapped on
+     * screen they ringed as one merged shape. This gives every object an id none of the objects within ring
+     * reach of it has, keeping the written one wherever that already holds. As 1.21.1 and 1.20.1 do it.
+     *
+     * <p>Two objects can only ring against each other where their padded rects overlap: a ring pixel of one lies
+     * inside its own box and within the other's reach, and the pad is that reach.
+     *
+     * @return ids by object number for the objects that have to move, null when none does
      */
     @Nullable
-    private static int[] computeGroupScissor(Group g, Matrix4f vrp, int mainW, int mainH, @Nullable float[] extraBox) {
-        float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ = Float.POSITIVE_INFINITY;
-        float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
-        // Glowing entity bodies are captured in-phase (fanBodyGlow); their union bbox arrives via extraBox.
-        // Non-body jobs (armor on a non-glowing wearer, special items, quad items): no bbox, fixed radius.
-        for (PoseStack.Pose p : nonBodyPoses(g)) {
-            Matrix4f m = p.pose();
-            minX = Math.min(minX, m.m30() - NONBODY_RADIUS); maxX = Math.max(maxX, m.m30() + NONBODY_RADIUS);
-            minY = Math.min(minY, m.m31() - NONBODY_RADIUS); maxY = Math.max(maxY, m.m31() + NONBODY_RADIUS);
-            minZ = Math.min(minZ, m.m32() - NONBODY_RADIUS); maxZ = Math.max(maxZ, m.m32() + NONBODY_RADIUS);
+    private static int[] assignMaskIds() {
+        int count = objectRectCount;
+        int[] rects = objectRects;
+        int[] owner = MASK_ID_OWNER;
+        Arrays.fill(owner, 0);
+        boolean shared = false;
+        int highest = 0;
+        for (int i = 0; i < count; i++) {
+            int object = rects[i * 5 + 4];
+            if (object <= 0) return null;
+            highest = Math.max(highest, object);
+            int id = (object - 1) % 31 + 1;
+            if (owner[id] == 0) owner[id] = object;
+            else if (owner[id] != object) shared = true;
         }
-        // In-phase body silhouettes (entity group): union their pre-projected camera-relative bbox.
-        if (extraBox != null) {
-            minX = Math.min(minX, extraBox[0]); minY = Math.min(minY, extraBox[1]); minZ = Math.min(minZ, extraBox[2]);
-            maxX = Math.max(maxX, extraBox[3]); maxY = Math.max(maxY, extraBox[4]); maxZ = Math.max(maxZ, extraBox[5]);
+        if (!shared) return null;
+        if (movedMaskIds.length <= highest) {
+            movedMaskIds = new int[highest * 2];
+            chosenMaskIds = new int[highest * 2];
         }
-        if (minX > maxX) return null; // empty group → full screen (shouldn't happen)
-        return projectBoxToRect(minX, minY, minZ, maxX, maxY, maxZ, vrp, mainW, mainH);
-    }
-
-    private static int clampPx(int v, int max) {
-        return v < 0 ? 0 : Math.min(v, max);
-    }
-
-    /** Grows a scissor rect ({x,y,w,h}, bottom-left origin, full-res px) by {@code pad} on every side,
-     *  clamped to the framebuffer. Used to widen the mask clear past the composite read radius. */
-    private static int[] inflateRect(int[] rect, int pad, int mainW, int mainH) {
-        int x0 = clampPx(rect[0] - pad, mainW);
-        int y0 = clampPx(rect[1] - pad, mainH);
-        int x1 = clampPx(rect[0] + rect[2] + pad, mainW);
-        int y1 = clampPx(rect[1] + rect[3] + pad, mainH);
-        return new int[]{x0, y0, x1 - x0, y1 - y0};
-    }
-
-    private static final int MAX_CLUSTERS = 16;       // cap composite passes per frame
-    private static final int MAX_CLUSTER_INPUT = 64;  // above this, skip clustering (its own cost isn't worth it)
-
-    /**
-     * Splits the shared entity group into disjoint per-object screen rects so each cluster's composite pays
-     * for its own screen area instead of one union bbox spanning the empty gaps between far-apart objects
-     * (e.g. several glowing mobs in separate "pig holes" across the view). Each object's projected bbox is
-     * padded by {@link #SCISSOR_PAD} (>> the ring's MAX_THICKNESS), then overlapping rects are merged, so
-     * disjoint clusters are far enough apart that no ring is clipped at a seam and no pixel is composited
-     * twice. Returns null (caller falls back to the single union rect, identical to before) when there is
-     * nothing to split, too many objects to cluster cheaply, the merge yields one/too-many clusters, or any
-     * box crosses the near plane.
-     */
-    @Nullable
-    private static List<int[]> entityClusterRects(Group g, Matrix4f vrp, int mainW, int mainH) {
-        List<int[]> rects = new ArrayList<>();
-        for (float[] b : CustomGlintRenderer.bodyGlowBoxes()) {
-            int[] r = projectBoxToRect(b[0], b[1], b[2], b[3], b[4], b[5], vrp, mainW, mainH);
-            if (r == null) return null;
-            rects.add(r);
-        }
-        for (PoseStack.Pose p : nonBodyPoses(g)) {
-            Matrix4f m = p.pose();
-            int[] r = projectBoxToRect(m.m30() - NONBODY_RADIUS, m.m31() - NONBODY_RADIUS, m.m32() - NONBODY_RADIUS,
-                    m.m30() + NONBODY_RADIUS, m.m31() + NONBODY_RADIUS, m.m32() + NONBODY_RADIUS, vrp, mainW, mainH);
-            if (r == null) return null;
-            rects.add(r);
-        }
-        if (rects.size() <= 1 || rects.size() > MAX_CLUSTER_INPUT) return null;
-        mergeOverlappingRects(rects);
-        if (rects.size() <= 1 || rects.size() > MAX_CLUSTERS) return null;
-        return rects;
-    }
-
-    /** Projects a camera-relative AABB to a padded screen scissor rect (bottom-left origin, full-res px),
-     *  or null if any corner is at/behind the near plane or it clamps to nothing. The single projection
-     *  used by every scissor rect here, {@link #computeGroupScissor} unions its jobs into one box and hands
-     *  it here. */
-    @Nullable
-    private static int[] projectBoxToRect(float minX, float minY, float minZ, float maxX, float maxY, float maxZ,
-                                          Matrix4f vrp, int mainW, int mainH) {
-        float sMinX = Float.POSITIVE_INFINITY, sMinY = Float.POSITIVE_INFINITY;
-        float sMaxX = Float.NEGATIVE_INFINITY, sMaxY = Float.NEGATIVE_INFINITY;
-        Vector4f v = new Vector4f();
-        for (int i = 0; i < 8; i++) {   // the box's 8 corners, bit 0/1/2 picking min or max per axis
-            float x = (i & 1) == 0 ? minX : maxX;
-            float y = (i & 2) == 0 ? minY : maxY;
-            float z = (i & 4) == 0 ? minZ : maxZ;
-            v.set(x, y, z, 1.0f).mul(vrp);
-            if (v.w <= 1.0e-4f) return null; // corner at/behind the near plane → full-screen fallback
-            float px = (v.x / v.w * 0.5f + 0.5f) * mainW;
-            float py = (v.y / v.w * 0.5f + 0.5f) * mainH; // bottom-left origin: ndcY -1 → 0, +1 → H
-            sMinX = Math.min(sMinX, px); sMaxX = Math.max(sMaxX, px);
-            sMinY = Math.min(sMinY, py); sMaxY = Math.max(sMaxY, py);
-        }
-        int x0 = clampPx((int) Math.floor(sMinX) - SCISSOR_PAD, mainW);
-        int y0 = clampPx((int) Math.floor(sMinY) - SCISSOR_PAD, mainH);
-        int x1 = clampPx((int) Math.ceil(sMaxX) + SCISSOR_PAD, mainW);
-        int y1 = clampPx((int) Math.ceil(sMaxY) + SCISSOR_PAD, mainH);
-        int rw = x1 - x0, rh = y1 - y0;
-        if (rw <= 0 || rh <= 0) return null; // clamped off-screen → full screen (degenerate, very rare)
-        return new int[]{x0, y0, rw, rh};
-    }
-
-    /** Union of two camera-relative AABBs {minX,minY,minZ,maxX,maxY,maxZ}; either may be null
-     *  (null iff both are null). Combines the tight armor-model box with the in-phase body box. */
-    @Nullable
-    private static float[] unionTightBox(@Nullable float[] a, @Nullable float[] b) {
-        if (a == null) return b;
-        if (b == null) return a;
-        return new float[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]),
-                Math.max(a[3], b[3]), Math.max(a[4], b[4]), Math.max(a[5], b[5])};
-    }
-
-    /** Greedily unions overlapping rects in place until none overlap (so the resulting clusters are
-     *  disjoint, no double-composite, no ring clipped at a seam). O(n²) per merge; n is capped by
-     *  {@link #MAX_CLUSTER_INPUT}. */
-    private static void mergeOverlappingRects(List<int[]> rects) {
-        boolean merged = true;
-        while (merged) {
-            merged = false;
-            for (int i = 0; i < rects.size() && !merged; i++) {
-                for (int j = i + 1; j < rects.size(); j++) {
-                    if (rectsOverlap(rects.get(i), rects.get(j))) {
-                        rects.set(i, unionRect(rects.get(i), rects.get(j)));
-                        rects.remove(j);
-                        merged = true;
-                        break;
+        int[] moved = movedMaskIds, chosen = chosenMaskIds;
+        Arrays.fill(moved, 0);
+        Arrays.fill(chosen, 0);
+        boolean any = false;
+        for (int i = 0; i < count; i++) {
+            int object = rects[i * 5 + 4];
+            if (chosen[object] != 0) continue;
+            int taken = 0;
+            for (int a = i; a < count; a++) {
+                int ra = a * 5;
+                if (rects[ra + 4] != object) continue;
+                for (int b = 0; b < count; b++) {
+                    int rb = b * 5;
+                    int id = chosen[rects[rb + 4]];
+                    if (id == 0 || rects[rb + 4] == object) continue;
+                    if (rects[ra] < rects[rb + 2] && rects[rb] < rects[ra + 2]
+                            && rects[ra + 1] < rects[rb + 3] && rects[rb + 1] < rects[ra + 3]) {
+                        taken |= 1 << id;
                     }
                 }
             }
+            int written = (object - 1) % 31 + 1;
+            int free = ~taken & 0xFFFFFFFE;
+            // Only an object in reach of 31 others finds none free; it keeps the one it has.
+            int id = (taken & 1 << written) == 0 || free == 0 ? written : Integer.numberOfTrailingZeros(free);
+            chosen[object] = id;
+            if (id != written) {
+                moved[object] = id;
+                any = true;
+            }
         }
+        return any ? moved : null;
+    }
+
+    // Overlapping rects merge so the passes stay disjoint; each pass keeps the widest radius it took in.
+    // With no projection, one full-screen pass.
+    private static List<OutlinePass> planPasses(List<OutlineObject> objects, @Nullable Matrix4f mvp,
+                                                boolean distanceThinning, int downscale, int mainW, int mainH) {
+        List<OutlinePass> passes = new ArrayList<>();
+        objectRectCount = 0;
+        if (objects.isEmpty()) return passes;
+        if (mvp == null) {
+            int search = 1;
+            for (OutlineObject o : objects) {
+                search = Math.max(search, CustomGlintRenderer.glowSearchRadius(o.category(), 0.0f));
+            }
+            passes.add(new OutlinePass(null, null, search));
+            return passes;
+        }
+        List<int[]> rects = new ArrayList<>(); // {x0, y0, x1, y1, search}, main-target pixels
+        for (OutlineObject o : objects) {
+            float[] s = projectBoxClipped(o.box(), mvp, mainW, mainH);
+            if (s == null) continue;
+            int search = CustomGlintRenderer.glowSearchRadius(o.category(), distanceThinning ? s[4] : 0.0f);
+            float pad = (search + SCISSOR_SLACK) * downscale;
+            int x0 = (int) Math.floor(Math.clamp(s[0] - pad, 0.0f, mainW));
+            int y0 = (int) Math.floor(Math.clamp(s[1] - pad, 0.0f, mainH));
+            int x1 = (int) Math.ceil(Math.clamp(s[2] + pad, 0.0f, mainW));
+            int y1 = (int) Math.ceil(Math.clamp(s[3] + pad, 0.0f, mainH));
+            if (x1 <= x0 || y1 <= y0) continue;
+            int at = objectRectCount++ * 5;
+            if (at == objectRects.length) objectRects = Arrays.copyOf(objectRects, at * 2);
+            objectRects[at] = x0;
+            objectRects[at + 1] = y0;
+            objectRects[at + 2] = x1;
+            objectRects[at + 3] = y1;
+            objectRects[at + 4] = o.object();
+            addMerged(rects, new int[]{x0, y0, x1, y1, search});
+        }
+        if (rects.isEmpty()) return passes;
+        if (rects.size() > MAX_CLUSTER_INPUT) collapse(rects);
+        else while (rects.size() > MAX_CLUSTERS) mergeCheapestPair(rects);
+        int tw = Math.max(1, mainW / downscale), th = Math.max(1, mainH / downscale);
+        for (int[] r : rects) {
+            int tx0 = Math.min(r[0] / downscale, tw), ty0 = Math.min(r[1] / downscale, th); // rounded outward
+            int tx1 = Math.min((r[2] + downscale - 1) / downscale, tw);
+            int ty1 = Math.min((r[3] + downscale - 1) / downscale, th);
+            if (tx1 <= tx0 || ty1 <= ty0) continue;
+            int[] target = {tx0, ty0, tx1 - tx0, ty1 - ty0};
+            // Scaled back from the target rect, so the upscale covers exactly the composed texels.
+            int sx0 = tx0 * downscale, sy0 = ty0 * downscale;
+            int sx1 = Math.min(tx1 * downscale, mainW), sy1 = Math.min(ty1 * downscale, mainH);
+            int[] screen = {sx0, sy0, sx1 - sx0, sy1 - sy0};
+            passes.add(new OutlinePass(screen, target, r[4]));
+        }
+        return passes;
+    }
+
+    // Returns {sMinX, sMinY, sMaxX, sMaxY, minW} in bottom-left main-target pixels (the scissor and region
+    // clear convention), minW being the least clip w (view-space depth) of the visible part. Null when the
+    // box is wholly behind the near plane. The visible part is bounded by the corners in front plus the
+    // points where the 12 edges cross NEAR_W.
+    // The result is BOX_OUT, good until the next call: planPasses reads it at once, once per object per drain.
+    private static final float[] BOX_X = new float[8], BOX_Y = new float[8], BOX_W = new float[8], BOX_OUT = new float[5];
+    private static final Vector4f BOX_CORNER = new Vector4f();
+
+    @Nullable
+    private static float[] projectBoxClipped(float[] b, Matrix4f mvp, int mainW, int mainH) {
+        float[] cx = BOX_X, cy = BOX_Y, cw = BOX_W;
+        Vector4f v = BOX_CORNER;
+        for (int i = 0; i < 8; i++) {   // the box's 8 corners, bit 0/1/2 picking min or max per axis
+            v.set((i & 1) == 0 ? b[0] : b[3], (i & 2) == 0 ? b[1] : b[4], (i & 4) == 0 ? b[2] : b[5], 1.0f).mul(mvp);
+            cx[i] = v.x; cy[i] = v.y; cw[i] = v.w;
+        }
+        float[] out = BOX_OUT;
+        out[0] = out[1] = out[4] = Float.POSITIVE_INFINITY;
+        out[2] = out[3] = Float.NEGATIVE_INFINITY;
+        boolean any = false;
+        for (int i = 0; i < 8; i++) {
+            if (cw[i] > NEAR_W) {
+                addScreenPoint(out, cx[i] / cw[i], cy[i] / cw[i], mainW, mainH);
+                out[4] = Math.min(out[4], cw[i]);
+                any = true;
+            }
+            for (int bit = 1; bit < 8; bit <<= 1) {   // edges from corner i to the corner differing in one axis
+                if ((i & bit) != 0) continue;
+                int j = i | bit;
+                if ((cw[i] > NEAR_W) == (cw[j] > NEAR_W)) continue;
+                float t = (NEAR_W - cw[i]) / (cw[j] - cw[i]);
+                addScreenPoint(out, (cx[i] + t * (cx[j] - cx[i])) / NEAR_W, (cy[i] + t * (cy[j] - cy[i])) / NEAR_W,
+                        mainW, mainH);
+                out[4] = NEAR_W;
+                any = true;
+            }
+        }
+        return any ? out : null;
+    }
+
+    private static void addScreenPoint(float[] out, float ndcX, float ndcY, int mainW, int mainH) {
+        float px = (ndcX * 0.5f + 0.5f) * mainW;
+        float py = (ndcY * 0.5f + 0.5f) * mainH; // bottom-left origin: ndcY -1 → 0, +1 → H
+        out[0] = Math.min(out[0], px); out[1] = Math.min(out[1], py);
+        out[2] = Math.max(out[2], px); out[3] = Math.max(out[3], py);
+    }
+
+    // Adds r to a list of disjoint rects, taking in every one it overlaps, and again as it grows.
+    private static void addMerged(List<int[]> rects, int[] r) {
+        boolean grew = true;
+        while (grew) {
+            grew = false;
+            for (int i = rects.size() - 1; i >= 0; i--) {
+                int[] other = rects.get(i);
+                if (!rectsOverlap(r, other)) continue;
+                unionInto(r, other);
+                rects.remove(i);
+                grew = true;
+            }
+        }
+        rects.add(r);
+    }
+
+    // Joins the two rects whose union adds the least area, then whatever that union now overlaps.
+    private static void mergeCheapestPair(List<int[]> rects) {
+        int bestA = 0, bestB = 1;
+        long bestAdded = Long.MAX_VALUE;
+        for (int i = 0; i < rects.size(); i++) {
+            int[] a = rects.get(i);
+            for (int j = i + 1; j < rects.size(); j++) {
+                int[] b = rects.get(j);
+                long union = (long) (Math.max(a[2], b[2]) - Math.min(a[0], b[0]))
+                        * (Math.max(a[3], b[3]) - Math.min(a[1], b[1]));
+                long added = union - rectArea(a) - rectArea(b);
+                if (added < bestAdded) {
+                    bestAdded = added;
+                    bestA = i;
+                    bestB = j;
+                }
+            }
+        }
+        int[] joined = rects.remove(bestB);
+        unionInto(joined, rects.remove(bestA));
+        addMerged(rects, joined);
+    }
+
+    private static long rectArea(int[] r) {
+        return (long) (r[2] - r[0]) * (r[3] - r[1]);
+    }
+
+    private static void collapse(List<int[]> rects) {
+        int[] u = rects.get(0);
+        for (int i = 1; i < rects.size(); i++) unionInto(u, rects.get(i));
+        rects.clear();
+        rects.add(u);
     }
 
     private static boolean rectsOverlap(int[] a, int[] b) {
-        return a[0] < b[0] + b[2] && b[0] < a[0] + a[2]
-            && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+        return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
     }
 
-    private static int[] unionRect(int[] a, int[] b) {
-        int x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]);
-        int x1 = Math.max(a[0] + a[2], b[0] + b[2]), y1 = Math.max(a[1] + a[3], b[1] + b[3]);
-        return new int[]{x0, y0, x1 - x0, y1 - y0};
+    private static void unionInto(int[] a, int[] b) {
+        a[0] = Math.min(a[0], b[0]);
+        a[1] = Math.min(a[1], b[1]);
+        a[2] = Math.max(a[2], b[2]);
+        a[3] = Math.max(a[3], b[3]);
+        a[4] = Math.max(a[4], b[4]);
     }
 
-    /** True if a camera-relative pose is beyond the client's configured outline draw distance. */
-    private static boolean beyondOutlineDistance(PoseStack.Pose pose) {
+    static boolean beyondOutlineDistance(PoseStack.Pose pose) {
+        if (CustomGlintRenderer.isGuiFigure()) return false; // a picture's pose is in pixels, not blocks
         Matrix4f m = pose.pose();
         double dSq = (double) m.m30() * m.m30() + (double) m.m31() * m.m31() + (double) m.m32() * m.m32();
         return dSq > GlintClientConfig.outlineMaxDistanceSq();
     }
 
-    /** Poses of a group's non-body jobs (model/part/item), in one list for the bbox union. */
-    private static List<PoseStack.Pose> nonBodyPoses(Group g) {
-        List<PoseStack.Pose> poses = new ArrayList<>();
-        for (ModelOutlineJob j : g.models) poses.add(j.pose);
-        for (PartOutlineJob j : g.parts) poses.add(j.pose);
-        for (ItemOutlineJob j : g.items) poses.add(j.pose);
-        return poses;
-    }
-
-    // ── Translucent-layer in-phase glint (off shader-pack): stable-depth draw ───────────────────
+    // Translucent-layer in-phase glint (off shader-pack): stable-depth draw
     //
     // A translucent entity shell (slime outer cube = entity_translucent) goes into 26.1's distance-SORTED
     // translucent bucket, and so does our glint (GLINT blend). The two tie in that sort at the same position,
@@ -1328,10 +1492,9 @@ public final class EntityGlintRender {
     @SuppressWarnings("rawtypes")
     public static void queueTranslucentLayerGlint(EntityModel model, Object state, PoseStack.Pose pose,
                                                   CustomGlint.Data glint, int light) {
-        if (!pose.pose().isFinite()) return;
-        if (model == null || state == null || pose == null || glint == null) return;
+        if (pose == null || !pose.pose().isFinite() || model == null || state == null || glint == null) return;
         if (CustomGlintRenderer.isInShadowPass()) return;
-        TRANSLUCENT_LAYER_GLINTS.add(new TranslucentLayerJob(model, state, pose.copy(), glint, light));
+        TRANSLUCENT_LAYER_GLINTS.add(new TranslucentLayerJob(model, state, keep(pose), glint, light));
     }
 
     /**
@@ -1341,7 +1504,7 @@ public final class EntityGlintRender {
      * against THIS stable depth instead of the shell's re-sorted depth. Called by {@code ModelFeatureRendererMixin}.
      */
     public static void captureSolidDepth() {
-        guarded("captureSolidDepth", EntityGlintRender::captureSolidDepthUnguarded);
+        guarded("captureSolidDepth", Stat.SOLID_DEPTH_COPY, Stat.GPU_SOLID_DEPTH_COPY, EntityGlintRender::captureSolidDepthUnguarded);
     }
 
     private static void captureSolidDepthUnguarded() {
@@ -1349,11 +1512,7 @@ public final class EntityGlintRender {
         RenderTarget main = mc.getMainRenderTarget();
         if (main == null) return;
         int w = Math.max(1, main.width), h = Math.max(1, main.height);
-        if (solidDepthTarget == null) {
-            solidDepthTarget = new TextureTarget("customglint solid depth", w, h, true);
-        } else if (solidDepthTarget.width != w || solidDepthTarget.height != h) {
-            solidDepthTarget.resize(w, h);
-        }
+        solidDepthTarget = sized(solidDepthTarget, "customglint solid depth", w, h, true);
         solidDepthTarget.copyDepthFrom(main);
         CustomGlintRenderer.bindSolidDepth(solidDepthTarget.getDepthTextureView());
     }
@@ -1367,7 +1526,7 @@ public final class EntityGlintRender {
      */
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static void drainTranslucentLayerGlints(MultiBufferSource.BufferSource bs) {
-        guarded("drainTranslucentLayerGlints", () -> drainTranslucentLayerGlintsUnguarded(bs));
+        guarded("drainTranslucentLayerGlints", Stat.TRANSLUCENT_DRAIN, Stat.GPU_TRANSLUCENT_DRAIN, () -> drainTranslucentLayerGlintsUnguarded(bs));
     }
 
     private static void drainTranslucentLayerGlintsUnguarded(MultiBufferSource.BufferSource bs) {
@@ -1380,35 +1539,24 @@ public final class EntityGlintRender {
                 setupAnim(job.model, job.state);
                 CustomGlint.Layer[] gl = job.glint.layers();
                 for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                    int[] colors = layerColors(gl[layerIdx]);
                     boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                    if (chroma) {
+                    for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
                         // Chromatic: one draw, palette carries every colour, occlude against the opaque snapshot.
-                        RenderType rt = CustomGlintRenderer.forEntityLayerChromaticSolid(job.glint, layerIdx);
-                        if (rt != null) {
-                            job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-                            used.add(rt);
-                        }
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++) {
-                            RenderType rt = CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, i);
-                            if (rt != null) {
-                                job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY,
-                                        CustomGlintRenderer.packAdjustedColor(job.glint, layerIdx, colors[i]));
-                                used.add(rt);
-                            }
-                        }
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(job.glint, layerIdx);
-                        RenderType rt = CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, 0);
-                        if (rt != null) {
-                            job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY, color);
-                            used.add(rt);
-                        }
+                        RenderType rt = chroma ? CustomGlintRenderer.forEntityLayerChromaticSolid(job.glint, layerIdx)
+                                : CustomGlintRenderer.forEntityTranslucentLayerGlint(job.glint, layerIdx, pass);
+                        if (rt == null) continue;
+                        job.model.renderToBuffer(scratch, bs.getBuffer(rt), job.light, OverlayTexture.NO_OVERLAY,
+                                chroma ? 0xFFFFFFFF : passColor(job.glint, layerIdx, pass));
+                        used.add(rt);
                     }
                 }
             }
-            for (RenderType rt : used) bs.endBatch(rt);
+            GlintDrawBatch.begin();
+            try {
+                for (RenderType rt : used) bs.endBatch(rt);
+            } finally {
+                GlintDrawBatch.end();
+            }
         } finally {
             TRANSLUCENT_LAYER_GLINTS.clear();
         }
@@ -1421,7 +1569,10 @@ public final class EntityGlintRender {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Set<String> loggedFailures = new HashSet<>();
 
-    private static void guarded(String drain, Runnable body) {
+    private static void guarded(String drain, Stat cpu, Stat gpu, Runnable body) {
+        long started = GlintProfiler.begin();
+        int query = GlintGpuTimer.begin();
+        GlintDrawBatch.enterDrain();
         try {
             body.run();
         } catch (RuntimeException e) {
@@ -1431,11 +1582,36 @@ public final class EntityGlintRender {
             clearBodyOutlineQueue();
             RenderSystem.outputColorTextureOverride = null;
             RenderSystem.outputDepthTextureOverride = null;
+        } finally {
+            GlintDrawBatch.exitDrain();
+            GlintGpuTimer.end(query, gpu);
+            GlintProfiler.end(cpu, started);
         }
     }
 
-    /** Frame-start reset: drop any outlines queued but never drained (a render that threw skips the drain). */
+    static {
+        GlintProfiler.gauge("glow.maskTargetPixels", () -> maskTarget == null ? 0 : (long) maskTarget.width * maskTarget.height);
+    }
+
+    // A queued job's own copy of the pose it was submitted under, from a pool refilled at each frame start. Every
+    // job is drained or dropped inside its frame, and a new Pose per job (two matrices) was a pose per glowing
+    // piece, item and overlay layer per frame.
+    private static final List<PoseStack.Pose> POSE_POOL = new ArrayList<>();
+    private static int posesInUse;
+
+    private static PoseStack.Pose keep(PoseStack.Pose pose) {
+        if (posesInUse == POSE_POOL.size()) {
+            POSE_POOL.add(pose.copy());
+            return POSE_POOL.get(posesInUse++);
+        }
+        PoseStack.Pose kept = POSE_POOL.get(posesInUse++);
+        kept.set(pose);
+        return kept;
+    }
+
+    // At frame start: a render that threw skipped its drain and left its jobs queued.
     public static void clearBodyOutlineQueue() {
+        posesInUse = 0;
         TRANSLUCENT_LAYER_GLINTS.clear();
         TRANSLUCENT_SHELL_STATES.clear();
         ITEM_OUTLINES.clear();
@@ -1457,9 +1633,11 @@ public final class EntityGlintRender {
         // A LivingEntityRenderer.submit that threw between HEAD and RETURN would skip its own clear and leave
         // the current body model / entity state bound to the render thread. This frame-start reset self-heals
         // it (parity with inFirstPersonHand above), so a stale identity can't suppress the next entity's glint.
-        CURRENT_BODY_MODEL.remove();
-        CURRENT_ENTITY.remove();
+        CURRENT_BODY_MODEL.set(null);
+        CURRENT_ENTITY.set(null);
         CustomGlintRenderer.resetBodyGlow();
+        // As inFirstPersonHand: a picture whose render threw never reached the mixin's reset.
+        CustomGlintRenderer.setGuiFigure(false);
     }
 
     /** Raw {@code setupAnim} on a {@link Model} of unknown render-state type
@@ -1483,9 +1661,12 @@ public final class EntityGlintRender {
 
     /** Identity cache for {@link #isEntitySurface}: RenderTypes are interned singletons drawn every frame,
      *  so the {@code toString()} + prefix scan is computed once per distinct RenderType, not per submit. */
-    private static final Map<RenderType, Boolean> SURFACE_CACHE = new IdentityHashMap<>();
+    // Weak: our own glint types pass through here too (their submits reach the same hooks), and a strong map
+    // kept every evicted one alive until the next reload. RenderType keeps identity equality, so this still
+    // compares by identity.
+    private static final Map<RenderType, Byte> SURFACE_CACHE = new WeakHashMap<>();
+    private static final byte NOT_SURFACE = 0, OPAQUE_SURFACE = 1, TRANSLUCENT_SURFACE = 2;
 
-    /** Drops the entity-surface identity cache on resource reload (called from {@code clearTextures}). */
     public static void clearSurfaceCache() { SURFACE_CACHE.clear(); }
 
     /**
@@ -1495,10 +1676,21 @@ public final class EntityGlintRender {
      * and per-layer outline tee ({@code ModelFeatureRendererMixin}) only augment real entity geometry.
      */
     public static boolean isEntitySurface(RenderType rt) {
-        Boolean cached = SURFACE_CACHE.get(rt);
+        return surfaceOf(rt) != NOT_SURFACE;
+    }
+
+    // A translucent entity surface (entity_translucent, the slime's outer shell). Read from the same cache, so
+    // the layer hook no longer builds the type's toString() for every glinted layer it sees.
+    public static boolean isTranslucentSurface(RenderType rt) {
+        return surfaceOf(rt) == TRANSLUCENT_SURFACE;
+    }
+
+    private static byte surfaceOf(RenderType rt) {
+        Byte cached = SURFACE_CACHE.get(rt);
         if (cached != null) return cached;
         String name = rt.toString();
-        boolean surface = name.startsWith("entity_") || name.startsWith("RenderType[entity_");
+        byte surface = !(name.startsWith("entity_") || name.startsWith("RenderType[entity_")) ? NOT_SURFACE
+                : name.contains("translucent") ? TRANSLUCENT_SURFACE : OPAQUE_SURFACE;
         SURFACE_CACHE.put(rt, surface);
         return surface;
     }
@@ -1512,7 +1704,7 @@ public final class EntityGlintRender {
     private static final ThreadLocal<Object> CURRENT_BODY_MODEL = new ThreadLocal<>();
 
     public static void setCurrentBodyModel(@Nullable Object model) {
-        if (model == null) CURRENT_BODY_MODEL.remove(); else CURRENT_BODY_MODEL.set(model);
+        CURRENT_BODY_MODEL.set(model);
     }
 
     @Nullable
@@ -1525,7 +1717,7 @@ public final class EntityGlintRender {
     private static final ThreadLocal<LivingEntityRenderState> CURRENT_ENTITY = new ThreadLocal<>();
 
     public static void setCurrentEntity(@Nullable LivingEntityRenderState state) {
-        if (state == null) CURRENT_ENTITY.remove(); else CURRENT_ENTITY.set(state);
+        CURRENT_ENTITY.set(state);
     }
 
     /** The entity render state of the active submit span, or null outside one. Lets the block-submit hook
@@ -1566,32 +1758,16 @@ public final class EntityGlintRender {
 
         if (r.data != null) {
             CustomGlint.Layer[] gl = r.data.layers();
+            boolean pack = CustomGlintRenderer.isShaderPackActive();
             for (int layerIdx = 0; layerIdx < gl.length; layerIdx++) {
-                int[] colors = layerColors(gl[layerIdx]);
                 boolean chroma = CustomGlint.isChromatic(gl[layerIdx]);
-                if (CustomGlintRenderer.isShaderPackActive()) {
+                for (int pass = 0, passes = passCount(gl[layerIdx]); pass < passes; pass++) {
+                    int color = chroma ? 0xFFFFFFFF : passColor(r.data, layerIdx, pass);
                     // Under a pack, queue the block parts' quads for the post-Iris overlay drain (block atlas
                     // drives both the noise scale and the cutout, like flat items): chromatic (else → white)
                     // AND normal (else → SOLID). Block-model entity layers are always world (never first-person).
-                    if (chroma) {
-                        queueChromaticItem(quads, poseStack.last(), r.data, layerIdx, light, false);
-                    } else if (gl[layerIdx].simultaneous()) {
-                        for (int i = 0; i < colors.length; i++)
-                            queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, i,
-                                    CustomGlintRenderer.packAdjustedColor(r.data, layerIdx, colors[i]), light, false);
-                    } else {
-                        int color = CustomGlintRenderer.computeAnimatedColor(r.data, layerIdx);
-                        queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, 0, color, light, false);
-                    }
-                } else if (chroma) {
-                    blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, 0, 0xFFFFFFFF);
-                } else if (gl[layerIdx].simultaneous()) {
-                    for (int i = 0; i < colors.length; i++)
-                        blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, i,
-                                CustomGlintRenderer.packAdjustedColor(r.data, layerIdx, colors[i]));
-                } else {
-                    int color = CustomGlintRenderer.computeAnimatedColor(r.data, layerIdx);
-                    blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, 0, color);
+                    if (pack) queueGlintOverlayItem(quads, poseStack.last(), r.data, layerIdx, pass, color, light, false);
+                    else blockGlint(collector, poseStack, quads, light, overlay, r.data, layerIdx, pass, color);
                 }
             }
         }
@@ -1619,7 +1795,8 @@ public final class EntityGlintRender {
             int layerIdx, int colorIdx, int argb) {
         RenderType rt = CustomGlintRenderer.forBlockGlint(glint, layerIdx, colorIdx);
         if (rt == null) return;
-        final int color = (argb >>> 24) == 0 ? (argb | 0xFF000000) : argb; // A=0 from a non-editor source → opaque
+        // Alpha as given, as on every glint path: a color's alpha scales its brightness, so 0 is invisible.
+        final int color = argb;
         collector.submitCustomGeometry(poseStack, rt, (pose, buffer) -> {
             QuadInstance qi = new QuadInstance();
             qi.setColor(color);
@@ -1629,11 +1806,11 @@ public final class EntityGlintRender {
         });
     }
 
-    private static int resolveOutlineColor(@Nullable CustomGlint.Data data, int[] glowColors,
+    private static int resolveOutlineColor(@Nullable CustomGlint.Data data, @Nullable int[] glowColors,
             float glowSpeed, boolean glowInterp) {
         // The outline ring runs half a cycle out of phase with the item's surface tint (GLOW_RING_PHASE_OFFSET),
         // so a multi-colour glow shows two colours at once, the ring lags the surface by half a step.
-        if (glowColors.length > 0) return CustomGlintRenderer.computeAnimatedGlowColor(glowColors, glowSpeed, glowInterp,
+        if (glowColors != null && glowColors.length > 0) return CustomGlintRenderer.computeAnimatedGlowColor(glowColors, glowSpeed, glowInterp,
                 CustomGlintRenderer.GLOW_RING_PHASE_OFFSET);
         if (data != null) return CustomGlintRenderer.computeAnimatedColor(data, 0, CustomGlintRenderer.GLOW_RING_PHASE_OFFSET);
         return 0xFFFFFFFF;

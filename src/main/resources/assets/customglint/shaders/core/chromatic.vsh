@@ -24,8 +24,14 @@ out vec4 vertexColor;
 out float vSeed;
 out float vMorph;
 out float vCount;
+#ifdef TRIM_MASK
+out vec2 trimCoord; // see glint_color.vsh
+#endif
 
 void main() {
+#ifdef TRIM_MASK
+    trimCoord = vec2(TextureMat[0][3], TextureMat[1][3]) + UV0 * vec2(TextureMat[2][2], TextureMat[3][2]);
+#endif
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
 
     sphericalVertexDistance = fog_spherical_distance(Position);

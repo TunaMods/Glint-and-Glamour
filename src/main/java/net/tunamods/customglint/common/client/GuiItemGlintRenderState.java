@@ -8,6 +8,9 @@ import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import org.joml.Matrix3x2f;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * One live glint-overlay quad over a glinted item's cached GUI icon, the GUI analog of one glint layer
  * (one colour) in the world {@code applyGlint}. {@code GuiRendererMixin} emits one of these per layer/colour
@@ -22,30 +25,58 @@ import org.jspecify.annotations.Nullable;
  */
 public final class GuiItemGlintRenderState implements GuiElementRenderState {
 
-    private final TextureSetup textureSetup;
-    private final Matrix3x2f pose;
-    private final int x0, y0, x1, y1;
-    private final float u0, u1, v0, v1;
-    private final int color;                    // animated layer colour, ARGB
-    private final int scrollXPacked, scrollYPacked; // scroll vector (design-UV, wrapped to 0..1) * 16000 (short)
-    private final int psPacked;                 // patternScale * 4096 (short)
-    private final int modeAspect;               // guiScale (low 7 bits) | atlas-mode bit 7 | atlas cell (bits 8-15)
-    private final @Nullable ScreenRectangle scissorArea;
-    private final @Nullable ScreenRectangle bounds;
+    private TextureSetup textureSetup;
+    private Matrix3x2f pose;
+    private int x0, y0, x1, y1;
+    private float u0, u1, v0, v1;
+    private int color;                    // animated layer colour, ARGB
+    private int scrollXPacked, scrollYPacked; // scroll vector (design-UV, wrapped to 0..1) * 16000 (short)
+    private int psPacked;                 // patternScale * 4096 (short)
+    private int modeAspect;               // guiScale (low 7 bits) | atlas-mode bit 7 | atlas cell (bits 8-15)
+    private @Nullable ScreenRectangle scissorArea;
+    private @Nullable ScreenRectangle bounds;
+    private RenderPipeline pipeline;
+    private int trimXW, trimYMode;        // see trimXW, -1 off a TRIM pipeline
 
-    public GuiItemGlintRenderState(TextureSetup textureSetup, Matrix3x2f pose,
+    private GuiItemGlintRenderState() {}
+
+    // One state per glint layer per colour per icon per frame, and the GUI holds them for that frame only, so
+    // they are reused from frame to frame: 90 icons of 8 layers of 8 colours were 5760 states and 524 KB a frame
+    // (suites 224535 and 225609, gui_glint_8x8_simultaneous). Render thread only.
+    private static final List<GuiItemGlintRenderState> POOL = new ArrayList<>();
+    private static int inUse, poolFrame = -1;
+
+    public static GuiItemGlintRenderState obtain(TextureSetup textureSetup, Matrix3x2f pose,
             int x0, int y0, int x1, int y1, float u0, float u1, float v0, float v1,
             int color, int scrollXPacked, int scrollYPacked, int psPacked, int modeAspect,
-            @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds) {
-        this.textureSetup = textureSetup;
-        this.pose = pose;
-        this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1;
-        this.u0 = u0; this.u1 = u1; this.v0 = v0; this.v1 = v1;
-        this.color = color;
-        this.scrollXPacked = scrollXPacked; this.scrollYPacked = scrollYPacked;
-        this.psPacked = psPacked; this.modeAspect = modeAspect;
-        this.scissorArea = scissorArea;
-        this.bounds = bounds;
+            @Nullable ScreenRectangle scissorArea, @Nullable ScreenRectangle bounds, RenderPipeline pipeline,
+            int trimXW, int trimYMode) {
+        int frame = CustomGlintRenderer.glintFrame();
+        if (frame != poolFrame) {
+            poolFrame = frame;
+            inUse = 0;
+        }
+        GuiItemGlintRenderState s;
+        if (inUse < POOL.size()) {
+            s = POOL.get(inUse);
+        } else {
+            s = new GuiItemGlintRenderState();
+            POOL.add(s);
+        }
+        inUse++;
+        s.textureSetup = textureSetup;
+        s.pose = pose;
+        s.x0 = x0; s.y0 = y0; s.x1 = x1; s.y1 = y1;
+        s.u0 = u0; s.u1 = u1; s.v0 = v0; s.v1 = v1;
+        s.color = color;
+        s.scrollXPacked = scrollXPacked; s.scrollYPacked = scrollYPacked;
+        s.psPacked = psPacked; s.modeAspect = modeAspect;
+        s.scissorArea = scissorArea;
+        s.bounds = bounds;
+        s.pipeline = pipeline;
+        s.trimXW = trimXW;
+        s.trimYMode = trimYMode;
+        return s;
     }
 
     @Override
@@ -62,11 +93,40 @@ public final class GuiItemGlintRenderState implements GuiElementRenderState {
           .setUv1(this.scrollXPacked, this.scrollYPacked)
           .setUv2(this.psPacked, this.modeAspect)
           .setColor(this.color);
+        if (this.trimXW >= 0) setTrimPlace(vc, this.trimXW, this.trimYMode);
+    }
+
+    // Where an icon's armor trim sprite sits on its atlas, in texels, for the TRIM pipelines. The sprite is square.
+    // A float holds 24 bits whole and a normal three bytes of 0 to 254, so the place is split over the two.
+    private static final int TRIM_PLACE_BITS = 14, TRIM_WIDTH_BITS = 10;
+    private static final int TRIM_MAX_PLACE = (1 << TRIM_PLACE_BITS) - 1, TRIM_MAX_WIDTH = (1 << TRIM_WIDTH_BITS) - 1;
+    // The trim's own glint, on its texels alone. Without it a glyph is the piece's glint, kept off them.
+    public static final int TRIM_ONLY = 1 << 16;
+
+    // x and the width, for the line width. -1 when the sprite can't be placed this way.
+    public static int trimXW(int x, int y, int width, int height) {
+        if (width != height || width < 1 || width > TRIM_MAX_WIDTH || x < 0 || y < 0 || x > TRIM_MAX_PLACE
+                || y > TRIM_MAX_PLACE) return -1;
+        return x | width << TRIM_PLACE_BITS;
+    }
+
+    // yMode is y, with TRIM_ONLY or without, for the normal: y as two bytes, the mode as the third.
+    public static void setTrimPlace(VertexConsumer vc, int xw, int yMode) {
+        int y = yMode & 0xFFFF;
+        vc.setNormal(normalByte(y % 255), normalByte(y / 255), normalByte(yMode >> 16)).setLineWidth((float) xw);
+    }
+
+    // A normal component is a signed byte of -127 to 127, written by truncating value * 127: the half step keeps
+    // that from landing one short.
+
+    private static float normalByte(int value) {
+        int k = value - 127;
+        return (k + (k >= 0 ? 0.5f : -0.5f)) / 127.0f;
     }
 
     @Override
     public RenderPipeline pipeline() {
-        return GlintPipelines.GUI_ITEM_GLINT;
+        return this.pipeline;
     }
 
     @Override

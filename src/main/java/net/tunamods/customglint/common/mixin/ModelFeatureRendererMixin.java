@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.tunamods.customglint.common.GlintProfiler;
 import net.tunamods.customglint.common.client.CustomGlintRenderer;
 import net.tunamods.customglint.common.client.EntityGlintRender;
 import org.spongepowered.asm.mixin.Mixin;
@@ -107,8 +108,7 @@ public class ModelFeatureRendererMixin {
                 if (instance == go.model()) {
                     // Body: fan this single walk into the glow mask too, no extra traversal, using the
                     // real entity texture so the silhouette alpha-discards to the body shape.
-                    target = CustomGlintRenderer.fanBodyGlow(buffer, submit.pose(), go.color(), go.texture(),
-                            state.boundingBoxWidth, state.boundingBoxHeight, state);
+                    target = CustomGlintRenderer.fanBodyGlow(buffer, submit.pose(), go.color(), go.texture(), state);
                 } else if (EntityGlintRender.isEntitySurface(renderType)) {
                     // RenderLayer surface of the SAME glowing entity (sheep wool, slime outer cube, saddle,
                     // stray clothing, …): fan its silhouette into the same mask + share the entity outline id
@@ -118,6 +118,12 @@ public class ModelFeatureRendererMixin {
             }
         }
         // Re-emit through the operation chain (next wrapper / vanilla) with our swapped target buffer.
+        if (target == buffer) {
+            original.call(instance, pose, target, light, overlay, color);
+            return;
+        }
+        long started = GlintProfiler.begin();
         original.call(instance, pose, target, light, overlay, color);
+        GlintProfiler.end(GlintProfiler.Stat.MODEL_GLOW_CAPTURE, started);
     }
 }
