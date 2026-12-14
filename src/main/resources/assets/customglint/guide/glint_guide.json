@@ -868,10 +868,50 @@
               "type": "entity",
               "entity": "iceandfire:fire_dragon",
               "equipment": {
-                "head": { "item": "iceandfire:dragonarmor_gold_head", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "chest": { "item": "iceandfire:dragonarmor_gold_neck", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "legs": { "item": "iceandfire:dragonarmor_gold_body", "glint": { "design": "fire", "colors": ["red", "orange"] } },
-                "feet": { "item": "iceandfire:dragonarmor_gold_tail", "glint": { "design": "fire", "colors": ["red", "orange"] } }
+                "head": [
+                  { "item": "iceandfire:dragonarmor_iron_head", "layers": [{ "design": "plate", "colors": ["white"] }, { "design": "sparkle", "colors": ["light_blue", "white"], "speed": 1.5 }], "glow": ["white"] },
+                  { "item": "iceandfire:dragonarmor_copper_head", "layers": [{ "design": "ember", "colors": ["orange"] }, { "design": "fire", "colors": ["red", "orange"], "speed": 1.5 }], "glow": ["orange"] },
+                  { "item": "iceandfire:dragonarmor_silver_head", "layers": [{ "design": "crystal", "colors": ["white", "light_blue"] }, { "design": "sparkle", "colors": ["white"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_gold_head", "layers": [{ "design": "fire", "colors": ["red", "orange", "yellow"] }, { "design": "sparkle", "colors": ["yellow"], "speed": 1.5 }], "glow": ["yellow"] },
+                  { "item": "iceandfire:dragonarmor_diamond_head", "layers": [{ "design": "crystal", "colors": ["cyan"] }, { "design": "prism", "colors": ["light_blue", "cyan", "white"], "speed": 1.5 }], "glow": ["cyan"] },
+                  { "item": "iceandfire:dragonarmor_netherite_head", "layers": [{ "design": "smoke", "colors": ["gray", "purple"] }, { "design": "sparkle", "colors": ["magenta"], "speed": 1.5 }], "glow": ["magenta"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_fire_head", "layers": [{ "design": "fire", "colors": ["red", "orange"] }, { "design": "ember", "colors": ["yellow"], "speed": 1.5 }], "glow": ["red"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_ice_head", "layers": [{ "design": "frost", "colors": ["light_blue", "white"] }, { "design": "aurora", "colors": ["cyan"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_lightning_head", "layers": [{ "design": "lightning", "colors": ["purple", "magenta"] }, { "design": "plasma", "colors": ["light_blue"], "speed": 1.5 }], "glow": ["purple"] }
+                ],
+                "chest": [
+                  { "item": "iceandfire:dragonarmor_iron_neck", "layers": [{ "design": "plate", "colors": ["white"] }, { "design": "sparkle", "colors": ["light_blue", "white"], "speed": 1.5 }], "glow": ["white"] },
+                  { "item": "iceandfire:dragonarmor_copper_neck", "layers": [{ "design": "ember", "colors": ["orange"] }, { "design": "fire", "colors": ["red", "orange"], "speed": 1.5 }], "glow": ["orange"] },
+                  { "item": "iceandfire:dragonarmor_silver_neck", "layers": [{ "design": "crystal", "colors": ["white", "light_blue"] }, { "design": "sparkle", "colors": ["white"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_gold_neck", "layers": [{ "design": "fire", "colors": ["red", "orange", "yellow"] }, { "design": "sparkle", "colors": ["yellow"], "speed": 1.5 }], "glow": ["yellow"] },
+                  { "item": "iceandfire:dragonarmor_diamond_neck", "layers": [{ "design": "crystal", "colors": ["cyan"] }, { "design": "prism", "colors": ["light_blue", "cyan", "white"], "speed": 1.5 }], "glow": ["cyan"] },
+                  { "item": "iceandfire:dragonarmor_netherite_neck", "layers": [{ "design": "smoke", "colors": ["gray", "purple"] }, { "design": "sparkle", "colors": ["magenta"], "speed": 1.5 }], "glow": ["magenta"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_fire_neck", "layers": [{ "design": "fire", "colors": ["red", "orange"] }, { "design": "ember", "colors": ["yellow"], "speed": 1.5 }], "glow": ["red"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_ice_neck", "layers": [{ "design": "frost", "colors": ["light_blue", "white"] }, { "design": "aurora", "colors": ["cyan"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_lightning_neck", "layers": [{ "design": "lightning", "colors": ["purple", "magenta"] }, { "design": "plasma", "colors": ["light_blue"], "speed": 1.5 }], "glow": ["purple"] }
+                ],
+                "legs": [
+                  { "item": "iceandfire:dragonarmor_iron_body", "layers": [{ "design": "plate", "colors": ["white"] }, { "design": "sparkle", "colors": ["light_blue", "white"], "speed": 1.5 }], "glow": ["white"] },
+                  { "item": "iceandfire:dragonarmor_copper_body", "layers": [{ "design": "ember", "colors": ["orange"] }, { "design": "fire", "colors": ["red", "orange"], "speed": 1.5 }], "glow": ["orange"] },
+                  { "item": "iceandfire:dragonarmor_silver_body", "layers": [{ "design": "crystal", "colors": ["white", "light_blue"] }, { "design": "sparkle", "colors": ["white"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_gold_body", "layers": [{ "design": "fire", "colors": ["red", "orange", "yellow"] }, { "design": "sparkle", "colors": ["yellow"], "speed": 1.5 }], "glow": ["yellow"] },
+                  { "item": "iceandfire:dragonarmor_diamond_body", "layers": [{ "design": "crystal", "colors": ["cyan"] }, { "design": "prism", "colors": ["light_blue", "cyan", "white"], "speed": 1.5 }], "glow": ["cyan"] },
+                  { "item": "iceandfire:dragonarmor_netherite_body", "layers": [{ "design": "smoke", "colors": ["gray", "purple"] }, { "design": "sparkle", "colors": ["magenta"], "speed": 1.5 }], "glow": ["magenta"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_fire_body", "layers": [{ "design": "fire", "colors": ["red", "orange"] }, { "design": "ember", "colors": ["yellow"], "speed": 1.5 }], "glow": ["red"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_ice_body", "layers": [{ "design": "frost", "colors": ["light_blue", "white"] }, { "design": "aurora", "colors": ["cyan"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_lightning_body", "layers": [{ "design": "lightning", "colors": ["purple", "magenta"] }, { "design": "plasma", "colors": ["light_blue"], "speed": 1.5 }], "glow": ["purple"] }
+                ],
+                "feet": [
+                  { "item": "iceandfire:dragonarmor_iron_tail", "layers": [{ "design": "plate", "colors": ["white"] }, { "design": "sparkle", "colors": ["light_blue", "white"], "speed": 1.5 }], "glow": ["white"] },
+                  { "item": "iceandfire:dragonarmor_copper_tail", "layers": [{ "design": "ember", "colors": ["orange"] }, { "design": "fire", "colors": ["red", "orange"], "speed": 1.5 }], "glow": ["orange"] },
+                  { "item": "iceandfire:dragonarmor_silver_tail", "layers": [{ "design": "crystal", "colors": ["white", "light_blue"] }, { "design": "sparkle", "colors": ["white"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_gold_tail", "layers": [{ "design": "fire", "colors": ["red", "orange", "yellow"] }, { "design": "sparkle", "colors": ["yellow"], "speed": 1.5 }], "glow": ["yellow"] },
+                  { "item": "iceandfire:dragonarmor_diamond_tail", "layers": [{ "design": "crystal", "colors": ["cyan"] }, { "design": "prism", "colors": ["light_blue", "cyan", "white"], "speed": 1.5 }], "glow": ["cyan"] },
+                  { "item": "iceandfire:dragonarmor_netherite_tail", "layers": [{ "design": "smoke", "colors": ["gray", "purple"] }, { "design": "sparkle", "colors": ["magenta"], "speed": 1.5 }], "glow": ["magenta"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_fire_tail", "layers": [{ "design": "fire", "colors": ["red", "orange"] }, { "design": "ember", "colors": ["yellow"], "speed": 1.5 }], "glow": ["red"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_ice_tail", "layers": [{ "design": "frost", "colors": ["light_blue", "white"] }, { "design": "aurora", "colors": ["cyan"], "speed": 1.5 }], "glow": ["light_blue"] },
+                  { "item": "iceandfire:dragonarmor_dragon_steel_lightning_tail", "layers": [{ "design": "lightning", "colors": ["purple", "magenta"] }, { "design": "plasma", "colors": ["light_blue"], "speed": 1.5 }], "glow": ["purple"] }
+                ]
               },
               "text": "A dragon's armor is drawn as one set with one glint. It comes from the first glinted piece, in the order head, neck, body, tail."
             },
@@ -879,7 +919,13 @@
               "title": "Dragons",
               "type": "entity",
               "entity": "iceandfire:ice_dragon",
-              "glint": { "design": "frost", "colors": ["light_blue", "white"] },
+              "glint": [
+                { "design": "frost", "colors": ["light_blue", "white"] },
+                [{ "design": "aurora", "colors": ["cyan", "magenta"] }, { "design": "sparkle", "colors": ["white"], "speed": 1.5 }],
+                { "design": "crystal", "colors": ["light_blue", "purple"] },
+                [{ "design": "fire", "colors": ["red", "orange"] }, { "design": "ember", "colors": ["yellow"], "speed": 1.5 }],
+                { "design": "lightning", "colors": ["purple", "light_blue"] }
+              ],
               "text": "Dragons take a glint like any other mob. Use a Mob Tear or the Glint Wand on one."
             },
             {
@@ -920,7 +966,7 @@
                 { "item": "iceandfire:armor_red_helmet", "glint": { "design": "fire", "colors": ["red"] } },
                 { "item": "iceandfire:tide_blue_chestplate", "glint": { "design": "tide", "colors": ["cyan"] } },
                 { "item": "iceandfire:deathworm_red_helmet", "glint": { "design": "dunes", "colors": ["red", "orange"] } },
-                { "item": "iceandfire:myrmex_desert_chestplate", "glint": { "design": "mosaic", "colors": ["yellow"] } },
+                { "item": "iceandfire:armor_silver_metal_chestplate", "glint": { "design": "mosaic", "colors": ["yellow"] } },
                 { "item": "iceandfire:dragonsteel_fire_helmet", "glint": { "design": "ember", "colors": ["orange"] }, "glow": ["orange"] }
               ],
               "text": "Any of these takes a glint from a Glint Trim, like vanilla armor does."
