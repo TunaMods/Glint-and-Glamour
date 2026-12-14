@@ -1,0 +1,52 @@
+{
+  "name": "Cursed",
+  "glowing": true,
+  "displayName": "Cursed",
+  "nameColor": "0xE0E0FF",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/aurora.png",
+      "colors": [
+        "0xFFE0E0FF",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": true
+    },
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0x96FFFFFF",
+        "0xFF010602"
+      ],
+      "speed": 0.4,
+      "interpolate": true,
+      "patternScale": 2,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/matrix.png",
+      "colors": [
+        "0xFFFF0602",
+        "0xFF880602",
+        "0xFFAF0602"
+      ],
+      "speed": 0.25,
+      "interpolate": false,
+      "patternScale": 4,
+      "simultaneous": false
+    },
+    {
+      "design": "customglint:textures/glint/oil.png",
+      "colors": [
+        "0x64014402"
+      ],
+      "speed": 0.4,
+      "interpolate": false,
+      "patternScale": 4,
+      "simultaneous": false
+    }
+  ]
+}

@@ -165,10 +165,10 @@ public class SubmitNodeCollectionMixin {
     }
 
     /** True for a translucent entity-surface RenderType (slime outer shell etc.); its depth is re-sorted
-     *  every frame, so an in-phase glint tied to it flickers. Identity-independent name check. */
+     *  every frame, so an in-phase glint tied to it flickers. Cached per RenderType. */
     @Unique
     private static boolean cg_isTranslucent(RenderType renderType) {
-        return renderType.toString().contains("translucent");
+        return EntityGlintRender.isTranslucentSurface(renderType);
     }
 
     /** True if any layer of {@code data} is chromatic (procedural). Chromatic layers draw through the

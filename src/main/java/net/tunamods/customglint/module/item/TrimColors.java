@@ -1,13 +1,10 @@
 package net.tunamods.customglint.module.item;
 
+import net.tunamods.customglint.common.CustomGlint;
+
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Colour-list plumbing shared by {@link GlintTrimItem} and {@link GlowTrimItem}. Both store colours as a
- * {@code List<Integer>} data component (value-equal, so identical trims still stack) and work with
- * {@code int[]} everywhere else.
- */
 final class TrimColors {
     private TrimColors() {}
 
@@ -17,15 +14,16 @@ final class TrimColors {
         return out;
     }
 
-    /** Boxed copy for the component. The loop is deliberate: {@code List.of(int[])} would produce a
-     *  one-element {@code List<int[]>}. */
+    // Boxed copy for the component, cut to the cap its codec refuses to encode past. The loop is deliberate:
+    // List.of(int[]) would produce a one-element List<int[]>.
     static List<Integer> toList(int[] colors) {
-        List<Integer> out = new ArrayList<>(colors.length);
-        for (int c : colors) out.add(c);
+        int n = Math.min(colors.length, CustomGlint.MAX_COLORS_PER_LAYER);
+        List<Integer> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) out.add(colors[i]);
         return out;
     }
 
-    /** All of {@code a}, then as much of {@code b} as fits under {@code cap}. */
+    // All of a, then as much of b as fits under cap.
     static int[] merge(int[] a, int[] b, int cap) {
         int total = Math.min(cap, a.length + b.length);
         int[] merged = new int[total];

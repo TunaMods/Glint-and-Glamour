@@ -1,0 +1,75 @@
+{
+  "name": "Divine",
+  "glowing": true,
+  "displayName": "Divine",
+  "nameColor": "0xFFFAE0",
+  "layers": [
+    {
+      "design": "customglint:textures/glint/solid.png",
+      "colors": [
+        "0xFFFFFAE0",
+        "0xFFFFE9A0"
+      ],
+      "speed": 0.2,
+      "interpolate": true,
+      "patternScale": 1,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/halo.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFFFD940"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 2.5,
+      "simultaneous": false,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/glow.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFFFF3C0",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.25,
+      "interpolate": true,
+      "patternScale": 6,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/aurora.png",
+      "colors": [
+        "0x78FFE9A0",
+        "0x64FFFFFF"
+      ],
+      "speed": 0.3,
+      "interpolate": true,
+      "patternScale": 4,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    },
+    {
+      "design": "customglint:textures/glint/sparkle.png",
+      "colors": [
+        "0xFFFFFFFF",
+        "0xFFFFFFFF",
+        "0xFFFFFFFF"
+      ],
+      "speed": 0.4,
+      "interpolate": true,
+      "patternScale": 3,
+      "simultaneous": true,
+      "scroll": 1,
+      "offset": 0
+    }
+  ]
+}

@@ -16,13 +16,14 @@ version="${mod_version}"
 displayName="${mod_name}"
 logoFile="customglint.png"
 authors="${mod_authors}"
+credits="Glint Bag, Trim Powder and Glint Guide icons by Malcolm Riley (github.com/malcolmriley/unused-textures), CC BY 4.0. See CREDITS.txt."
 description='''${mod_description}'''
 
 # customglint_api is resolved at runtime from the nested jar in META-INF/jarjar/.
 [[dependencies.${mod_id}]]
     modId="customglint_api"
     type="required"
-    versionRange="[${mod_version},2.0)"
+    versionRange="[${mod_version},${api_next_major}.0)"
     ordering="AFTER"
     side="BOTH"
 [[dependencies.${mod_id}]]

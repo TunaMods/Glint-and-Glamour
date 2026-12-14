@@ -8,11 +8,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.tunamods.customglint.common.CustomGlint;
 import net.tunamods.customglint.module.blueprint.ServerBlueprints;
 
-/**
- * C→S: the wand editor asks the server for the current shared blueprint pool when its Import list opens.
- * Unlike the Glint Table, the wand has no server-side menu to hang an on-open sync from, so it requests one
- * explicitly. The server answers with {@link GlintServerBlueprintsSyncPacket}.
- */
+/** The wand has no server-side menu to hang an on-open sync from, as the Glint Table does, so it asks. */
 public record GlintWandRequestBlueprintsPacket() implements CustomPacketPayload {
 
     public static final Type<GlintWandRequestBlueprintsPacket> TYPE =
@@ -28,7 +24,8 @@ public record GlintWandRequestBlueprintsPacket() implements CustomPacketPayload 
 
     public static void handle(GlintWandRequestBlueprintsPacket pkt, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
-            if (ctx.player() instanceof ServerPlayer sp) ServerBlueprints.syncTo(sp);
+            // Nothing gates this request, so it is rate-limited: the answer is every shared blueprint in one packet.
+            if (ctx.player() instanceof ServerPlayer sp && ServerBlueprints.mayRequest(sp)) ServerBlueprints.syncTo(sp);
         });
     }
 }

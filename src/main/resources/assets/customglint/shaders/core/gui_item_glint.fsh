@@ -25,6 +25,10 @@ layout(std140) uniform Globals {
 };
 
 uniform sampler2D Sampler0;   // cached item slot, the silhouette mask
+#ifdef TRIM_MASK
+uniform sampler2D Sampler2;   // the atlas the icon's armor trim sprite is on
+flat in vec4 vTrim;           // the sprite's x, y and width there in texels, then 1 for the trim's own glint
+#endif
 uniform sampler2D Sampler1;   // grayscale glint design: single design (REPEAT), or the shared atlas (CLAMP)
 
 in vec2 texCoord0;
@@ -37,7 +41,7 @@ in float vCellIndex; // atlas cell for this design when vAtlasMode == 1
 
 out vec4 fragColor;
 
-// Shared GUI design atlas layout — MUST match CustomGlintRenderer.GUI_ATLAS_* constants. Designs pack into a
+// Shared GUI design atlas layout. MUST match CustomGlintRenderer.GUI_ATLAS_* constants. Designs pack into a
 // square grid of 64px cells, each with a GUTTER-px wrapped border so fract() tiling stays seamless under
 // LINEAR (the bound sampler CLAMPs; the wrap is the gutter, not the hardware). The grid dimension is dynamic
 // (sized CPU-side to the design count so data-pack designs atlas too) and recovered here from the atlas
@@ -84,6 +88,15 @@ void main() {
     float vv = 1.0 - texCoord0.y;
     vec2 origin = vec2(floor(texCoord0.x / s), floor(vv / s)) * s;
     vec2 itemLocal = vec2((texCoord0.x - origin.x) / s, (vv - origin.y) / s);
+#ifdef TRIM_MASK
+    // The trim sprite's texel under this pixel (vanilla's cutout is 0.1): the trim's own glint keeps to the
+    // trim, the piece's stays off it.
+    vec2 trimTexel = vTrim.xy + itemLocal * vTrim.z;
+    bool onTrim = texture(Sampler2, trimTexel / vec2(textureSize(Sampler2, 0))).a >= 0.1;
+    if (onTrim != (vTrim.w > 0.5)) {
+        discard;
+    }
+#endif
 
     // Only draw over the item itself: the cached slot's alpha is the silhouette.
     if (texture(Sampler0, texCoord0).a < EDGE) {

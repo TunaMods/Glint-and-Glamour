@@ -6,6 +6,8 @@ issueTrackerURL="https://github.com/TunaMods/custom_glint/issues"
 # --- Core rendering-pipeline mixins (shipped in the api jar) ---
 [[mixins]]
 config="custom_glint.mixins.json"
+[[mixins]]
+config="custom_glint.sodium.mixins.json"
 
 # --- API mod ---
 [[mods]]

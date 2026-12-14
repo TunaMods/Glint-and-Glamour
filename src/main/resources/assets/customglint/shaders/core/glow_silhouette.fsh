@@ -59,7 +59,16 @@ const float SLOPE_BIAS = 1.5;
 // on the clip depth range. 26.2 builds its projection reversed-Z (near and far swapped) in [0,1] clip depth on
 // Vulkan and on OpenGL with ARB_clip_control, and in [-1,1] without it. Reversed, ProjMat[2][2] is
 // near/(far-near) (~0) in the first case and (far+near)/(far-near) (~1) in the second, so it tells them apart.
+//
+// A GUI picture is drawn with an orthographic projection (ProjMat[3][3] == 1), where depth is linear in eye z and
+// the perspective formula reads 0 everywhere, which marked every texel of an inventory figure occluded. There
+// clip z is ProjMat[2][2] * eyeZ + ProjMat[3][2], so the distance is (ProjMat[3][2] - z) / ProjMat[2][2]. The
+// window depth stands in for z: exact in [0,1] clip depth, and off by a constant scale and offset in [-1,1],
+// which no test below minds, since each compares two depths read through this same function.
 float eyeDist(float windowDepth) {
+    if (ProjMat[3][3] != 0.0) {
+        return (ProjMat[3][2] - windowDepth) / ProjMat[2][2];
+    }
     float ndc = ProjMat[2][2] < 0.5 ? windowDepth : windowDepth * 2.0 - 1.0;
     return ProjMat[3][2] / (ndc + ProjMat[2][2]);
 }
@@ -75,9 +84,11 @@ void main() {
     float sceneDepth = texture(DepthSampler, uv).r;
 
     float sceneDist = eyeDist(sceneDepth);
+    // In a picture the fragment's own distance goes through eyeDist too, so both sides share its scale.
+    float fragDist = ProjMat[3][3] != 0.0 ? eyeDist(gl_FragCoord.z) : viewDist;
 
-    float bias = max(MIN_BIAS, SLOPE_BIAS * fwidth(viewDist));
-    bool visible = viewDist <= sceneDist + bias;
+    float bias = max(MIN_BIAS, SLOPE_BIAS * fwidth(fragDist));
+    bool visible = fragDist <= sceneDist + bias;
     // Pack (visibility, object id) into alpha: occluded = id (1..127), visible = 128 + id. The id rides the
     // forced vertex-colour alpha; the composite (post/glow_outline_id) decodes it to keep rings separate.
     int id = clamp(int(vertexColor.a * 255.0 + 0.5), 1, 127);

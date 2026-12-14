@@ -3,6 +3,7 @@ package net.tunamods.customglint.common.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.tunamods.customglint.common.CustomGlint;
@@ -27,6 +28,9 @@ import java.util.List;
 public class ItemSubmitMixin implements CgGlintHolder {
 
     @Unique private CustomGlint.Data customglint$glint;
+    @Unique private CustomGlint.Data customglint$trimGlint;
+    @Unique private TextureAtlasSprite customglint$trimSprite;
+    @Unique private Object customglint$glowGroup;
     @Unique private boolean customglint$glowing;
     @Unique private int[] customglint$glowColors;
     @Unique private float customglint$glowSpeed = 1.0f;
@@ -40,6 +44,31 @@ public class ItemSubmitMixin implements CgGlintHolder {
     @Override
     public void customglint$setGlint(CustomGlint.Data glint) {
         this.customglint$glint = glint;
+    }
+
+    @Override
+    public CustomGlint.Data customglint$getTrimGlint() {
+        return this.customglint$trimGlint;
+    }
+
+    @Override
+    public void customglint$setTrimGlint(CustomGlint.Data trimGlint) {
+        this.customglint$trimGlint = trimGlint;
+    }
+
+    @Override
+    public TextureAtlasSprite customglint$getTrimSprite() {
+        return this.customglint$trimSprite;
+    }
+
+    @Override
+    public void customglint$setTrimSprite(TextureAtlasSprite sprite) {
+        this.customglint$trimSprite = sprite;
+    }
+
+    @Override
+    public Object customglint$getGlowGroup() {
+        return this.customglint$glowGroup;
     }
 
     @Override
@@ -87,6 +116,9 @@ public class ItemSubmitMixin implements CgGlintHolder {
             int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
             ItemStackRenderState.FoilType foilType, CallbackInfo ci) {
         this.customglint$glint = GlintCarrier.SUBMIT_GLINT.get();
+        this.customglint$trimGlint = GlintCarrier.SUBMIT_TRIM_GLINT.get();
+        this.customglint$trimSprite = GlintCarrier.SUBMIT_TRIM_SPRITE.get();
+        this.customglint$glowGroup = GlintCarrier.SUBMIT_TOKEN.get();
         Boolean glowing = GlintCarrier.SUBMIT_GLOWING.get();
         this.customglint$glowing = glowing != null && glowing;
         this.customglint$glowColors = GlintCarrier.SUBMIT_GLOW_COLORS.get();
